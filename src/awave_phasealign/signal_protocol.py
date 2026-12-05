@@ -176,6 +176,62 @@ def _parabolic_offset(values: np.ndarray, peak_index: int) -> float:
     return float(np.clip(0.5 * (a - c) / denom, -0.5, 0.5))
 
 
+def _refine_marker_pair_separation(
+    recording: np.ndarray,
+    first_position: float,
+    second_position: float,
+    marker_length: int,
+) -> tuple[float, float]:
+    """Refine the interval by cross-correlating the two received marker waveforms.
+
+    Both markers traverse the same unchanged reference acoustic path. Their
+    pairwise correlation cancels much of the template-mismatch bias that can
+    affect two independently matched-filtered markers at different fractional
+    sample phases. Returns (corrected_second_position, normalized_similarity).
+    """
+    pad = min(1024, max(256, marker_length // 3))
+    segment_length = marker_length + 2 * pad
+
+    def extract(position: float) -> np.ndarray:
+        start = int(round(position)) - pad
+        end = start + segment_length
+        segment = np.zeros(segment_length, dtype=np.float64)
+        source_start = max(0, start)
+        source_end = min(len(recording), end)
+        if source_end > source_start:
+            segment[source_start - start:source_end - start] = recording[source_start:source_end]
+        return segment
+
+    first = extract(first_position)
+    second = extract(second_position)
+    first -= np.mean(first)
+    second -= np.mean(second)
+    taper = np.hanning(segment_length)
+    first *= taper
+    second *= taper
+    energy_product = float(np.dot(first, first) * np.dot(second, second))
+    if energy_product <= 1e-24:
+        raise ValueError("timing marker pair has insufficient energy for relative refinement")
+
+    correlation = np.correlate(first, second, mode="full")
+    center = segment_length - 1
+    max_lag = min(128, max(16, marker_length // 10))
+    local = np.abs(correlation[center - max_lag:center + max_lag + 1])
+    local_index = int(np.argmax(local))
+    lag = float(local_index - max_lag)
+    if 0 < local_index < len(local) - 1:
+        a, b, d = local[local_index - 1:local_index + 2]
+        curvature = a - 2.0 * b + d
+        if abs(curvature) > 1e-15:
+            lag += float(np.clip(0.5 * (a - d) / curvature, -0.5, 0.5))
+    similarity = float(np.clip(np.max(local) / np.sqrt(energy_product), 0.0, 1.0))
+    if similarity < 0.20:
+        raise ValueError(
+            f"timing markers do not match the same stable acoustic path (similarity {similarity:.3f})"
+        )
+    return float(second_position - lag), similarity
+
+
 def detect_two_markers(
     recording: np.ndarray,
     marker_template: np.ndarray,
@@ -243,6 +299,7 @@ def detect_two_markers(
 
     p1 = first_idx + _parabolic_offset(normalized, first_idx)
     p2 = second_idx + _parabolic_offset(normalized, second_idx)
+    p2, _pair_similarity = _refine_marker_pair_separation(x, p1, p2, len(template))
     return MarkerDetection(float(p1), first_peak), MarkerDetection(float(p2), second_peak)
 
 
