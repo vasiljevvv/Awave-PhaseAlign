@@ -66,6 +66,8 @@ def execute_protocol_capture(
         raise RuntimeError("a successful fixed-level calibration is required")
     input_format.validate(max_channels=input_device.max_input_channels)
     output_format.validate(max_channels=output_device.max_output_channels, allow_integer=False)
+    if protocol.sweep_channel not in {"left", "right"}:
+        raise ValueError("protocol sweep_channel must be left or right")
     if output_format.sample_rate != protocol.sample_rate:
         raise ValueError("output rate must match protocol")
     if output_format.channels != 2 or output_format.dtype != "float32":
@@ -87,7 +89,7 @@ def execute_protocol_capture(
     if playback_frames < 1 or np.asarray(protocol.stereo).shape != (playback_frames, 2):
         raise ValueError("protocol must contain a non-empty stereo signal")
     signal = np.asarray(protocol.stereo, dtype=np.float32)
-    if not np.all(np.isfinite(signal)) or float(np.max(np.abs(signal))) > 1.0:
+    if not np.all(np.isfinite(signal)) or float(np.max(np.abs(signal))) >= 1.0:
         raise ValueError("protocol playback samples are invalid")
     sweep_index = 0 if protocol.sweep_channel == "left" else 1
     sweep_start = protocol.sweep_start_sample
