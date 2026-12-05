@@ -156,7 +156,7 @@ def test_duplicate_ids_and_channel_collisions_are_rejected():
 
 
 def test_linked_subwoofer_outputs_must_be_one_group():
-    with pytest.raises(ValueError, match="one linked emitter"):
+    with pytest.raises(ValueError, match="physical output channel"):
         calibrate_system_levels(
             marker_probe=_report, sweep_probe=lambda target, level: _report(level),
             confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
@@ -198,7 +198,7 @@ def test_target_rejects_invalid_channel_metadata():
         _target("bad", (0,)).validate()
     with pytest.raises(ValueError):
         _target("bad", (2, 1)).validate()
-    with pytest.raises(ValueError, match="one linked emitter"):
+    with pytest.raises(ValueError, match="physical output channel"):
         _target("bad", (8,)).validate()
 
 
@@ -209,3 +209,11 @@ def test_routing_confirmation_callback_must_return_boolean():
             confirm_marker_routing=lambda: 1, confirm_sweep_routing=_confirm_all,
             marker_context_fingerprint="marker-context", emitters=[_target("cdt-left", (1,))],
         )
+
+
+
+def test_distinct_speakers_cannot_be_misdeclared_as_one_multi_channel_emitter():
+    with pytest.raises(ValueError, match="physical output channel"):
+        _target("both-cdt", (1, 2)).validate()
+    with pytest.raises(ValueError, match="physical output channel"):
+        _target("midbass-pair", (3, 4)).validate()
