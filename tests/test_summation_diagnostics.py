@@ -39,6 +39,7 @@ def test_complex_sum_matches_simultaneous_measurement():
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
         emitter_indices=(0, 1), individual_context=_contexts(), group_context=_contexts(),
+            individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "available"
@@ -59,6 +60,7 @@ def test_four_emitter_group_uses_measured_contribution_balance():
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
         emitter_indices=(0, 1, 2, 3), individual_context=_contexts(), group_context=_contexts(),
+            individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "available"
@@ -75,6 +77,7 @@ def test_complex_cancellation_is_reported_without_undefined_phase_error():
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
         emitter_indices=(2, 3), individual_context=_contexts(), group_context=_contexts(),
+            individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "available"
@@ -95,6 +98,7 @@ def test_only_common_valid_bins_are_used_and_missing_overlap_is_not_a_failure():
     result = diagnose_complex_summation(
         frequencies, responses, masks, combined, combined_mask,
         emitter_indices=(0, 1),
+            individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.frequency_bin_count == len(frequencies) - 20
@@ -104,6 +108,7 @@ def test_only_common_valid_bins_are_used_and_missing_overlap_is_not_a_failure():
     unavailable = diagnose_complex_summation(
         frequencies, responses, masks, combined, combined_mask,
         emitter_indices=(0, 1),
+            individual_context=_contexts(), group_context=_contexts(),
     )
     assert unavailable.status == "insufficient_common_valid_data"
     assert unavailable.frequency_bin_count == 0
@@ -118,6 +123,7 @@ def test_single_contributor_bins_do_not_masquerade_as_crossover_overlap():
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
         emitter_indices=(0, 1),
+            individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "insufficient_common_overlap_data"
@@ -132,11 +138,13 @@ def test_emitter_indices_are_validated_and_documented_groups_match_system_contra
         diagnose_complex_summation(
             frequencies, responses, masks, combined, np.ones(len(frequencies), bool),
             emitter_indices=(0, 0),
+            individual_context=_contexts(), group_context=_contexts(),
         )
     with pytest.raises(ValueError, match="unique indices"):
         diagnose_complex_summation(
             frequencies, responses, masks, combined, np.ones(len(frequencies), bool),
             emitter_indices=(0, True),
+            individual_context=_contexts(), group_context=_contexts(),
         )
 
     assert A10D_SUMMATION_GROUPS == (
@@ -159,6 +167,7 @@ def test_unweighted_residual_preserves_single_contributor_band_mismatches():
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
         emitter_indices=(0, 1),
+            individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "available"
@@ -177,6 +186,7 @@ def test_complex_summation_metrics_are_stable_for_large_finite_amplitudes():
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
         emitter_indices=(0, 1),
+            individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "available"
