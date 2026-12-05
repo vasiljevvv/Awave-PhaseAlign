@@ -7,7 +7,9 @@ from .signal_protocol import (
     analyze_capture, compute_complex_frf, detect_two_markers, estimate_clock_drift, estimate_sweep_start_sample, resample_to_playback_clock,
 )
 from .workflow import MeasurementState, MeasurementWorkflow
-from .quality import RepeatabilityReport, assess_repeatability
+from .quality import (
+    RepeatabilityReport, SweepSnrReport, assess_broadband_sweep_snr, assess_repeatability,
+)
 
 __all__ = [
     "AlignmentResult", "MimoFirResult", "fir_frequency_response",
@@ -15,7 +17,8 @@ __all__ = [
     "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
     "analyze_capture", "compute_complex_frf", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock",
-    "MeasurementState", "MeasurementWorkflow", "RepeatabilityReport", "assess_repeatability",
+    "MeasurementState", "MeasurementWorkflow", "RepeatabilityReport", "SweepSnrReport",
+    "assess_broadband_sweep_snr", "assess_repeatability",
 ]
 
 from .allpass import AllPassAlignmentResult, AllPassSetting, allpass_response, optimize_allpass_alignment
