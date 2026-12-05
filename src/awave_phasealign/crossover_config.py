@@ -6,7 +6,7 @@ Nominal HPF/LPF values never substitute for the measured complex response.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import hashlib
 import json
 import math
