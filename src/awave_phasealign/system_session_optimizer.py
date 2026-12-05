@@ -61,12 +61,6 @@ def optimize_measured_system(
         raise ValueError(
             "each emitter session must have its own distinct capture context fingerprint"
         )
-    shared_contexts = {session.system_context_fingerprint for session in sessions}
-    if len(shared_contexts) != 1 or None in shared_contexts:
-        raise ValueError(
-            "all seven sessions must declare the same non-empty system_context_fingerprint"
-        )
-
     full_contexts = tuple(session.summation_context for session in sessions)
     if any(context is None for context in full_contexts):
         raise ValueError(
@@ -74,6 +68,12 @@ def optimize_measured_system(
             "system_context_fingerprint alone is not sufficient"
         )
     first_context = full_contexts[0]
+    if any(
+        session.system_context_fingerprint is not None
+        and session.system_context_fingerprint != first_context.system_context_fingerprint
+        for session in sessions
+    ):
+        raise ValueError("legacy system_context_fingerprint conflicts with full summation measurement context")
     if any(context.fingerprint() != first_context.fingerprint() for context in full_contexts[1:]):
         differing = next(
             field.name
