@@ -67,8 +67,8 @@ class AudioBlock:
         samples = np.asarray(self.samples)
         if samples.ndim != 2 or samples.dtype != np.float32:
             raise ValueError("audio block must be a 2D float32 array")
-        if not np.all(np.isfinite(samples)):
-            raise ValueError("audio block contains non-finite samples")
+        # Preserve raw callback data; non-finite values are a measurement
+        # quality failure and are checked outside the real-time callback.
         immutable = np.frombuffer(samples.tobytes(order="C"), dtype=np.float32)
         object.__setattr__(self, "samples", immutable.reshape(samples.shape))
 
