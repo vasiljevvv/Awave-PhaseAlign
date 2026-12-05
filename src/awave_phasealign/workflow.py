@@ -10,6 +10,8 @@ class MeasurementState(str, Enum):
     PLAYBACK_CAPTURE = "playback_capture"
     QUALITY_CHECK = "quality_check"
     ANALYSIS = "analysis"
+    REPEAT_MEASUREMENT = "repeat_measurement"
+    REPEATABILITY_CHECK = "repeatability_check"
     RECOMMENDATION = "recommendation"
     WAIT_MANUAL_DSP_EDIT = "wait_manual_dsp_edit"
     VERIFY_MEASUREMENT = "verify_measurement"
@@ -25,6 +27,12 @@ class MeasurementWorkflow:
     routing_confirmed: bool = False
     recommendation_confirmed: bool = False
     verification_passed: bool = False
+    required_repeats: int = 3
+    completed_repeats: int = 0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.required_repeats, int) or self.required_repeats < 2:
+            raise ValueError("required_repeats must be an integer of at least 2")
 
     def routing_prepared(self) -> None:
         if self.state is not MeasurementState.PREPARE_ROUTING:
@@ -53,12 +61,35 @@ class MeasurementWorkflow:
         self.routing_confirmed = False
         self.recommendation_confirmed = False
         self.verification_passed = False
+        self.completed_repeats = 0
         self.state = MeasurementState.PREPARE_ROUTING
 
-    def analysis_finished(self, has_valid_recommendation: bool) -> None:
+    def analysis_finished(self, has_valid_measurement: bool) -> None:
         if self.state is not MeasurementState.ANALYSIS:
             raise RuntimeError("analysis is not active")
-        self.state = MeasurementState.RECOMMENDATION if has_valid_recommendation else MeasurementState.REJECTED
+        if not has_valid_measurement:
+            self.state = MeasurementState.REJECTED
+            return
+        self.completed_repeats += 1
+        self.state = (
+            MeasurementState.REPEAT_MEASUREMENT
+            if self.completed_repeats < self.required_repeats
+            else MeasurementState.REPEATABILITY_CHECK
+        )
+
+    def start_repeat_measurement(self) -> None:
+        if self.state is not MeasurementState.REPEAT_MEASUREMENT:
+            raise RuntimeError("a repeat measurement is not currently expected")
+        if not self.routing_confirmed:
+            raise RuntimeError("DSP routing must remain confirmed for repeat measurement")
+        # The same DSP routing and microphone position are retained. No DSP
+        # settings are changed between repeats.
+        self.state = MeasurementState.PLAYBACK_CAPTURE
+
+    def repeatability_result(self, accepted: bool) -> None:
+        if self.state is not MeasurementState.REPEATABILITY_CHECK:
+            raise RuntimeError("repeatability check is not expected")
+        self.state = MeasurementState.RECOMMENDATION if accepted else MeasurementState.RETRY
 
     def recommendation_presented(self) -> None:
         if self.state is not MeasurementState.RECOMMENDATION:
