@@ -833,7 +833,7 @@ def test_ess_harmonic_report_tracks_quadratic_distortion_without_claiming_thd():
     sample_rate = 48_000
     start_hz, end_hz = 100.0, 8_000.0
     protocol = build_protocol(ProtocolConfig(
-        sample_rate=sample_rate, sweep_duration_s=1.5,
+        sample_rate=sample_rate, sweep_duration_s=2.5,
         sweep_start_hz=start_hz, sweep_end_hz=end_hz,
     ))
     start = protocol.sweep_start_sample
