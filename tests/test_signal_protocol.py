@@ -332,6 +332,15 @@ def test_workflow_requires_manual_confirmation_and_never_auto_applies_dsp():
     w.capture_finished()
     w.quality_result(True)
     w.analysis_finished(True)
+    assert w.state is MeasurementState.REPEAT_MEASUREMENT
+    for _ in range(2):
+        w.start_repeat_measurement()
+        w.capture_finished()
+        w.quality_result(True)
+        w.analysis_finished(True)
+    assert w.completed_repeats == 3
+    assert w.state is MeasurementState.REPEATABILITY_CHECK
+    w.repeatability_result(True)
     w.recommendation_presented()
     assert w.state is MeasurementState.WAIT_MANUAL_DSP_EDIT
     w.confirm_manual_dsp_edit()
@@ -350,3 +359,27 @@ def test_workflow_retry_requires_new_manual_routing_confirmation():
     w.restart_after_retry()
     assert w.state is MeasurementState.PREPARE_ROUTING
     assert not w.routing_confirmed
+    assert w.completed_repeats == 0
+
+
+def test_workflow_repeatability_failure_blocks_recommendation():
+    w = MeasurementWorkflow("left_midbass", required_repeats=2)
+    w.routing_prepared()
+    w.confirm_routing()
+    w.capture_finished()
+    w.quality_result(True)
+    w.analysis_finished(True)
+    w.start_repeat_measurement()
+    w.capture_finished()
+    w.quality_result(True)
+    w.analysis_finished(True)
+    assert w.state is MeasurementState.REPEATABILITY_CHECK
+    w.repeatability_result(False)
+    assert w.state is MeasurementState.RETRY
+    with pytest.raises(RuntimeError):
+        w.recommendation_presented()
+
+
+def test_workflow_requires_at_least_two_repeats():
+    with pytest.raises(ValueError):
+        MeasurementWorkflow("speaker", required_repeats=1)
