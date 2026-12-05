@@ -109,8 +109,8 @@ A valid comparison requires all individual and group captures to share:
 - the same frequency grid and compatible time/phase reference;
 - unchanged DSP settings and processing state between the individual and
   group capture sets;
-- a consistent playback-level reference, signal-chain calibration and no
-  hidden AGC or gain changes;
+- the same fixed right-CDT reference-marker playback level, signal-chain
+  calibration and no hidden AGC or gain changes;
 - an exact frequency-grid identity, not merely an equal number of bins.
 
 Every individual `MeasurementSession` participating in the
@@ -120,13 +120,24 @@ requires all seven context fingerprints to be identical before optimization.
 The legacy `system_context_fingerprint` string is not a substitute for this
 object.
 
-The session checks the context against acquisition evidence: the exact ordered
-frequency-grid hash is recomputed from each accepted FRF, and the selected
-digital playback peak level is compared with `playback_level_dbfs` from the
-context. This value is the digital playback input level in dBFS, not acoustic
-SPL and not the DSP or computer hardware master-volume setting. A context-bound
+The context's `playback_level_dbfs` (also exposed as
+`reference_marker_level_dbfs`) is the fixed digital peak level of the right-CDT
+timing markers. It is not the per-emitter sweep level, acoustic SPL, or the DSP
+or computer hardware master-volume setting. Each emitter has its own fixed
+sweep-level calibration, because speaker sensitivity and usable microphone
+SNR differ. The exact generated sweep is the denominator of the complex FRF
+(`H(f)=Y(f)/X(f)`), so the known digital sweep amplitude is normalized out
+when estimating transfer response. The capture pipeline checks that the
+played sweep has the exact calibrated level for that emitter. A context-bound
 session cannot be restarted after a failed series without an explicitly
 supplied new full context and a fresh level calibration.
+
+This normalization is valid only to the extent that the acoustic/electronic
+chain is linear and time-invariant over the levels being compared. It does not
+remove loudspeaker compression, limiter action, clipping, level-dependent DSP
+processing, or other nonlinear behavior. Those effects require a separate
+multi-level linearity check before group-summation validation can be considered
+complete.
 
 The context records system identity, microphone position, reference path, a
 separate timebase-reference fingerprint, DSP state, playback-level reference
@@ -167,7 +178,9 @@ omitted when either compared complex magnitude is too small.
 - Do not infer polarity solely from the first visible impulse excursion.
 - Do not treat a single microphone position as a cabin-wide validation.
 - Any change to microphone position, reference path, timebase method, DSP state,
-  signal chain, or digital playback level invalidates the shared context and
-  requires a new compatible measurement set. Routing must match the specific
-  individual/group capture pattern in the accepted protocol; its expected
-  differences between those patterns are not themselves a context mismatch.
+  signal chain, or fixed reference-marker level invalidates the shared context
+  and requires a new compatible measurement set. Per-emitter sweep levels are
+  separately calibrated and fixed within each emitter's repeat series.
+  Routing must match the specific individual/group capture pattern in the
+  accepted protocol; its expected differences between those patterns are not
+  themselves a context mismatch.
