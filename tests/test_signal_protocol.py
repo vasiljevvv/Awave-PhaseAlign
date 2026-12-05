@@ -314,6 +314,38 @@ def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
     valid = result.frf.valid_bins & (frequencies > 300) & (frequencies < 14_000)
     assert np.max(np.abs(result.frf.transfer[valid] - expected[valid])) < 0.04
 
+
+def test_capture_pipeline_blocks_recommendation_when_broadband_snr_is_low():
+    sample_rate = 48_000
+    config = ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=1.0,
+        sweep_start_hz=100.0, sweep_end_hz=18_000.0, marker_gap_s=0.1,
+    )
+    protocol = build_protocol(config)
+    reference_ir = np.zeros(180)
+    reference_ir[100] = 0.8
+    weak_target_ir = np.zeros(512)
+    weak_target_ir[240] = 0.01
+    reference_path = np.convolve(protocol.stereo[:, 1], reference_ir)
+    target_path = np.convolve(protocol.stereo[:, 0], weak_target_ir)
+    playback_capture = np.zeros(max(len(reference_path), len(target_path)))
+    playback_capture[:len(reference_path)] += reference_path
+    playback_capture[:len(target_path)] += target_path
+    playback_capture = np.pad(playback_capture, (0, 1000))
+    capture_positions = np.arange(len(playback_capture), dtype=np.float64)
+    raw = playback_capture.copy()
+    raw += np.random.default_rng(2026).normal(0.0, 0.005, len(raw))
+    raw = np.pad(raw, (250, 0))
+    result = analyze_capture(
+        raw, protocol, ir_pre_s=0.010, ir_post_s=0.050,
+        fft_length=16_384, window_alpha=0.0, min_broadband_snr_db=20.0,
+    )
+    assert result.quality_report.accepted
+    assert result.broadband_snr_report is not None
+    assert not result.broadband_snr_report.accepted
+    assert not result.recommendation_ready
+
+
 def test_quality_gate_rejects_clipping_and_excess_drift():
     clock = estimate_clock_drift((
         type("M", (), {"sample_position": 0.0, "normalized_peak": 0.9})(),
