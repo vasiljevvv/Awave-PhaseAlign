@@ -5,6 +5,7 @@ from awave_phasealign.signal_protocol import (
     resample_to_playback_clock, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
     estimate_sweep_start_sample, MarkerDetection, _sample_fractional_positions,
     _refine_marker_pair_separation, compute_complex_frf_from_sweep,
+    _fft_full_convolution,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 
@@ -748,3 +749,41 @@ def test_primary_full_sweep_frf_is_contaminated_by_memoryless_cubic_distortion()
     assert np.max(linear_error_db) < 1e-8
     assert ripple_db[1] > 1.0
     assert ripple_db[1] > ripple_db[0] + 0.5
+
+
+
+def test_ess_deconvolution_places_cubic_third_harmonic_before_linear_peak():
+    sample_rate = 48_000
+    start_hz, end_hz, duration = 100.0, 8_000.0, 1.5
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=duration,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    start = protocol.sweep_start_sample
+    excitation = protocol.stereo[
+        start:start + protocol.sweep_length_samples, 0
+    ]
+    recording = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+    recording[start:start + len(excitation)] = (
+        excitation + 20.0 * excitation ** 3
+    )
+    deconvolution = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz,
+        sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+    )
+    full_ir = _fft_full_convolution(recording, deconvolution.inverse_filter)
+    harmonic_offset = (
+        duration * np.log(3.0) / np.log(end_hz / start_hz) * sample_rate
+    )
+    harmonic_center = int(round(
+        deconvolution.detected_peak_sample - harmonic_offset
+    ))
+    radius = round(0.004 * sample_rate)
+    third_harmonic_peak = float(np.max(np.abs(
+        full_ir[harmonic_center - radius:harmonic_center + radius + 1]
+    )))
+    relative_h3_db = 20.0 * np.log10(
+        max(third_harmonic_peak, 1e-15) / abs(deconvolution.peak_value)
+    )
+    assert -36.0 < relative_h3_db < -18.0
