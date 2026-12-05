@@ -252,3 +252,72 @@ def test_ir_tail_diagnostic_validates_window_and_peak():
     )
     with pytest.raises(ValueError):
         assess_ir_tail(outside)
+
+
+def test_frequency_dependent_snr_accepts_clean_sweep_in_each_band():
+    from awave_phasealign.quality import assess_frequency_dependent_snr
+
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=1.0))
+    recording = np.zeros(protocol.stereo.shape[0] + 2048, dtype=np.float64)
+    start = protocol.sweep_start_sample
+    count = protocol.sweep_length_samples
+    recording[start:start + count] = protocol.stereo[
+        start:start + count, 0
+    ]
+    report = assess_frequency_dependent_snr(
+        recording, protocol, start, _dummy_deconvolution(protocol),
+        bands_hz=((100.0, 200.0), (1000.0, 2000.0)),
+        min_snr_db=15.0,
+    )
+    assert report.accepted
+    assert len(report.bands) == 2
+    assert all(band.accepted for band in report.bands)
+    assert all(band.snr_db > 15.0 for band in report.bands)
+
+
+def test_frequency_dependent_snr_rejects_only_the_contaminated_band():
+    from awave_phasealign.quality import assess_frequency_dependent_snr
+
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=1.0))
+    recording = np.zeros(protocol.stereo.shape[0] + 2048, dtype=np.float64)
+    start = protocol.sweep_start_sample
+    count = protocol.sweep_length_samples
+    recording[start:start + count] = protocol.stereo[start:start + count, 0]
+    fs = protocol.sample_rate
+    pre_gap = protocol.sweep_start_sample - protocol.marker_1_sample - protocol.marker_length_samples
+    pre_start = max(0, start - pre_gap + int(0.025 * fs))
+    pre_end = start - int(0.025 * fs)
+    post_start = start + count + int(0.050 * fs)
+    post_end = min(
+        len(recording),
+        start + count + protocol.marker_post_gap_samples - int(0.025 * fs),
+    )
+    for a, b in ((pre_start, pre_end), (post_start, post_end)):
+        t = np.arange(b - a) / fs
+        recording[a:b] += 0.2 * np.sin(2 * np.pi * 150.0 * t)
+    report = assess_frequency_dependent_snr(
+        recording, protocol, start, _dummy_deconvolution(protocol),
+        bands_hz=((100.0, 200.0), (1000.0, 2000.0)),
+        min_snr_db=15.0,
+    )
+    assert not report.accepted
+    assert not report.bands[0].accepted
+    assert report.bands[1].accepted
+
+
+def test_frequency_dependent_snr_rejects_band_below_available_noise_resolution():
+    from awave_phasealign.quality import assess_frequency_dependent_snr
+
+    protocol = build_protocol(ProtocolConfig(
+        sweep_duration_s=0.5, marker_gap_s=0.05, marker_post_gap_s=0.05
+    ))
+    recording = np.zeros(protocol.stereo.shape[0] + 256)
+    start = protocol.sweep_start_sample
+    count = protocol.sweep_length_samples
+    recording[start:start + count] = protocol.stereo[start:start + count, 0]
+    report = assess_frequency_dependent_snr(
+        recording, protocol, start, _dummy_deconvolution(protocol),
+        bands_hz=((20.0, 21.0),),
+    )
+    assert not report.accepted
+    assert "too short" in report.bands[0].reason
