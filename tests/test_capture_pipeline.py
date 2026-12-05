@@ -24,6 +24,7 @@ class FakeCapture:
         self.remaining = total_frames
         self.cursor = 0
         self.events = events
+        self.signal_value = signal_value
 
     def start(self):
         self.events.append("capture.start")
@@ -85,6 +86,7 @@ class FakeBackend:
         self.capture_rate = capture_rate
         self.channels = channels
         self.underflows = underflows
+        self.signal_value = signal_value
         self.capture = None
         self.playback = None
 
