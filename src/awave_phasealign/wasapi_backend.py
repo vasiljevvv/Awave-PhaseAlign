@@ -30,6 +30,10 @@ class AudioBackendError(RuntimeError):
     """Audio endpoint discovery, negotiation, or stream failure."""
 
 
+def _is_wasapi(host_api: str) -> bool:
+    return "wasapi" in host_api.casefold()
+
+
 def _status_flag(status: Any, name: str) -> bool:
     try:
         return bool(getattr(status, name))
@@ -259,7 +263,7 @@ class PortAudioWindowsBackend:
         return info
 
     def _extra_settings(self, device: AudioDevice, exclusive: bool) -> Any:
-        if device.host_api.casefold() == "wasapi":
+        if _is_wasapi(device.host_api):
             return self._sd.WasapiSettings(
                 exclusive=exclusive,
                 auto_convert=False,
@@ -279,7 +283,7 @@ class PortAudioWindowsBackend:
             return ()
         rates = sample_rates or DEFAULT_SAMPLE_RATES
         formats: list[AudioFormat] = []
-        modes = (False, True) if device.host_api.casefold() == "wasapi" else (False,)
+        modes = (False, True) if _is_wasapi(device.host_api) else (False,)
         check = (
             self._sd.check_input_settings if input_direction
             else self._sd.check_output_settings
