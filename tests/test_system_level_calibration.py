@@ -18,18 +18,20 @@ def _report(level, peak=-18.0, snr=30.0, clipping=0.0, stable=True):
     )
 
 
-def _target(emitter_id, channels, *, confirmed=True):
+def _target(emitter_id, channels):
     return EmitterLevelTarget(
         emitter_id=emitter_id,
         channels=channels,
         context_fingerprint=f"usb-mic|dac|48k|{emitter_id}",
-        routing_confirmed=confirmed,
     )
 
 
+def _confirm_all(target):
+    return True
+
+
 def test_system_calibrates_reference_marker_once_and_each_physical_emitter_separately():
-    marker_calls = []
-    sweep_calls = []
+    calls = []
     emitters = [
         _target("cdt-left", (1,)),
         _target("cdt-right", (2,)),
@@ -41,39 +43,48 @@ def test_system_calibrates_reference_marker_once_and_each_physical_emitter_separ
     ]
 
     def marker_probe(level):
-        marker_calls.append(level)
+        calls.append(("marker_probe", level))
         return _report(level)
 
+    def confirm_sweep(target):
+        calls.append(("confirm", target.emitter_id))
+        return True
+
     def sweep_probe(target, level):
-        sweep_calls.append((target.emitter_id, target.channels, level))
+        calls.append(("sweep_probe", target.emitter_id, target.channels, level))
         return _report(level)
 
     result = calibrate_system_levels(
         marker_probe=marker_probe,
         sweep_probe=sweep_probe,
+        confirm_marker_routing=lambda: calls.append(("confirm_marker",)) or True,
+        confirm_sweep_routing=confirm_sweep,
         marker_context_fingerprint="usb-mic|dac|48k|right-cdt-marker",
-        marker_routing_confirmed=True,
         emitters=emitters,
     )
     assert result.accepted
-    assert len(marker_calls) == 1
+    assert calls.count(("confirm_marker",)) == 1
+    assert sum(1 for c in calls if c[0] == "marker_probe") == 1
     assert len(result.sweep_results) == 7
-    assert {emitter_id for emitter_id, _, _ in sweep_calls} == {
+    assert {c[1] for c in calls if c[0] == "sweep_probe"} == {
         "cdt-left", "cdt-right", "r6-left", "r6-right",
         "tonemix-left", "tonemix-right", "subwoofer",
     }
     assert result.sweep_for("subwoofer").accepted
+    # Each sweep routing confirmation is adjacent to its own probe sequence,
+    # not collected in a stale up-front batch.
+    assert calls.index(("confirm", "cdt-left")) < calls.index(("sweep_probe", "cdt-left", (1,), -36.0))
 
 
 def test_unconfirmed_marker_route_fails_closed_before_any_probe():
     calls = []
-    targets = [_target("cdt-left", (1,))]
     result = calibrate_system_levels(
         marker_probe=lambda level: calls.append(("marker", level)) or _report(level),
         sweep_probe=lambda target, level: calls.append((target.emitter_id, level)) or _report(level),
+        confirm_marker_routing=lambda: False,
+        confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
-        marker_routing_confirmed=False,
-        emitters=targets,
+        emitters=[_target("cdt-left", (1,))],
     )
     assert not result.accepted
     assert calls == []
@@ -81,28 +92,36 @@ def test_unconfirmed_marker_route_fails_closed_before_any_probe():
     assert "not confirmed" in result.reasons[0]
 
 
-def test_any_unconfirmed_emitter_route_prevents_all_probes():
+def test_unconfirmed_emitter_stops_before_its_probe_and_remaining_emitters():
     calls = []
-    targets = [_target("cdt-left", (1,)), _target("r6-left", (3,), confirmed=False)]
+    targets = [_target("cdt-left", (1,)), _target("r6-left", (3,)), _target("subwoofer", (7, 8))]
+    def confirm(target):
+        calls.append(("confirm", target.emitter_id))
+        return target.emitter_id == "cdt-left"
     result = calibrate_system_levels(
         marker_probe=lambda level: calls.append(("marker", level)) or _report(level),
-        sweep_probe=lambda target, level: calls.append((target.emitter_id, level)) or _report(level),
+        sweep_probe=lambda target, level: calls.append(("sweep", target.emitter_id)) or _report(level),
+        confirm_marker_routing=lambda: True,
+        confirm_sweep_routing=confirm,
         marker_context_fingerprint="marker-context",
-        marker_routing_confirmed=True,
         emitters=targets,
     )
     assert not result.accepted
-    assert calls == []
-    assert "r6-left" in result.reasons[0]
+    assert ("sweep", "cdt-left") in calls
+    assert ("confirm", "r6-left") in calls
+    assert ("sweep", "r6-left") not in calls
+    assert ("confirm", "subwoofer") not in calls
+    assert any("r6-left" in reason for reason in result.reasons)
 
 
-def test_marker_failure_blocks_all_sweep_probes():
+def test_marker_failure_blocks_all_sweep_probes_and_routing_prompts():
     calls = []
     result = calibrate_system_levels(
         marker_probe=lambda level: _report(level, stable=False),
         sweep_probe=lambda target, level: calls.append(target.emitter_id) or _report(level),
+        confirm_marker_routing=lambda: True,
+        confirm_sweep_routing=lambda target: calls.append(("confirm", target.emitter_id)) or True,
         marker_context_fingerprint="marker-context",
-        marker_routing_confirmed=True,
         emitters=[_target("cdt-left", (1,))],
     )
     assert not result.accepted
@@ -118,8 +137,9 @@ def test_sweep_failure_is_reported_for_the_specific_emitter():
     result = calibrate_system_levels(
         marker_probe=_report,
         sweep_probe=sweep_probe,
+        confirm_marker_routing=lambda: True,
+        confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
-        marker_routing_confirmed=True,
         emitters=[_target("cdt-left", (1,)), _target("subwoofer", (7, 8))],
     )
     assert not result.accepted
@@ -132,8 +152,9 @@ def test_duplicate_ids_and_channel_collisions_are_rejected():
     common = dict(
         marker_probe=_report,
         sweep_probe=lambda target, level: _report(level),
+        confirm_marker_routing=lambda: True,
+        confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
-        marker_routing_confirmed=True,
     )
     with pytest.raises(ValueError, match="unique"):
         calibrate_system_levels(
@@ -150,8 +171,9 @@ def test_linked_subwoofer_outputs_must_be_one_group():
         calibrate_system_levels(
             marker_probe=_report,
             sweep_probe=lambda target, level: _report(level),
+            confirm_marker_routing=lambda: True,
+            confirm_sweep_routing=_confirm_all,
             marker_context_fingerprint="marker-context",
-            marker_routing_confirmed=True,
             emitters=[_target("subwoofer", (7,))],
         )
 
@@ -160,7 +182,8 @@ def test_empty_emitters_and_empty_context_are_rejected():
     common = dict(
         marker_probe=_report,
         sweep_probe=lambda target, level: _report(level),
-        marker_routing_confirmed=True,
+        confirm_marker_routing=lambda: True,
+        confirm_sweep_routing=_confirm_all,
     )
     with pytest.raises(ValueError):
         calibrate_system_levels(**common, marker_context_fingerprint="marker", emitters=[])
@@ -178,8 +201,9 @@ def test_each_emitter_uses_its_own_context_fingerprint():
     result = calibrate_system_levels(
         marker_probe=_report,
         sweep_probe=sweep_probe,
+        confirm_marker_routing=lambda: True,
+        confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
-        marker_routing_confirmed=True,
         emitters=[_target("cdt-left", (1,)), _target("r6-right", (4,))],
     )
     assert result.accepted
@@ -195,4 +219,16 @@ def test_target_rejects_invalid_channel_metadata():
     with pytest.raises(ValueError):
         _target("bad", (2, 1)).validate()
     with pytest.raises(ValueError):
-        _target("bad", (7, 8,)).validate()
+        _target("bad", (7, 8, 1)).validate()
+
+
+def test_routing_confirmation_callback_must_return_boolean():
+    with pytest.raises(ValueError, match="return boolean"):
+        calibrate_system_levels(
+            marker_probe=_report,
+            sweep_probe=lambda target, level: _report(level),
+            confirm_marker_routing=lambda: 1,
+            confirm_sweep_routing=_confirm_all,
+            marker_context_fingerprint="marker-context",
+            emitters=[_target("cdt-left", (1,))],
+        )
