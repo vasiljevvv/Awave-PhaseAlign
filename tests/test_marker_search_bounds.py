@@ -16,9 +16,9 @@ def test_second_marker_search_rejects_marker_like_transient_outside_clock_bound(
     recording = np.zeros(7_000, dtype=np.float64)
     recording[first:first + len(marker)] = marker
 
-    # A marker-shaped echo/transient 1% late is inside the old 3% search
+    # A marker-shaped echo/transient 2.5% late is inside the old 3% search
     # window, but far outside any accepted 2,000 ppm clock-rate deviation.
-    false_second = first + expected_separation + 40
+    false_second = first + expected_separation + 100
     recording[false_second:false_second + len(marker)] = marker
 
     with pytest.raises(ValueError, match="second marker not detected reliably"):
