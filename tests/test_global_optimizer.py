@@ -244,7 +244,7 @@ def test_two_emitter_search_matches_exhaustive_delay_and_phase_grid_with_multipa
         delayed = target * np.exp(-2j * np.pi * frequencies * delay_ms / 1000.0)
         for phase_deg in range(0, 360, 6):
             summed = reference + delayed * np.exp(1j * np.deg2rad(phase_deg))
-            score = np.mean(np.square(np.abs(summed)) / denominator)
+            score = float(np.sum(np.square(np.abs(summed))) / np.sum(denominator))
             exhaustive_scores.append(score)
             exhaustive_states.append((delay_ms, phase_deg))
     best_index = int(np.argmax(exhaustive_scores))
@@ -290,7 +290,7 @@ def test_multireflection_seven_emitter_search_is_deterministic_and_never_regress
         np.sum(np.abs(responses), axis=0)
     )
 
-    assert first.score >= float(np.mean(baseline)) - 1e-12
+    assert first.score >= baseline - 1e-12
     assert first.score == pytest.approx(second.score, abs=1e-14)
     assert first.iterations == second.iterations
     assert first.evaluated_candidates == second.evaluated_candidates
