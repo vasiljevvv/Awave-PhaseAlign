@@ -529,9 +529,25 @@ def assess_frequency_dependent_snr(
         ]
         band_noise = float(np.mean(quiet_band_powers))
         noise_spread_db = None
-        if len(quiet_band_powers) >= 2:
-            largest = max(quiet_band_powers)
-            smallest = min(quiet_band_powers)
+        if len(usable_noise) >= 2:
+            # Compare equal-duration slices. Comparing whole pre/post windows
+            # would bias the result because their durations can differ greatly,
+            # and a single long periodogram has lower variance than a short one.
+            stationarity_samples = min(len(quiet[index]) for index in usable_noise)
+            stationarity_fft = 1 << (stationarity_samples - 1).bit_length()
+            stationarity_powers = []
+            for index in usable_noise:
+                _, stationarity_psd = _one_sided_periodogram(
+                    quiet[index][:stationarity_samples], fs, stationarity_fft
+                )
+                stationarity_powers.append(float(
+                    np.sum(stationarity_psd[
+                        (np.fft.rfftfreq(stationarity_fft, d=1.0 / fs) >= low)
+                        & (np.fft.rfftfreq(stationarity_fft, d=1.0 / fs) < high)
+                    ]) * (fs / stationarity_fft)
+                ))
+            largest = max(stationarity_powers)
+            smallest = min(stationarity_powers)
             if smallest <= 1e-30:
                 noise_spread_db = float('inf') if largest > 1e-30 else 0.0
             else:
