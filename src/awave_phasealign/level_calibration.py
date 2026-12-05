@@ -64,8 +64,14 @@ class LevelProbeReport:
         )
         if not all(math.isfinite(v) for v in numeric):
             raise ValueError("probe report values must be finite")
+        if self.playback_level_dbfs > 0 or self.captured_peak_dbfs > 0:
+            raise ValueError("digital playback and captured peaks cannot exceed 0 dBFS")
+        if self.signal_rms_dbfs > 0 or self.noise_rms_dbfs > 0:
+            raise ValueError("RMS levels cannot exceed 0 dBFS")
         if not 0 <= self.clipping_fraction <= 1:
             raise ValueError("clipping_fraction must be in [0, 1]")
+        if not isinstance(self.stable, bool):
+            raise ValueError("stable must be boolean")
 
 
 @dataclass(frozen=True)
