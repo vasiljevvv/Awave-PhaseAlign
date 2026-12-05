@@ -107,7 +107,7 @@ def test_session_rejects_bad_single_capture_without_adding_it_to_series():
     session = _ready_session()
     assert not session.record_capture(_analysis(ready=False), context_fingerprint="setup-v1")
     assert session.state is MeasurementState.RETRY
-    assert session.responses == []
+    assert session.responses == ()
     assert session.completed_repeats == 0
 
 
@@ -125,7 +125,7 @@ def test_session_failed_repeatability_blocks_recommendation_and_retry_resets_ser
 
     session.restart_after_retry(context_fingerprint="setup-v2")
     assert session.state is MeasurementState.PREPARE_ROUTING
-    assert session.responses == []
+    assert session.responses == ()
     assert session.completed_repeats == 0
 
 
