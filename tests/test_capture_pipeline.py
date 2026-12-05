@@ -83,7 +83,10 @@ class FakeBackend:
         self.playback = None
 
     def open_input(self, device, audio_format, *, queue_blocks=256):
-        total = round(\n            self.protocol.stereo.shape[0] * self.capture_rate / self.protocol.sample_rate\n            + 0.150 * self.capture_rate\n        )
+        total = round(
+            self.protocol.stereo.shape[0] * self.capture_rate / self.protocol.sample_rate
+            + 0.150 * self.capture_rate
+        )
         self.capture = FakeCapture(
             sample_rate=self.capture_rate, channels=self.channels,
             total_frames=total, events=self.events,
