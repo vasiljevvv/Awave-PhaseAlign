@@ -1053,7 +1053,9 @@ def analyze_capture(
     )
     # Local import avoids a module cycle: quality.py consumes the protocol
     # dataclasses but analyze_capture may use its diagnostic at runtime.
-    from .quality import (\n        assess_broadband_sweep_snr, assess_frequency_dependent_snr, assess_ir_tail,\n    )
+    from .quality import (
+        assess_broadband_sweep_snr, assess_frequency_dependent_snr, assess_ir_tail,
+    )
     broadband_snr = assess_broadband_sweep_snr(
         corrected,
         protocol,
@@ -1062,5 +1064,11 @@ def analyze_capture(
         min_snr_db=min_broadband_snr_db,
     )
     ir_tail = assess_ir_tail(deconvolution)
-    frequency_snr = assess_frequency_dependent_snr(\n        corrected, protocol, sweep_start, deconvolution,\n        min_snr_db=min_frequency_band_snr_db,\n    )
-    return CaptureAnalysis(\n        clock, quality, corrected, sweep_start, deconvolution, frf,\n        broadband_snr, ir_tail, frequency_snr,\n    )
+    frequency_snr = assess_frequency_dependent_snr(
+        corrected, protocol, sweep_start, deconvolution,
+        min_snr_db=min_frequency_band_snr_db,
+    )
+    return CaptureAnalysis(
+        clock, quality, corrected, sweep_start, deconvolution, frf,
+        broadband_snr, ir_tail, frequency_snr,
+    )
