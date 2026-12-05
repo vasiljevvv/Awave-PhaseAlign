@@ -89,12 +89,24 @@ class QualityReport:
 
 
 def estimate_sweep_start_sample(
-    first_marker: MarkerDetection, protocol: ProtocolSignal
+    first_marker: MarkerDetection,
+    protocol: ProtocolSignal,
+    *,
+    clock_ratio: float = 1.0,
 ) -> float:
-    """Map first marker to sweep start after capture clock correction."""
+    """Map the first raw-capture marker position into playback-clock samples.
+
+    clock_ratio is capture samples / playback sample. Since the resampler
+    output sample n reads the raw capture at n * clock_ratio, a detected raw
+    marker position must first be divided by clock_ratio before adding the
+    known playback-sample interval from marker to sweep.
+    """
     if not np.isfinite(first_marker.sample_position) or first_marker.sample_position < 0:
         raise ValueError("first marker position must be finite and non-negative")
-    return float(first_marker.sample_position + protocol.sweep_start_sample - protocol.marker_1_sample)
+    if not np.isfinite(clock_ratio) or clock_ratio <= 0:
+        raise ValueError("clock_ratio must be finite and positive")
+    corrected_marker_position = first_marker.sample_position / clock_ratio
+    return float(corrected_marker_position + protocol.sweep_start_sample - protocol.marker_1_sample)
 
 
 def _chirp(start_hz: float, end_hz: float, count: int, sample_rate: int) -> np.ndarray:
