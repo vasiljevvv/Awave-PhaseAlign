@@ -286,8 +286,9 @@ def test_multireflection_seven_emitter_search_is_deterministic_and_never_regress
         frequencies, responses, active_masks=active,
         delay_candidates_ms=delay_grid, max_iterations=30,
     )
-    baseline = np.square(np.abs(np.sum(responses, axis=0))) / np.square(
-        np.sum(np.abs(responses), axis=0)
+    baseline = float(
+        np.sum(np.square(np.abs(np.sum(responses, axis=0))))
+        / np.sum(np.square(np.sum(np.abs(responses), axis=0)))
     )
 
     assert first.score >= baseline - 1e-12
