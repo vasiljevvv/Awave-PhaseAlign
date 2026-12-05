@@ -64,8 +64,10 @@ def execute_protocol_capture(
         raise ValueError("capture context does not match the measurement session")
     if session.selected_level_dbfs is None:
         raise RuntimeError("a successful fixed-level calibration is required")
-    if input_format.sample_rate < 8_000 or output_format.sample_rate != protocol.sample_rate:
-        raise ValueError("input rate must be valid and output rate must match protocol")
+    input_format.validate(max_channels=input_device.max_input_channels)
+    output_format.validate(max_channels=output_device.max_output_channels, allow_integer=False)
+    if output_format.sample_rate != protocol.sample_rate:
+        raise ValueError("output rate must match protocol")
     if output_format.channels != 2 or output_format.dtype != "float32":
         raise ValueError("protocol playback requires a stereo float32 output format")
     if input_format.channels < 1:
@@ -77,9 +79,9 @@ def execute_protocol_capture(
     if (isinstance(input_channel, bool) or not isinstance(input_channel, int)
             or not 0 <= input_channel < input_format.channels):
         raise ValueError("input_channel is outside the selected microphone format")
-    if (not math.isfinite(read_timeout_s) or read_timeout_s <= 0):
+    if (isinstance(read_timeout_s, bool) or not math.isfinite(read_timeout_s) or read_timeout_s <= 0):
         raise ValueError("read_timeout_s must be positive and finite")
-    if not math.isfinite(capture_tail_s) or capture_tail_s < 0.05:
+    if isinstance(capture_tail_s, bool) or not math.isfinite(capture_tail_s) or capture_tail_s < 0.05:
         raise ValueError("capture_tail_s must be finite and at least 50 ms")
     playback_frames = int(np.asarray(protocol.stereo).shape[0])
     if playback_frames < 1 or np.asarray(protocol.stereo).shape != (playback_frames, 2):
@@ -110,7 +112,7 @@ def execute_protocol_capture(
     timeout = total_timeout_s
     if timeout is None:
         timeout = playback_frames / output_format.sample_rate * 2.0 + 10.0
-    if not math.isfinite(timeout) or timeout <= 0:
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("total_timeout_s must be positive and finite")
 
     monitor = CaptureStreamMonitor(StreamMonitorConfig(
