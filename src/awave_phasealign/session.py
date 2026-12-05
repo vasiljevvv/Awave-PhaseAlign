@@ -35,6 +35,7 @@ class MeasurementSession:
         required_repeats: int = 3,
         system_context_fingerprint: str | None = None,
         channel_group: tuple[int, ...] | None = None,
+        acoustic_crossover_fingerprint: str | None = None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
@@ -49,7 +50,13 @@ class MeasurementSession:
                 raise ValueError(
                     "channel_group must be one A10D physical group: (1,) through (6,) or (7, 8)"
                 )
+        if (acoustic_crossover_fingerprint is not None
+                and (not isinstance(acoustic_crossover_fingerprint, str)
+                     or len(acoustic_crossover_fingerprint) != 64
+                     or any(ch not in "0123456789abcdef" for ch in acoustic_crossover_fingerprint))):
+            raise ValueError("acoustic_crossover_fingerprint must be a lowercase SHA-256 hex digest")
         self._context_fingerprint = context_fingerprint
+        self._acoustic_crossover_fingerprint = acoustic_crossover_fingerprint
         self._system_context_fingerprint = system_context_fingerprint
         self._channel_group = channel_group
         self._workflow = MeasurementWorkflow(
@@ -73,6 +80,11 @@ class MeasurementSession:
     def context_fingerprint(self) -> str:
         """Fingerprint of the unchanged routing/device/calibration context."""
         return self._context_fingerprint
+
+    @property
+    def acoustic_crossover_fingerprint(self) -> str | None:
+        """Fingerprint of acoustic HPF/LPF declarations fixed for this series."""
+        return self._acoustic_crossover_fingerprint
 
     @property
     def system_context_fingerprint(self) -> str | None:
