@@ -2,7 +2,8 @@
 
 The reference marker is calibrated once on the fixed right CDT reference.
 Each physical emitter gets its own sweep level. This module does not perform
-audio I/O or control DSP routing; the caller must obtain explicit confirmation.
+audio I/O or control DSP routing; confirmation callbacks must obtain the user's
+fresh confirmation immediately before each probe.
 """
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ class EmitterLevelTarget:
     emitter_id: str
     channels: tuple[int, ...]
     context_fingerprint: str
-    routing_confirmed: bool
 
     def validate(self) -> None:
         if not isinstance(self.emitter_id, str) or not self.emitter_id.strip():
@@ -42,8 +42,6 @@ class EmitterLevelTarget:
         if 7 in self.channels or 8 in self.channels:
             if self.channels != (7, 8):
                 raise ValueError("A10D subwoofer outputs 7–8 must be calibrated as one linked emitter")
-        if not isinstance(self.routing_confirmed, bool):
-            raise ValueError("routing_confirmed must be boolean")
 
 
 @dataclass(frozen=True)
@@ -73,24 +71,28 @@ def calibrate_system_levels(
     *,
     marker_probe: Callable[[float], LevelProbeReport],
     sweep_probe: Callable[[EmitterLevelTarget, float], LevelProbeReport],
+    confirm_marker_routing: Callable[[], bool],
+    confirm_sweep_routing: Callable[[EmitterLevelTarget], bool],
     marker_context_fingerprint: str,
-    marker_routing_confirmed: bool,
     emitters: Sequence[EmitterLevelTarget],
     marker_config: LevelCalibrationConfig = LevelCalibrationConfig(),
     sweep_config: LevelCalibrationConfig = LevelCalibrationConfig(),
 ) -> SystemLevelCalibrationResult:
     """Calibrate the fixed right-CDT marker, then every physical emitter sweep.
 
-    No probe is played unless marker routing and every emitter routing have
-    already been explicitly confirmed. The marker is calibrated once; sweep
-    levels are independently selected for each emitter. The supplied probe
-    callbacks must use band-limited test signals appropriate to the active
-    driver/crossover band and return capture statistics at the requested level.
+    The marker-routing callback is called before the first acoustic probe.
+    The sweep-routing callback is called separately immediately before each
+    emitter's probes, allowing the user to change manual mute/routing safely
+    between emitters. A declined or invalid confirmation stops the sequence.
+    The marker is calibrated once; sweep levels are independently selected.
+    Probe callbacks must use band-limited test signals appropriate to the
+    active driver/crossover band and return capture statistics at the requested
+    digital playback level.
     """
     if not isinstance(marker_context_fingerprint, str) or not marker_context_fingerprint.strip():
         raise ValueError("marker_context_fingerprint must be a non-empty string")
-    if not isinstance(marker_routing_confirmed, bool):
-        raise ValueError("marker_routing_confirmed must be boolean")
+    if not callable(confirm_marker_routing) or not callable(confirm_sweep_routing):
+        raise TypeError("routing confirmation callbacks must be callable")
     if not isinstance(emitters, Sequence) or isinstance(emitters, (str, bytes)) or not emitters:
         raise ValueError("at least one emitter target is required")
 
@@ -109,17 +111,12 @@ def calibrate_system_levels(
         ids.add(target.emitter_id)
         used_channels.update(target.channels)
 
-    # Fail closed before any acoustic probe if the user has not confirmed all
-    # manual mute/routing operations. This prevents a calibration tone from
-    # reaching an unintended speaker.
-    if not marker_routing_confirmed:
+    marker_confirmed = confirm_marker_routing()
+    if not isinstance(marker_confirmed, bool):
+        raise ValueError("marker routing confirmation callback must return boolean")
+    if not marker_confirmed:
         return SystemLevelCalibrationResult(
-            None, (), ("right CDT reference-marker routing is not confirmed",)
-        )
-    unconfirmed = tuple(t.emitter_id for t in emitters if not t.routing_confirmed)
-    if unconfirmed:
-        return SystemLevelCalibrationResult(
-            None, (), ("sweep routing is not confirmed for: " + ", ".join(unconfirmed),)
+            None, (), ("right CDT reference-marker routing was not confirmed",)
         )
 
     marker = calibrate_playback_level(
@@ -135,6 +132,15 @@ def calibrate_system_levels(
     sweep_results: list[tuple[str, LevelCalibrationResult]] = []
     reasons: list[str] = []
     for target in emitters:
+        confirmed = confirm_sweep_routing(target)
+        if not isinstance(confirmed, bool):
+            raise ValueError(
+                f"sweep routing confirmation for {target.emitter_id} must return boolean"
+            )
+        if not confirmed:
+            reasons.append(f"sweep routing was not confirmed for {target.emitter_id}; remaining calibration stopped")
+            break
+
         result = calibrate_playback_level(
             lambda level, selected=target: sweep_probe(selected, level),
             context_fingerprint=target.context_fingerprint,
@@ -146,4 +152,6 @@ def calibrate_system_levels(
                 f"{target.emitter_id} sweep calibration failed: " + "; ".join(result.reasons)
             )
 
+    if len(sweep_results) != len(emitters) and not reasons:
+        reasons.append("system sweep calibration is incomplete")
     return SystemLevelCalibrationResult(marker, tuple(sweep_results), tuple(reasons))
