@@ -429,9 +429,11 @@ def assess_frequency_dependent_snr(
         raise ValueError("guard durations must be finite and non-negative")
 
     if bands_hz is None:
-        edges = [20.0]
-        while edges[-1] < min(20_000.0, protocol.sample_rate / 2):
-            edges.append(min(edges[-1] * 2.0, 20_000.0, protocol.sample_rate / 2))
+        band_start = float(protocol.sweep_start_frequency_hz)
+        band_end = min(20_000.0, float(protocol.sweep_end_frequency_hz), protocol.sample_rate / 2)
+        edges = [band_start]
+        while edges[-1] < band_end:
+            edges.append(min(edges[-1] * 2.0, band_end))
         bands = tuple((edges[i], edges[i + 1]) for i in range(len(edges) - 1))
     else:
         bands = tuple((float(low), float(high)) for low, high in bands_hz)
@@ -441,7 +443,9 @@ def assess_frequency_dependent_snr(
     for low, high in bands:
         if (not np.isfinite(low) or not np.isfinite(high)
                 or low <= 0 or high <= low or low < previous_high
-                or high >= protocol.sample_rate / 2):
+                or high > protocol.sample_rate / 2
+                or low < protocol.sweep_start_frequency_hz
+                or high > protocol.sweep_end_frequency_hz):
             raise ValueError("frequency bands must be finite, ordered, non-overlapping and below Nyquist")
         previous_high = high
 
@@ -472,7 +476,14 @@ def assess_frequency_dependent_snr(
         if b - a >= 8
     ]
     if not quiet:
-        raise ValueError("no usable quiet windows for frequency-dependent noise estimate")
+        failed = tuple(FrequencyBandSnr(
+            low, high, float("-inf"), 0.0, 0.0, False,
+            "no usable quiet windows for frequency-dependent noise estimate",
+        ) for low, high in bands)
+        return FrequencyDependentSnrReport(
+            bands=failed, accepted=False, min_snr_db=float(min_snr_db),
+            reasons=tuple(f"{low:g}-{high:g} Hz: no usable quiet windows" for low, high in bands),
+        )
 
     signal_segment = x[signal_start:signal_end]
     fft_length = 1 << (max(len(signal_segment), *(len(q) for q in quiet)) - 1).bit_length()
