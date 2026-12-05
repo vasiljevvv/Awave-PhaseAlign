@@ -97,7 +97,7 @@ def test_log_sweep_deconvolution_recovers_known_linear_ir():
         recording, excitation, sample_rate=sample_rate,
         start_hz=start_hz, end_hz=end_hz,
         sweep_start_sample=500,
-        ir_pre_s=0.002, ir_post_s=0.020,
+        ir_pre_s=0.010, ir_post_s=0.050,
     )
     assert result.detected_peak_sample == result.expected_linear_peak_sample + 120
     peak_index = result.detected_peak_sample - result.ir_start_sample
