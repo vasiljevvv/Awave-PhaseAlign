@@ -25,10 +25,19 @@ class ProbeSpec:
         if (not isinstance(self.sample_rate, (int, np.integer))
                 or isinstance(self.sample_rate, bool) or self.sample_rate < 8_000):
             raise ValueError("sample_rate must be an integer of at least 8000 Hz")
-        values = (self.duration_s, self.low_hz, self.high_hz,
-                  self.peak_level_dbfs, self.fade_duration_s)
-        if not all(math.isfinite(float(value)) for value in values):
-            raise ValueError("probe parameters must be finite")
+        numeric_fields = (
+            ("duration_s", self.duration_s),
+            ("low_hz", self.low_hz),
+            ("high_hz", self.high_hz),
+            ("peak_level_dbfs", self.peak_level_dbfs),
+            ("fade_duration_s", self.fade_duration_s),
+        )
+        for name, value in numeric_fields:
+            if (isinstance(value, (bool, np.bool_))
+                    or not isinstance(value, (int, float, np.integer, np.floating))):
+                raise ValueError(f"{name} must be a real numeric value")
+            if not math.isfinite(float(value)):
+                raise ValueError(f"{name} must be finite")
         if self.duration_s <= 0:
             raise ValueError("duration_s must be positive")
         if not (0 < self.low_hz < self.high_hz < self.sample_rate / 2):
