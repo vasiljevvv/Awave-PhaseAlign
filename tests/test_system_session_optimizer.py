@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
+from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, AcousticFilter\nfrom awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
@@ -239,3 +239,34 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
     assert np.all(captured["responses"][0, ~captured["active_masks"][0]] == 0.0)
 
 
+
+
+
+def test_system_optimizer_requires_explicit_acoustic_crossover_metadata():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    sessions[3] = MeasurementSession(
+        "missing_crossover", context_fingerprint="emitter-route-missing-crossover",
+        system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
+        channel_group=A10D_EMITTER_CHANNEL_GROUPS[3],
+    )
+    with pytest.raises(ValueError, match="declare acoustic HPF/LPF metadata"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
+def test_acoustic_crossover_configuration_validates_and_fingerprints_off_state():
+    off = AcousticCrossoverConfig()
+    hpf = AcousticCrossoverConfig(
+        hpf=AcousticFilter(400.0, "Linkwitz-Riley", 24.0)
+    )
+    assert off.fingerprint() != hpf.fingerprint()
+    assert off.fingerprint() == AcousticCrossoverConfig().fingerprint()
+    with pytest.raises(ValueError, match="below acoustic LPF"):
+        AcousticCrossoverConfig(
+            hpf=AcousticFilter(500.0, "Butterworth", 12.0),
+            lpf=AcousticFilter(400.0, "Butterworth", 12.0),
+        )
+    with pytest.raises(ValueError, match="positive"):
+        AcousticFilter(0.0, "Butterworth", 24.0)
