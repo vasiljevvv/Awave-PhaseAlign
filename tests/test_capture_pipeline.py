@@ -350,3 +350,45 @@ def test_pipeline_rejects_analyzed_capture_that_fails_quality_gate(monkeypatch):
     assert session.state is MeasurementState.RETRY
     assert session.completed_repeats == 0
     assert session.responses == ()
+
+
+def test_pipeline_does_not_commit_capture_when_stream_cleanup_fails(monkeypatch):
+    import awave_phasealign.capture_pipeline as pipeline_module
+
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000, signal_value=0.1)
+    backend.protocol = protocol
+    original_open = backend.open_input
+
+    def open_input_with_close_failure(device, audio_format, *, queue_blocks=256):
+        stream = original_open(device, audio_format, queue_blocks=queue_blocks)
+
+        def fail_close():
+            raise RuntimeError("capture stream close failed")
+
+        stream.close = fail_close
+        return stream
+
+    backend.open_input = open_input_with_close_failure
+    session = make_ready_session()
+    analyzer_called = []
+    monkeypatch.setattr(
+        pipeline_module, "analyze_capture",
+        lambda *args, **kwargs: analyzer_called.append(True),
+    )
+
+    with pytest.raises(CapturePipelineError, match="capture stream close failed"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+
+    assert analyzer_called == []
+    assert session.state is MeasurementState.RETRY
+    assert session.responses == ()
