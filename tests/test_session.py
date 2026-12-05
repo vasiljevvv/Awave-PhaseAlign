@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from awave_phasealign.quality import (
+    FrequencyBandSnr,
     FrequencyDependentSnrReport,
     MeasurementSeries,
     SweepSnrReport,
@@ -15,15 +16,16 @@ from awave_phasealign.signal_protocol import (
 from awave_phasealign.workflow import MeasurementState
 
 
-def _frf(*, phase_deg=0.0, frequencies=None, valid_count=None):
+def _frf(*, phase_deg=0.0, frequencies=None, valid_range=None):
     f = (
         np.linspace(100.0, 1000.0, 32)
         if frequencies is None else np.asarray(frequencies, dtype=np.float64)
     )
     transfer = np.exp(1j * np.deg2rad(phase_deg)) * np.ones(len(f), dtype=np.complex128)
     valid = np.ones(len(f), dtype=bool)
-    if valid_count is not None:
-        valid[valid_count:] = False
+    if valid_range is not None:
+        valid[:] = False
+        valid[slice(*valid_range)] = True
     return ComplexFrequencyResponse(
         frequencies_hz=f,
         transfer=transfer,
@@ -34,9 +36,9 @@ def _frf(*, phase_deg=0.0, frequencies=None, valid_count=None):
     )
 
 
-def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_count=None):
+def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_range=None, bands=()):
     frf = _frf(
-        phase_deg=phase_deg, frequencies=frequencies, valid_count=valid_count
+        phase_deg=phase_deg, frequencies=frequencies, valid_range=valid_range
     ) if ready else None
     quality = QualityReport(
         accepted=ready, reasons=() if ready else ("capture quality rejected",),
@@ -49,7 +51,11 @@ def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_count=None):
         accepted=ready, reasons=() if ready else ("low SNR",),
     )
     frequency = FrequencyDependentSnrReport(
-        bands=(), accepted=ready, min_snr_db=15.0,
+        bands=tuple(FrequencyBandSnr(
+            low, high, 30.0, 1.0, 0.001, ready,
+            None if ready else "band SNR rejected",
+        ) for low, high in bands),
+        accepted=ready, min_snr_db=15.0,
         reasons=() if ready else ("band SNR rejected",),
     )
     return CaptureAnalysis(
@@ -169,14 +175,29 @@ def test_session_requires_nonempty_measurement_context_fingerprint():
 def test_session_fails_closed_when_series_repeatability_is_not_assessable():
     session = _ready_session(required_repeats=2)
     assert session.record_capture(
-        _analysis(valid_count=2), context_fingerprint="setup-v1"
+        _analysis(valid_range=(0, 3)), context_fingerprint="setup-v1"
     )
     session.start_repeat_measurement()
     assert session.record_capture(
-        _analysis(valid_count=2), context_fingerprint="setup-v1"
+        _analysis(valid_range=(10, 13)), context_fingerprint="setup-v1"
     )
     result = session.assess_series()
     assert not result.accepted
     assert result.report is None
-    assert "fewer than three usable FRF bins" in result.reasons[0]
+    assert "no common valid bins" in result.reasons[0]
     assert session.state is MeasurementState.RETRY
+
+
+
+def test_capture_readiness_rejects_too_few_complex_frf_bins():
+    analysis = _analysis(valid_range=(0, 2))
+    assert not analysis.capture_quality_ready
+
+
+def test_capture_readiness_requires_complex_frf_coverage_in_each_snr_band():
+    analysis = _analysis(
+        valid_range=(14, 32),
+        bands=((100.0, 500.0),),
+    )
+    assert np.count_nonzero(analysis.frf.valid_bins) >= 3
+    assert not analysis.capture_quality_ready
