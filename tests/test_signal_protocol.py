@@ -51,11 +51,13 @@ def test_marker_pair_refinement_does_not_subtract_fractional_offset_twice():
     ]
     recording = np.zeros(7000)
     padded = np.pad(marker, (100, 100))
-    sample_indices = np.arange(len(recording), dtype=np.float64)
     for position in (1000.25, 5000.65):
-        recording += _sample_fractional_positions(
-            padded, sample_indices - position + 100
+        segment_start = int(np.floor(position)) - 50
+        segment_indices = np.arange(segment_start, segment_start + len(padded) + 100)
+        segment = _sample_fractional_positions(
+            padded, segment_indices.astype(np.float64) - position + 100
         )
+        recording[segment_start:segment_start + len(segment)] += segment
     first, second = _refine_marker_pair_separation(
         recording, 1000.25, 5000.65, len(marker)
     )
@@ -153,10 +155,10 @@ def test_complex_frf_restores_absolute_delay_phase():
     deconvolution = deconvolve_log_sweep(
         recording, excitation, sample_rate=sample_rate,
         start_hz=start_hz, end_hz=end_hz, sweep_start_sample=500,
-        ir_pre_s=0.002, ir_post_s=0.020,
+        ir_pre_s=0.075, ir_post_s=0.500,
     )
     frf = compute_complex_frf(
-        deconvolution, sample_rate=sample_rate, fft_length=16_384, window_alpha=0.0
+        deconvolution, sample_rate=sample_rate, fft_length=65_536, window_alpha=0.0
     )
     frequencies = frf.frequencies_hz
     expected = np.exp(-2j * np.pi * frequencies * 120 / sample_rate) * (
