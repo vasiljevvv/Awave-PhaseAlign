@@ -1,0 +1,139 @@
+import numpy as np
+import pytest
+
+from awave_phasealign.quality import (
+    FrequencyDependentSnrReport,
+    MeasurementSeries,
+    SweepSnrReport,
+)
+from awave_phasealign.session import MeasurementSession
+from awave_phasealign.signal_protocol import (
+    CaptureAnalysis,
+    ComplexFrequencyResponse,
+    QualityReport,
+)
+from awave_phasealign.workflow import MeasurementState
+
+
+def _frf(*, phase_deg=0.0, frequencies=None):
+    f = (
+        np.linspace(100.0, 1000.0, 32)
+        if frequencies is None else np.asarray(frequencies, dtype=np.float64)
+    )
+    transfer = np.exp(1j * np.deg2rad(phase_deg)) * np.ones(len(f), dtype=np.complex128)
+    return ComplexFrequencyResponse(
+        frequencies_hz=f,
+        transfer=transfer,
+        magnitude_db=np.zeros(len(f)),
+        phase_deg=np.full(len(f), phase_deg),
+        time_origin_samples=0.0,
+        valid_bins=np.ones(len(f), dtype=bool),
+    )
+
+
+def _analysis(*, phase_deg=0.0, ready=True, frequencies=None):
+    frf = _frf(phase_deg=phase_deg, frequencies=frequencies) if ready else None
+    quality = QualityReport(
+        accepted=ready, reasons=() if ready else ("capture quality rejected",),
+        clipping_fraction=0.0, marker_1_peak=0.9, marker_2_peak=0.9,
+        drift_ppm=0.0,
+    )
+    broadband = SweepSnrReport(
+        snr_db=30.0 if ready else 5.0, signal_rms=0.1, noise_rms=0.001,
+        signal_sample_count=1000, noise_sample_count=500,
+        accepted=ready, reasons=() if ready else ("low SNR",),
+    )
+    frequency = FrequencyDependentSnrReport(
+        bands=(), accepted=ready, min_snr_db=15.0,
+        reasons=() if ready else ("band SNR rejected",),
+    )
+    return CaptureAnalysis(
+        clock_estimate=None,
+        quality_report=quality,
+        corrected_recording=None,
+        sweep_start_sample=None,
+        deconvolution=None,
+        frf=frf,
+        broadband_snr_report=broadband,
+        ir_tail_report=None,
+        frequency_snr_report=frequency,
+    )
+
+
+def _ready_session(required_repeats=3):
+    session = MeasurementSession("front_left", required_repeats=required_repeats)
+    session.routing_prepared()
+    session.confirm_routing()
+    session.level_calibration_finished(True)
+    return session
+
+
+def test_session_uses_capture_gates_then_actual_repeatability_before_recommendation():
+    session = _ready_session()
+    for index in range(3):
+        if index:
+            session.start_repeat_measurement()
+        assert session.record_capture(_analysis())
+        assert session.completed_repeats == index + 1
+
+    assert session.state is MeasurementState.REPEATABILITY_CHECK
+    result = session.assess_series()
+    assert result.accepted
+    assert result.report is not None
+    assert result.report.measurement_count == 3
+    assert session.state is MeasurementState.RECOMMENDATION
+
+    session.recommendation_presented()
+    session.confirm_manual_dsp_edit()
+    session.verification_result(True)
+    assert session.state is MeasurementState.COMPLETE
+
+
+def test_session_rejects_bad_single_capture_without_adding_it_to_series():
+    session = _ready_session()
+    assert not session.record_capture(_analysis(ready=False))
+    assert session.state is MeasurementState.RETRY
+    assert session.series.responses == []
+    assert session.completed_repeats == 0
+
+
+def test_session_failed_repeatability_blocks_recommendation_and_retry_resets_series():
+    session = _ready_session(required_repeats=2)
+    assert session.record_capture(_analysis())
+    session.start_repeat_measurement()
+    assert session.record_capture(_analysis(phase_deg=90.0))
+    assert session.state is MeasurementState.REPEATABILITY_CHECK
+
+    result = session.assess_series()
+    assert not result.accepted
+    assert result.report is not None
+    assert session.state is MeasurementState.RETRY
+
+    session.restart_after_retry()
+    assert session.state is MeasurementState.PREPARE_ROUTING
+    assert session.series.responses == []
+    assert session.completed_repeats == 0
+
+
+def test_session_frequency_grid_mismatch_does_not_consume_repeat_or_advance_state():
+    session = _ready_session(required_repeats=2)
+    assert session.record_capture(_analysis())
+    session.start_repeat_measurement()
+    with pytest.raises(ValueError, match="frequency grid"):
+        session.record_capture(
+            _analysis(frequencies=np.linspace(101.0, 1001.0, 32))
+        )
+    assert session.state is MeasurementState.PLAYBACK_CAPTURE
+    assert session.completed_repeats == 1
+    assert len(session.series.responses) == 1
+
+
+def test_session_cannot_accept_capture_outside_playback_state():
+    session = MeasurementSession("front_left")
+    with pytest.raises(RuntimeError, match="PLAYBACK_CAPTURE"):
+        session.record_capture(_analysis())
+
+
+def test_measurement_series_rejects_boolean_repeat_count():
+    with pytest.raises(ValueError, match="required_repeats"):
+        MeasurementSeries("front_left", required_repeats=True)
