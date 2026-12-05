@@ -6,7 +6,7 @@ not nominal filter labels, remain authoritative for actual spectral overlap.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import numpy as np
 
@@ -77,7 +77,7 @@ def optimize_measured_system(
     if any(context.fingerprint() != first_context.fingerprint() for context in full_contexts[1:]):
         differing = next(
             field.name
-            for field in __import__("dataclasses").fields(first_context)
+            for field in fields(first_context)
             if any(getattr(context, field.name) != getattr(first_context, field.name)
                    for context in full_contexts[1:])
         )
