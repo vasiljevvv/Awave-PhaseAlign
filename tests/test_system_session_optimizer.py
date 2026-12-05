@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, AcousticFilter\nfrom awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
+from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, AcousticFilter
+from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
