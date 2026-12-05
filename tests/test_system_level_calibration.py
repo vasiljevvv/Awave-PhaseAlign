@@ -33,12 +33,9 @@ def _confirm_all(target):
 def test_system_calibrates_reference_marker_once_and_each_physical_emitter_separately():
     calls = []
     emitters = [
-        _target("cdt-left", (1,)),
-        _target("cdt-right", (2,)),
-        _target("r6-left", (3,)),
-        _target("r6-right", (4,)),
-        _target("tonemix-left", (5,)),
-        _target("tonemix-right", (6,)),
+        _target("cdt-left", (1,)), _target("cdt-right", (2,)),
+        _target("r6-left", (3,)), _target("r6-right", (4,)),
+        _target("tonemix-left", (5,)), _target("tonemix-right", (6,)),
         _target("subwoofer", (7, 8)),
     ]
 
@@ -71,8 +68,6 @@ def test_system_calibrates_reference_marker_once_and_each_physical_emitter_separ
         "tonemix-left", "tonemix-right", "subwoofer",
     }
     assert result.sweep_for("subwoofer").accepted
-    # Each sweep routing confirmation is adjacent to its own probe sequence,
-    # not collected in a stale up-front batch.
     assert calls.index(("confirm", "cdt-left")) < calls.index(("sweep_probe", "cdt-left", (1,), -36.0))
 
 
@@ -120,7 +115,7 @@ def test_marker_failure_blocks_all_sweep_probes_and_routing_prompts():
         marker_probe=lambda level: _report(level, stable=False),
         sweep_probe=lambda target, level: calls.append(target.emitter_id) or _report(level),
         confirm_marker_routing=lambda: True,
-        confirm_sweep_routing=lambda target: calls.append(("confirm", target.emitter_id)) or True,
+        confirm_sweep_routing=lambda target: calls.append(("confirm", target.emitter_id) or True),
         marker_context_fingerprint="marker-context",
         emitters=[_target("cdt-left", (1,))],
     )
@@ -150,47 +145,34 @@ def test_sweep_failure_is_reported_for_the_specific_emitter():
 
 def test_duplicate_ids_and_channel_collisions_are_rejected():
     common = dict(
-        marker_probe=_report,
-        sweep_probe=lambda target, level: _report(level),
-        confirm_marker_routing=lambda: True,
-        confirm_sweep_routing=_confirm_all,
+        marker_probe=_report, sweep_probe=lambda target, level: _report(level),
+        confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
     )
     with pytest.raises(ValueError, match="unique"):
-        calibrate_system_levels(
-            **common, emitters=[_target("same", (1,)), _target("same", (2,))]
-        )
+        calibrate_system_levels(**common, emitters=[_target("same", (1,)), _target("same", (2,))])
     with pytest.raises(ValueError, match="multiple emitters"):
-        calibrate_system_levels(
-            **common, emitters=[_target("left", (1,)), _target("right", (1,))]
-        )
+        calibrate_system_levels(**common, emitters=[_target("left", (1,)), _target("right", (1,))])
 
 
 def test_linked_subwoofer_outputs_must_be_one_group():
     with pytest.raises(ValueError, match="one linked emitter"):
         calibrate_system_levels(
-            marker_probe=_report,
-            sweep_probe=lambda target, level: _report(level),
-            confirm_marker_routing=lambda: True,
-            confirm_sweep_routing=_confirm_all,
-            marker_context_fingerprint="marker-context",
-            emitters=[_target("subwoofer", (7,))],
+            marker_probe=_report, sweep_probe=lambda target, level: _report(level),
+            confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
+            marker_context_fingerprint="marker-context", emitters=[_target("subwoofer", (8,))],
         )
 
 
 def test_empty_emitters_and_empty_context_are_rejected():
     common = dict(
-        marker_probe=_report,
-        sweep_probe=lambda target, level: _report(level),
-        confirm_marker_routing=lambda: True,
-        confirm_sweep_routing=_confirm_all,
+        marker_probe=_report, sweep_probe=lambda target, level: _report(level),
+        confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
     )
     with pytest.raises(ValueError):
         calibrate_system_levels(**common, marker_context_fingerprint="marker", emitters=[])
     with pytest.raises(ValueError):
-        calibrate_system_levels(
-            **common, marker_context_fingerprint=" ", emitters=[_target("cdt-left", (1,))]
-        )
+        calibrate_system_levels(**common, marker_context_fingerprint=" ", emitters=[_target("cdt-left", (1,))])
 
 
 def test_each_emitter_uses_its_own_context_fingerprint():
@@ -199,10 +181,8 @@ def test_each_emitter_uses_its_own_context_fingerprint():
         seen.append((target.emitter_id, target.context_fingerprint))
         return _report(level)
     result = calibrate_system_levels(
-        marker_probe=_report,
-        sweep_probe=sweep_probe,
-        confirm_marker_routing=lambda: True,
-        confirm_sweep_routing=_confirm_all,
+        marker_probe=_report, sweep_probe=sweep_probe,
+        confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
         emitters=[_target("cdt-left", (1,)), _target("r6-right", (4,))],
     )
@@ -218,17 +198,14 @@ def test_target_rejects_invalid_channel_metadata():
         _target("bad", (0,)).validate()
     with pytest.raises(ValueError):
         _target("bad", (2, 1)).validate()
-    with pytest.raises(ValueError):
-        _target("bad", (7, 8, 1)).validate()
+    with pytest.raises(ValueError, match="one linked emitter"):
+        _target("bad", (8,)).validate()
 
 
 def test_routing_confirmation_callback_must_return_boolean():
     with pytest.raises(ValueError, match="return boolean"):
         calibrate_system_levels(
-            marker_probe=_report,
-            sweep_probe=lambda target, level: _report(level),
-            confirm_marker_routing=lambda: 1,
-            confirm_sweep_routing=_confirm_all,
-            marker_context_fingerprint="marker-context",
-            emitters=[_target("cdt-left", (1,))],
+            marker_probe=_report, sweep_probe=lambda target, level: _report(level),
+            confirm_marker_routing=lambda: 1, confirm_sweep_routing=_confirm_all,
+            marker_context_fingerprint="marker-context", emitters=[_target("cdt-left", (1,))],
         )
