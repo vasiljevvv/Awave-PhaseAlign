@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
+from awave_phasealign.crossover_config import CrossoverBranch, EmitterCrossover
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
@@ -10,6 +11,17 @@ from awave_phasealign.signal_protocol import (
 )
 from awave_phasealign.system_session_optimizer import optimize_measured_system
 from awave_phasealign.workflow import MeasurementState
+
+
+def _crossovers():
+    return [
+        EmitterCrossover(
+            channel_group=group,
+            hpf=CrossoverBranch(False),
+            lpf=CrossoverBranch(False),
+        )
+        for group in A10D_EMITTER_CHANNEL_GROUPS
+    ]
 
 
 def _analysis(frequencies, phase_deg=0.0, valid=None):
