@@ -54,6 +54,8 @@ class _CaptureSession:
 
     def callback(self, indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
         try:
+            if frames != indata.shape[0] or frames < 1:
+                raise ValueError("PortAudio input frame count does not match the callback buffer")
             overflow = _status_flag(status, "input_overflow")
             adc_time = float(time_info.inputBufferAdcTime)
             callback_time = float(time_info.currentTime)
@@ -124,6 +126,8 @@ class _PlaybackSession:
 
     def callback(self, outdata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
         try:
+            if frames != outdata.shape[0] or frames < 1:
+                raise ValueError("PortAudio output frame count does not match the callback buffer")
             if _status_flag(status, "output_underflow"):
                 with self._lock:
                     self._underflows += 1
