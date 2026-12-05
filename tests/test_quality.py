@@ -320,4 +320,4 @@ def test_frequency_dependent_snr_rejects_band_below_available_noise_resolution()
         bands_hz=((20.0, 21.0),),
     )
     assert not report.accepted
-    assert "too short" in report.bands[0].reason
+    assert "quiet" in report.bands[0].reason
