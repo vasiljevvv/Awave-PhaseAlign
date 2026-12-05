@@ -90,6 +90,80 @@ def test_optimizer_soft_weights_measured_overlap_without_nominal_crossover_cutof
 
 
 
+
+def test_optimizer_handles_smooth_acoustic_rolloffs_and_reflections_deterministically():
+    frequencies = np.linspace(20.0, 2_000.0, 240)
+
+    def low_pass(fc, order=4):
+        return 1.0 / np.sqrt(1.0 + (frequencies / fc) ** (2 * order))
+
+    def high_pass(fc, order=4):
+        return 1.0 / np.sqrt(1.0 + (fc / frequencies) ** (2 * order))
+
+    # These are smooth acoustic response envelopes, not optimizer cutoffs.
+    envelopes = np.array([
+        high_pass(400.0),
+        high_pass(400.0),
+        high_pass(70.0) * low_pass(450.0),
+        high_pass(70.0) * low_pass(450.0),
+        high_pass(75.0) * low_pass(380.0),
+        high_pass(75.0) * low_pass(380.0),
+        low_pass(90.0),
+    ])
+    injected_delays_ms = np.array([-1.0, 0.0, 1.5, -0.5, 2.0, -2.0, 2.5])
+    injected_phases_deg = np.array([30.0, 0.0, 60.0, 90.0, 120.0, 150.0, 180.0])
+    responses = np.empty((7, len(frequencies)), dtype=np.complex128)
+
+    for emitter in range(7):
+        direct = np.exp(
+            2j * np.pi * frequencies * injected_delays_ms[emitter] / 1000.0
+        ) * np.exp(-1j * np.deg2rad(injected_phases_deg[emitter]))
+        reflection_delay_s = 0.0018 + emitter * 0.00011
+        reflection = (
+            1.0
+            + 0.16 * np.exp(0.35j)
+            * np.exp(-2j * np.pi * frequencies * reflection_delay_s)
+        )
+        responses[emitter] = envelopes[emitter] * direct * reflection
+
+    valid = np.ones(responses.shape, dtype=bool)
+    delay_grid = np.arange(-3.0, 3.01, 0.5)
+    first = optimize_system_alignment(
+        frequencies, responses, active_masks=valid,
+        delay_candidates_ms=delay_grid, max_iterations=30,
+    )
+    second = optimize_system_alignment(
+        frequencies, responses, active_masks=valid,
+        delay_candidates_ms=delay_grid, max_iterations=30,
+    )
+
+    baseline = (
+        np.sum(np.square(np.abs(np.sum(responses, axis=0))))
+        / np.sum(np.square(np.sum(np.abs(responses), axis=0)))
+    )
+    assert first.score > baseline
+    assert first.score == pytest.approx(second.score, abs=1e-14)
+    assert first.overlap_bin_count == len(frequencies)
+    assert first.converged
+    assert all(item.phase_rotation_deg % 6 == 0 for item in first.emitters)
+    assert all(0.0 <= item.delay_ms <= 15.0 for item in first.emitters)
+
+    # Every proposed control is phase/time-only: applying it cannot alter
+    # the measured magnitude response that REW has already established.
+    for index, item in enumerate(first.emitters):
+        net_phase = item.phase_rotation_deg + (180 if item.polarity_inverted else 0)
+        correction = (
+            np.exp(-2j * np.pi * frequencies * item.relative_delay_ms / 1000.0)
+            * np.exp(1j * np.deg2rad(net_phase))
+        )
+        np.testing.assert_allclose(
+            np.abs(responses[index] * correction),
+            np.abs(responses[index]),
+            rtol=1e-13, atol=1e-13,
+        )
+
+
+
 def test_optimizer_uses_only_bins_with_two_or_more_active_emitters():
     frequencies = np.linspace(100.0, 2_500.0, 25)
     responses = np.ones((7, len(frequencies)), dtype=np.complex128)
