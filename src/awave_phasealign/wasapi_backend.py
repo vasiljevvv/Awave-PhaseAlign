@@ -10,6 +10,8 @@ import math
 import platform
 import queue
 import threading
+import sys
+import time
 from typing import Any
 
 import numpy as np
@@ -149,8 +151,16 @@ class _PlaybackSession:
         self._stream.start()
 
     def wait(self, timeout: float | None = None) -> None:
+        deadline = None if timeout is None else time.monotonic() + timeout
         if not self._done.wait(timeout):
-            raise TimeoutError("audio playback did not finish before timeout")
+            raise TimeoutError("audio playback callback did not finish before timeout")
+        # CallbackStop requests a graceful stop after the final output buffer.
+        # The callback event alone is too early: the DAC may still be playing
+        # that final buffer. Wait for PortAudio to report the stream inactive.
+        while self._stream.active:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("audio output stream did not drain before timeout")
+            time.sleep(0.002)
         with self._lock:
             if self._errors:
                 raise AudioBackendError("; ".join(self._errors))
@@ -189,7 +199,10 @@ class PortAudioWindowsBackend:
     def __init__(self, sounddevice_module: Any | None = None) -> None:
         if sounddevice_module is None:
             if platform.system() != "Windows":
-                raise OSError("PortAudioWindowsBackend is available only on Windows")
+                raise OSError("PortAudioWindowsBackend is available only on Windows 11")
+            windows_version = sys.getwindowsversion()
+            if windows_version.major != 10 or windows_version.build < 22_000:
+                raise OSError("Awave PhaseAlign audio backend requires Windows 11 (build 22000 or newer)")
             try:
                 import sounddevice as sd
             except ImportError as exc:
@@ -217,8 +230,14 @@ class PortAudioWindowsBackend:
                 max_input_channels=int(info["max_input_channels"]),
                 max_output_channels=int(info["max_output_channels"]),
                 default_sample_rate=float(info["default_samplerate"]),
-                is_default_input=int(host.get("default_input_device", -1)) == index,
-                is_default_output=int(host.get("default_output_device", -1)) == index,
+                is_default_input=(
+                    host.get("default_input_device") is not None
+                    and int(host["default_input_device"]) == index
+                ),
+                is_default_output=(
+                    host.get("default_output_device") is not None
+                    and int(host["default_output_device"]) == index
+                ),
             ))
         return tuple(result)
 
