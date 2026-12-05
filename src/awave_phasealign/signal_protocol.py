@@ -59,6 +59,9 @@ class ProtocolSignal:
     marker_2_sample: int
     marker_length_samples: int
     sweep_channel: str
+    sweep_length_samples: int
+    sweep_start_frequency_hz: float
+    sweep_end_frequency_hz: float
 
     @property
     def marker_separation_samples(self) -> int:
@@ -169,7 +172,10 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     stereo[sweep_start:sweep_start + sweep_n, sweep_idx] = sweep
     if not np.all(np.isfinite(stereo)) or np.max(np.abs(stereo)) >= 1.0:
         raise RuntimeError("generated playback signal is invalid or clips")
-    return ProtocolSignal(stereo, sr, marker_1, sweep_start, marker_2, marker_n, sweep_channel)
+    return ProtocolSignal(
+        stereo, sr, marker_1, sweep_start, marker_2, marker_n, sweep_channel,
+        sweep_n, config.sweep_start_hz, config.sweep_end_hz,
+    )
 
 
 def _fft_valid_correlation(signal: np.ndarray, template: np.ndarray) -> np.ndarray:
@@ -776,7 +782,7 @@ def analyze_capture(
         detections[0], protocol,
         clock_ratio=clock.capture_samples_per_playback_sample,
     )
-    sweep_length = round(protocol.sweep_duration_s * protocol.sample_rate)
+    sweep_length = protocol.sweep_length_samples
     sweep_channel_index = 0 if protocol.sweep_channel == "left" else 1
     excitation = protocol.stereo[
         protocol.sweep_start_sample:protocol.sweep_start_sample + sweep_length,
@@ -788,8 +794,8 @@ def analyze_capture(
         corrected,
         excitation,
         sample_rate=protocol.sample_rate,
-        start_hz=protocol.sweep_start_hz,
-        end_hz=protocol.sweep_end_hz,
+        start_hz=protocol.sweep_start_frequency_hz,
+        end_hz=protocol.sweep_end_frequency_hz,
         sweep_start_sample=sweep_start,
         ir_pre_s=ir_pre_s,
         ir_post_s=ir_post_s,
