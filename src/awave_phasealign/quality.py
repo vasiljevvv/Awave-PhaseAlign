@@ -421,7 +421,24 @@ class MeasurementSeries:
             if (candidate_grid.shape != reference_grid.shape
                     or not np.allclose(candidate_grid, reference_grid, rtol=0, atol=1e-9)):
                 raise ValueError("repeat measurement uses an incompatible frequency grid")
-        self.responses.append(response)
+        # Snapshot all arrays so a caller cannot mutate an accepted repeat
+        # through the original CaptureAnalysis after it enters the series.
+        # The stored arrays are also read-only when exposed in a result snapshot.
+        frequencies = np.array(response.frequencies_hz, dtype=np.float64, copy=True)
+        transfer = np.array(response.transfer, dtype=np.complex128, copy=True)
+        magnitude_db = np.array(response.magnitude_db, dtype=np.float64, copy=True)
+        phase_deg = np.array(response.phase_deg, dtype=np.float64, copy=True)
+        valid_bins = np.array(response.valid_bins, dtype=bool, copy=True)
+        for array in (frequencies, transfer, magnitude_db, phase_deg, valid_bins):
+            array.setflags(write=False)
+        self.responses.append(ComplexFrequencyResponse(
+            frequencies_hz=frequencies,
+            transfer=transfer,
+            magnitude_db=magnitude_db,
+            phase_deg=phase_deg,
+            time_origin_samples=float(response.time_origin_samples),
+            valid_bins=valid_bins,
+        ))
 
     def assess(self, **kwargs) -> RepeatabilityReport:
         if not self.complete:
