@@ -61,8 +61,16 @@ class _CaptureSession:
             callback_time = float(time_info.currentTime)
             if not math.isfinite(adc_time) or not math.isfinite(callback_time):
                 raise ValueError("PortAudio returned non-finite capture timestamps")
+            if indata.dtype == np.float32:
+                normalized = indata
+            elif indata.dtype == np.int16:
+                normalized = indata.astype(np.float32) / 32_768.0
+            elif indata.dtype == np.int32:
+                normalized = indata.astype(np.float32) / 2_147_483_648.0
+            else:
+                raise ValueError(f"unsupported capture callback dtype: {indata.dtype}")
             block = AudioBlock(
-                samples=indata,
+                samples=normalized,
                 adc_time_s=adc_time,
                 callback_time_s=callback_time,
                 input_overflow=overflow,
@@ -306,20 +314,22 @@ class PortAudioWindowsBackend:
                 if isinstance(rate, bool) or not isinstance(rate, int) or rate < 8_000:
                     continue
                 for channels in range(1, maximum + 1):
-                    try:
-                        check(
-                            device=device.device_index,
-                            channels=channels,
-                            dtype="float32",
-                            samplerate=rate,
-                            extra_settings=extra,
-                        )
-                    except Exception:
-                        continue
-                    formats.append(AudioFormat(
-                        sample_rate=rate, channels=channels,
-                        dtype="float32", exclusive=exclusive,
-                    ))
+                    dtypes = ("float32", "int32", "int16") if input_direction else ("float32",)
+                    for dtype in dtypes:
+                        try:
+                            check(
+                                device=device.device_index,
+                                channels=channels,
+                                dtype=dtype,
+                                samplerate=rate,
+                                extra_settings=extra,
+                            )
+                        except Exception:
+                            continue
+                        formats.append(AudioFormat(
+                            sample_rate=rate, channels=channels,
+                            dtype=dtype, exclusive=exclusive,
+                        ))
         return tuple(formats)
 
     def probe_input_formats(
@@ -365,7 +375,9 @@ class PortAudioWindowsBackend:
         self, device: AudioDevice, audio_format: AudioFormat, samples: np.ndarray,
     ) -> _PlaybackSession:
         info = self._resolve(device)
-        audio_format.validate(max_channels=int(info["max_output_channels"]))
+        audio_format.validate(
+            max_channels=int(info["max_output_channels"]), allow_integer=False,
+        )
         signal = np.asarray(samples, dtype=np.float32)
         if signal.ndim != 2 or signal.shape[1] != audio_format.channels or signal.shape[0] == 0:
             raise ValueError("playback samples must be non-empty [frames, channels] data")
