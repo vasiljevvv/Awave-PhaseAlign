@@ -18,6 +18,7 @@ from .global_optimizer import (
     A10D_EMITTER_CHANNEL_GROUPS, SystemAlignmentResult, optimize_system_alignment,
 )
 from .session import MeasurementSession
+from .summation_context import frequency_grid_fingerprint
 from .workflow import MeasurementState
 
 
@@ -65,6 +66,30 @@ def optimize_measured_system(
         raise ValueError(
             "all seven sessions must declare the same non-empty system_context_fingerprint"
         )
+
+    full_contexts = tuple(session.summation_context for session in sessions)
+    if any(context is None for context in full_contexts):
+        raise ValueError(
+            "all seven sessions must carry a complete SummationMeasurementContext; "
+            "system_context_fingerprint alone is not sufficient"
+        )
+    first_context = full_contexts[0]
+    if any(context.fingerprint() != first_context.fingerprint() for context in full_contexts[1:]):
+        differing = next(
+            field.name
+            for field in __import__("dataclasses").fields(first_context)
+            if any(getattr(context, field.name) != getattr(first_context, field.name)
+                   for context in full_contexts[1:])
+        )
+        raise ValueError(
+            f"all seven sessions must share identical summation measurement context; {differing} differs"
+        )
+    if any(
+        not np.isclose(session.selected_level_dbfs, first_context.playback_level_dbfs,
+                       rtol=0.0, atol=1e-6)
+        for session in sessions
+    ):
+        raise ValueError("session calibrated playback level does not match shared summation context")
     actual_groups = tuple(session.channel_group for session in sessions)
     if actual_groups != A10D_EMITTER_CHANNEL_GROUPS:
         raise ValueError(
@@ -93,6 +118,8 @@ def optimize_measured_system(
     first_grid = np.asarray(sessions[0].responses[0].frequencies_hz, dtype=np.float64)
     if first_grid.ndim != 1 or len(first_grid) < 3:
         raise ValueError("measurement sessions must share a frequency grid with at least three bins")
+    if frequency_grid_fingerprint(first_grid) != first_context.frequency_grid_fingerprint:
+        raise ValueError("session frequency grid does not match shared summation context")
     for index, session in enumerate(sessions[1:], start=1):
         for repeat_index, response in enumerate(session.responses):
             grid = np.asarray(response.frequencies_hz, dtype=np.float64)
