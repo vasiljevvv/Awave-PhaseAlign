@@ -48,6 +48,7 @@ def execute_protocol_capture(
     input_channel: int | None = None,
     read_timeout_s: float = 1.0,
     total_timeout_s: float | None = None,
+    capture_tail_s: float = 0.150,
 ) -> CapturePipelineResult:
     """Capture one exact protocol playback and commit it to an active session.
 
@@ -78,6 +79,8 @@ def execute_protocol_capture(
         raise ValueError("input_channel is outside the selected microphone format")
     if (not math.isfinite(read_timeout_s) or read_timeout_s <= 0):
         raise ValueError("read_timeout_s must be positive and finite")
+    if not math.isfinite(capture_tail_s) or capture_tail_s < 0.05:
+        raise ValueError("capture_tail_s must be finite and at least 50 ms")
     playback_frames = int(np.asarray(protocol.stereo).shape[0])
     if playback_frames < 1 or np.asarray(protocol.stereo).shape != (playback_frames, 2):
         raise ValueError("protocol must contain a non-empty stereo signal")
@@ -91,7 +94,7 @@ def execute_protocol_capture(
     if not math.isclose(sweep_peak, expected_peak, rel_tol=2e-4, abs_tol=1e-7):
         raise ValueError("protocol sweep level differs from the session's calibrated fixed level")
 
-    expected_capture_frames = int(round(playback_frames * input_format.sample_rate / output_format.sample_rate))
+    # Keep a tail after nominal playback so independent ADC/DAC clocks cannot\n    # truncate the second timing marker at the capture boundary.\n    expected_capture_frames = int(round(\n        playback_frames * input_format.sample_rate / output_format.sample_rate\n        + capture_tail_s * input_format.sample_rate\n    ))
     timeout = total_timeout_s
     if timeout is None:
         timeout = playback_frames / output_format.sample_rate * 2.0 + 10.0
