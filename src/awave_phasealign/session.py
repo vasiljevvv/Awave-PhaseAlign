@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
-from .global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
+from .acoustic_crossover import AcousticCrossoverConfig\nfrom .global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from .level_calibration import LevelCalibrationResult
 from .quality import MeasurementSeries, RepeatabilityReport
 from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse
