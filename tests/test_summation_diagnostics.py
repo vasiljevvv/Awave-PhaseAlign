@@ -255,3 +255,21 @@ def test_summation_context_frequency_grid_must_match_actual_array():
 def test_summation_context_rejects_invalid_playback_level():
     with pytest.raises(ValueError, match="playback_level_dbfs"):
         _contexts(playback_level_dbfs=0.1)
+
+
+def test_complex_magnitude_scaling_handles_finite_components_near_float_max():
+    frequencies, responses, masks = _inputs()
+    responses[0] = 1.7e308 + 1.7e308j
+    responses[1] = 1.7e308 + 1.7e308j
+    measured = np.full(len(frequencies), 1.7e308 + 1.7e308j)
+
+    result = diagnose_complex_summation(
+        frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
+        emitter_indices=(0, 1),
+        individual_context=_contexts(),
+        group_context=_contexts(),
+    )
+
+    assert result.status == "available"
+    assert np.isfinite(result.weighted_rms_complex_residual_fraction)
+    assert result.weighted_rms_complex_residual_fraction == pytest.approx(0.5, rel=1e-12)
