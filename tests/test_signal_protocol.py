@@ -72,6 +72,26 @@ def test_right_reference_measurement_routes_sweep_to_right_output():
     assert np.count_nonzero(p.stereo[sweep_slice, 1]) > 0
 
 
+def test_marker_detector_ignores_fft_roundoff_in_silent_windows():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = protocol.stereo[
+        protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    recording = np.zeros(9000)
+    first_position = 2200
+    second_position = 6200
+    recording[first_position:first_position + len(marker)] = marker
+    recording[second_position:second_position + len(marker)] = marker
+    detected = detect_two_markers(
+        recording, marker,
+        expected_separation_samples=second_position - first_position,
+        expected_first_marker_sample=first_position,
+        first_marker_search_radius_samples=1000,
+    )
+    assert abs(detected[0].sample_position - first_position) < 0.02
+    assert abs(detected[1].sample_position - second_position) < 0.02
+
+
 def test_marker_detection_and_clock_drift_estimation():
     p, marker, capture = _fixture_capture()
     markers = detect_two_markers(
