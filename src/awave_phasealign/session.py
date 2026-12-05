@@ -1,0 +1,113 @@
+"""High-level coordinator joining capture quality, repeatability and workflow gates."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .quality import MeasurementSeries, RepeatabilityReport
+from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse
+from .workflow import MeasurementState, MeasurementWorkflow
+
+
+@dataclass(frozen=True)
+class SessionRepeatabilityResult:
+    """Series-level decision; a missing report means the series was not assessable."""
+
+    report: RepeatabilityReport | None
+    accepted: bool
+    reasons: tuple[str, ...]
+
+
+class MeasurementSession:
+    """Coordinate one unchanged-DSP measurement series for one physical emitter.
+
+    This class deliberately receives completed CaptureAnalysis objects rather
+    than performing audio I/O. Every capture must pass its single-capture gates
+    before its FRF enters the series. A recommendation remains blocked until
+    the actual repeatability report passes and the user confirms a manual DSP
+    edit. It never writes to or controls the DSP.
+    """
+
+    def __init__(self, speaker_id: str, *, required_repeats: int = 3) -> None:
+        self._workflow = MeasurementWorkflow(
+            speaker_id, required_repeats=required_repeats
+        )
+        self._series = MeasurementSeries(
+            speaker_id, required_repeats=required_repeats
+        )
+
+    @property
+    def state(self) -> MeasurementState:
+        return self._workflow.state
+
+    @property
+    def series(self) -> MeasurementSeries:
+        return self._series
+
+    @property
+    def completed_repeats(self) -> int:
+        return self._workflow.completed_repeats
+
+    def routing_prepared(self) -> None:
+        self._workflow.routing_prepared()
+
+    def confirm_routing(self) -> None:
+        self._workflow.confirm_routing()
+
+    def level_calibration_finished(self, accepted: bool) -> None:
+        self._workflow.level_calibration_finished(accepted)
+
+    def start_repeat_measurement(self) -> None:
+        self._workflow.start_repeat_measurement()
+
+    def record_capture(self, analysis: CaptureAnalysis) -> bool:
+        """Commit one completed analysis; return whether its capture gates passed."""
+        if self.state is not MeasurementState.PLAYBACK_CAPTURE:
+            raise RuntimeError("a capture can be recorded only in PLAYBACK_CAPTURE")
+        if not isinstance(analysis, CaptureAnalysis):
+            raise TypeError("analysis must be a CaptureAnalysis")
+        ready = analysis.capture_quality_ready
+        if not isinstance(ready, bool):
+            raise TypeError("capture_quality_ready must be boolean")
+        if ready:
+            if not isinstance(analysis.frf, ComplexFrequencyResponse):
+                raise ValueError("a ready capture must contain a valid complex FRF")
+            if len(self._series.responses) != self._workflow.completed_repeats:
+                raise RuntimeError("capture series and workflow repeat counters diverged")
+            # Add first: if the frequency grid is incompatible, leave the
+            # workflow in PLAYBACK_CAPTURE and do not consume a repeat.
+            self._series.add(analysis.frf)
+
+        self._workflow.capture_finished()
+        self._workflow.quality_result(ready)
+        if ready:
+            self._workflow.analysis_finished(True)
+        return ready
+
+    def assess_series(self, **kwargs) -> SessionRepeatabilityResult:
+        """Run the actual FRF repeatability calculation and feed its result to workflow."""
+        if self.state is not MeasurementState.REPEATABILITY_CHECK:
+            raise RuntimeError("series repeatability is not expected in this state")
+        try:
+            report = self._series.assess(**kwargs)
+        except ValueError as exc:
+            self._workflow.repeatability_result(False)
+            return SessionRepeatabilityResult(None, False, (str(exc),))
+        self._workflow.repeatability_result(report.accepted)
+        return SessionRepeatabilityResult(report, report.accepted, report.reasons)
+
+    def recommendation_presented(self) -> None:
+        self._workflow.recommendation_presented()
+
+    def confirm_manual_dsp_edit(self) -> None:
+        self._workflow.confirm_manual_dsp_edit()
+
+    def verification_result(self, passed: bool) -> None:
+        self._workflow.verification_result(passed)
+
+    def restart_after_retry(self) -> None:
+        """Start a genuinely new series after invalidating the previous setup."""
+        self._workflow.restart_after_retry()
+        self._series = MeasurementSeries(
+            self._workflow.speaker_id,
+            required_repeats=self._workflow.required_repeats,
+        )
