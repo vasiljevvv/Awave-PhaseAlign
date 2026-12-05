@@ -9,3 +9,7 @@ __all__ = [
     "identify_two_input_fir",
     "optimize_alignment",
 ]
+
+from .allpass import AllPassAlignmentResult, AllPassSetting, allpass_response, optimize_allpass_alignment
+
+__all__ += ["AllPassAlignmentResult", "AllPassSetting", "allpass_response", "optimize_allpass_alignment"]
