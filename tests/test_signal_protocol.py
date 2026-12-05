@@ -873,6 +873,40 @@ def test_ess_harmonic_report_can_flag_early_linear_arrival_as_harmonic_energy():
     assert h2.peak_level_db > -25.0
 
 
+def test_ess_harmonic_report_changes_when_reference_markers_share_mono_capture():
+    sample_rate = 48_000
+    start_hz, end_hz = 100.0, 8_000.0
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=2.5,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    start = protocol.sweep_start_sample
+    sweep = protocol.stereo[:, 0].copy()
+    marker = protocol.stereo[:, 1].copy()
+
+    def h2_level(recording):
+        excitation = sweep[start:start + protocol.sweep_length_samples]
+        deconvolution = deconvolve_log_sweep(
+            recording, excitation, sample_rate=sample_rate,
+            start_hz=start_hz, end_hz=end_hz,
+            sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+        )
+        report = assess_ess_harmonic_levels(
+            recording, protocol, float(start), deconvolution,
+            max_order=2, window_s=0.008,
+        )
+        return next(item for item in report.harmonics if item.order == 2)
+
+    sweep_only = h2_level(sweep)
+    mono_capture = h2_level(sweep + marker)
+    assert np.isfinite(sweep_only.peak_level_db)
+    assert np.isfinite(mono_capture.peak_level_db)
+    # The reference marker shares the microphone channel in the real protocol.
+    # This test records its influence; the diagnostic must not be interpreted
+    # as a calibrated distortion estimate or a measurement acceptance gate.
+    assert abs(mono_capture.peak_level_db - sweep_only.peak_level_db) > 0.1
+
+
 def test_ess_harmonic_report_tracks_quadratic_distortion_without_claiming_thd():
     sample_rate = 48_000
     start_hz, end_hz = 100.0, 8_000.0
