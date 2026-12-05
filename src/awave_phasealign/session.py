@@ -46,8 +46,13 @@ class MeasurementSession:
         return self._workflow.state
 
     @property
-    def series(self) -> MeasurementSeries:
-        return self._series
+    def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
+        """Read-only snapshot of accepted FRFs; callers cannot mutate the series."""
+        return tuple(self._series.responses)
+
+    @property
+    def remaining_repeats(self) -> int:
+        return self._series.remaining_repeats
 
     @property
     def completed_repeats(self) -> int:
