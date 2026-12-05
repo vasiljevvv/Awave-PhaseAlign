@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .level_calibration import LevelCalibrationResult
 from .quality import MeasurementSeries, RepeatabilityReport
 from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse
 from .workflow import MeasurementState, MeasurementWorkflow
@@ -64,8 +65,15 @@ class MeasurementSession:
     def confirm_routing(self) -> None:
         self._workflow.confirm_routing()
 
-    def level_calibration_finished(self, accepted: bool) -> None:
-        self._workflow.level_calibration_finished(accepted)
+    def level_calibration_finished(self, result: LevelCalibrationResult) -> None:
+        """Accept only a successful level-calibration result for this exact context."""
+        if not isinstance(result, LevelCalibrationResult):
+            raise TypeError("result must be a LevelCalibrationResult")
+        if result.context_fingerprint != self._context_fingerprint:
+            raise ValueError("level calibration context does not match the measurement session")
+        if result.accepted and result.selected_level_dbfs is None:
+            raise ValueError("accepted level calibration must contain a selected digital level")
+        self._workflow.level_calibration_finished(result.accepted)
 
     def start_repeat_measurement(self) -> None:
         self._workflow.start_repeat_measurement()
