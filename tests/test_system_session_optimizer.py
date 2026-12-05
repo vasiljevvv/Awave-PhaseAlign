@@ -157,3 +157,16 @@ def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts
             sessions, active_masks=masks,
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
+
+
+def test_system_optimizer_rejects_reused_capture_context_for_two_emitters():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    sessions[6] = _accepted_session("emitter_0", frequencies)
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+
+    with pytest.raises(ValueError, match="distinct capture context fingerprint"):
+        optimize_measured_system(
+            sessions, active_masks=masks,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
