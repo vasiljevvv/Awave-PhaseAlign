@@ -255,20 +255,189 @@ def estimate_clock_drift(
     return ClockEstimate(ratio, (ratio - 1.0) * 1_000_000.0, m1, m2)
 
 
-def resample_to_playback_clock(recording: np.ndarray, clock_ratio: float) -> np.ndarray:
-    """Prototype linear interpolation; not a production-quality audio resampler.
 
-    Production FRF analysis must use a validated windowed-sinc or polyphase
-    resampler. This function exists for early pipeline tests only.
+
+@dataclass(frozen=True)
+class SweepDeconvolution:
+    """Extracted linear impulse response and its location in the recording."""
+    impulse_response: np.ndarray
+    ir_start_sample: int
+    expected_linear_peak_sample: int
+    detected_peak_sample: int
+    peak_value: float
+    inverse_filter: np.ndarray
+
+
+def resample_to_playback_clock(
+    recording: np.ndarray,
+    clock_ratio: float,
+    *,
+    half_length: int = 32,
+    beta: float = 8.6,
+    cutoff_guard: float = 0.94,
+) -> np.ndarray:
+    """Band-limited windowed-sinc resampling from capture to playback clock.
+
+    clock_ratio is capture-samples / playback-sample. The output sample n
+    evaluates the captured waveform at source position n * clock_ratio.
+    A Kaiser-windowed sinc kernel is evaluated directly, without SciPy.
+    This is intended for offline measurement files, not real-time streaming.
     """
-    x = np.asarray(recording, dtype=float)
+    x = np.asarray(recording, dtype=np.float64)
     if x.ndim != 1 or len(x) < 2:
         raise ValueError("recording must be a one-dimensional signal with at least two samples")
     if not np.all(np.isfinite(x)) or not np.isfinite(clock_ratio) or clock_ratio <= 0:
         raise ValueError("recording and clock_ratio must be finite; ratio must be positive")
-    out_n = max(1, int(np.floor((len(x) - 1) / clock_ratio)) + 1)
-    source_positions = np.arange(out_n, dtype=float) * clock_ratio
-    return np.interp(source_positions, np.arange(len(x), dtype=float), x)
+    if not isinstance(half_length, (int, np.integer)) or not (8 <= half_length <= 256):
+        raise ValueError("half_length must be an integer in [8, 256]")
+    if not np.isfinite(beta) or not (0 <= beta <= 20):
+        raise ValueError("beta must be in [0, 20]")
+    if not np.isfinite(cutoff_guard) or not (0.5 <= cutoff_guard <= 1.0):
+        raise ValueError("cutoff_guard must be in [0.5, 1]")
+    if abs(clock_ratio - 1.0) < 1e-14:
+        return x.copy()
+
+    output_count = max(1, int(np.floor((len(x) - 1) / clock_ratio)) + 1)
+    output_positions = np.arange(output_count, dtype=np.float64) * clock_ratio
+    cutoff = 0.5 * min(1.0, 1.0 / clock_ratio) * cutoff_guard
+    offsets = np.arange(-half_length + 1, half_length + 1, dtype=np.int64)
+    window_denominator = np.i0(beta)
+    result = np.empty(output_count, dtype=np.float64)
+
+    # Chunking bounds temporary arrays for long 256k sweeps and recordings.
+    chunk_size = max(1, min(8192, 2_000_000 // len(offsets)))
+    for begin in range(0, output_count, chunk_size):
+        end = min(output_count, begin + chunk_size)
+        positions = output_positions[begin:end]
+        centers = np.floor(positions).astype(np.int64)
+        indices = centers[:, None] + offsets[None, :]
+        distance = positions[:, None] - indices
+        normalized_distance = distance / half_length
+        inside = np.abs(normalized_distance) < 1.0
+        window = np.zeros_like(distance)
+        window[inside] = (
+            np.i0(beta * np.sqrt(np.maximum(0.0, 1.0 - normalized_distance[inside] ** 2)))
+            / window_denominator
+        )
+        kernel = (2.0 * cutoff) * np.sinc(2.0 * cutoff * distance) * window
+        valid = (indices >= 0) & (indices < len(x))
+        kernel *= valid
+        weight_sum = np.sum(kernel, axis=1)
+        if np.any(np.abs(weight_sum) < 1e-12):
+            raise ArithmeticError("resampler encountered a degenerate interpolation kernel")
+        kernel /= weight_sum[:, None]
+        safe_indices = np.clip(indices, 0, len(x) - 1)
+        result[begin:end] = np.sum(x[safe_indices] * kernel, axis=1)
+    return result
+
+
+def build_inverse_sweep(
+    excitation: np.ndarray,
+    *,
+    sample_rate: int,
+    start_hz: float,
+    end_hz: float,
+    normalization: str = "unit_peak",
+) -> np.ndarray:
+    """Build the Farina-style inverse filter for a logarithmic sine sweep.
+
+    The input must be the exact, unwindowed/log-sweep excitation used for
+    playback (including its amplitude envelope). The inverse is time-reversed
+    and exponentially weighted. Unit-peak normalization makes the ideal
+    linear-system impulse peak approximately one.
+    """
+    x = np.asarray(excitation, dtype=np.float64)
+    if x.ndim != 1 or len(x) < 32 or not np.all(np.isfinite(x)):
+        raise ValueError("excitation must be a finite one-dimensional sweep of at least 32 samples")
+    if not isinstance(sample_rate, (int, np.integer)) or sample_rate <= 0:
+        raise ValueError("sample_rate must be a positive integer")
+    if not (np.isfinite(start_hz) and np.isfinite(end_hz)
+            and 0 < start_hz < end_hz < sample_rate / 2):
+        raise ValueError("sweep frequencies must be positive, ordered and below Nyquist")
+    if normalization not in {"unit_peak", "none"}:
+        raise ValueError("normalization must be 'unit_peak' or 'none'")
+    duration = len(x) / sample_rate
+    log_ratio = np.log(end_hz / start_hz)
+    envelope = np.exp(-np.arange(len(x), dtype=np.float64) * log_ratio / len(x))
+    inverse = x[::-1] * envelope
+    if normalization == "unit_peak":
+        correlation = _fft_full_convolution(x, inverse)
+        peak = float(np.max(np.abs(correlation)))
+        if not np.isfinite(peak) or peak <= 1e-15:
+            raise ArithmeticError("inverse sweep normalization failed")
+        inverse /= peak
+    return inverse
+
+
+def _fft_full_convolution(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    output_length = len(a) + len(b) - 1
+    fft_length = 1 << (output_length - 1).bit_length()
+    product = np.fft.rfft(a, fft_length) * np.fft.rfft(b, fft_length)
+    return np.fft.irfft(product, fft_length)[:output_length]
+
+
+def deconvolve_log_sweep(
+    recording: np.ndarray,
+    excitation: np.ndarray,
+    *,
+    sample_rate: int,
+    start_hz: float,
+    end_hz: float,
+    sweep_start_sample: int,
+    ir_pre_s: float = 0.005,
+    ir_post_s: float = 0.500,
+    peak_search_pre_s: float = 0.002,
+    peak_search_post_s: float = 0.100,
+) -> SweepDeconvolution:
+    """Deconvolve a recorded logarithmic sweep and extract its linear IR.
+
+    The returned IR is positioned relative to the original recording through
+    ir_start_sample. The expected linear-response peak is the excitation
+    autocorrelation peak at sweep_start_sample + len(excitation) - 1.
+    The local peak search permits positive acoustic/electronic latency but
+    intentionally does not infer a DSP delay from a global IR maximum.
+    """
+    y = np.asarray(recording, dtype=np.float64)
+    x = np.asarray(excitation, dtype=np.float64)
+    if y.ndim != 1 or x.ndim != 1 or len(y) == 0 or len(x) < 32:
+        raise ValueError("recording and excitation must be non-empty one-dimensional signals")
+    if not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
+        raise ValueError("recording and excitation must be finite")
+    if not isinstance(sweep_start_sample, (int, np.integer)) or sweep_start_sample < 0:
+        raise ValueError("sweep_start_sample must be a non-negative integer")
+    durations = (ir_pre_s, ir_post_s, peak_search_pre_s, peak_search_post_s)
+    if not all(np.isfinite(v) and v >= 0 for v in durations) or ir_post_s <= 0:
+        raise ValueError("IR and peak-search durations must be finite and non-negative")
+    if sweep_start_sample + len(x) > len(y):
+        raise ValueError("recording does not contain the complete excitation")
+    inverse = build_inverse_sweep(
+        x, sample_rate=sample_rate, start_hz=start_hz, end_hz=end_hz
+    )
+    deconvolved = _fft_full_convolution(y, inverse)
+    expected_peak = sweep_start_sample + len(x) - 1
+    search_lo = max(0, expected_peak - round(peak_search_pre_s * sample_rate))
+    search_hi = min(
+        len(deconvolved),
+        expected_peak + round(peak_search_post_s * sample_rate) + 1,
+    )
+    if search_hi <= search_lo:
+        raise ValueError("linear impulse peak search window is outside the deconvolution")
+    local = np.abs(deconvolved[search_lo:search_hi])
+    detected_peak = search_lo + int(np.argmax(local))
+    peak_value = float(deconvolved[detected_peak])
+    pre = round(ir_pre_s * sample_rate)
+    post = round(ir_post_s * sample_rate)
+    ir_start = max(0, detected_peak - pre)
+    ir_end = min(len(deconvolved), detected_peak + post)
+    impulse = deconvolved[ir_start:ir_end].copy()
+    return SweepDeconvolution(
+        impulse_response=impulse,
+        ir_start_sample=ir_start,
+        expected_linear_peak_sample=expected_peak,
+        detected_peak_sample=detected_peak,
+        peak_value=peak_value,
+        inverse_filter=inverse,
+    )
 
 
 def assess_capture_quality(
