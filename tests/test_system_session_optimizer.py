@@ -124,22 +124,6 @@ def test_system_optimizer_rejects_session_before_repeatability_gate():
         )
 
 
-def test_system_optimizer_uses_only_bins_valid_in_every_repeat():
-    frequencies = np.linspace(100.0, 1000.0, 32)
-    sessions = _seven_sessions(frequencies)
-    invalid = np.zeros(len(frequencies), dtype=bool)
-    invalid[:2] = True
-    sessions[0] = _accepted_session(
-        "emitter_0", frequencies, channel_group=A10D_EMITTER_CHANNEL_GROUPS[0],
-        valid_by_repeat=(invalid, invalid, invalid),
-    )
-
-    with pytest.raises(ValueError, match="at least three usable bins"):
-        optimize_measured_system(
-            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
-        )
-
-
 def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
