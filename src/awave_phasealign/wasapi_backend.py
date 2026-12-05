@@ -1,0 +1,356 @@
+"""Windows audio I/O through PortAudio's WASAPI host API.
+
+The adapter enumerates Windows audio endpoints rather than microphone models.
+All device indexes are transient. Hardware behavior still requires Windows
+11 validation with real endpoints.
+"""
+from __future__ import annotations
+
+import math
+import platform
+import queue
+import threading
+from typing import Any
+
+import numpy as np
+
+from .audio_backend import (
+    AudioBlock, AudioDevice, AudioFormat, CaptureDiagnostics, PlaybackDiagnostics,
+)
+
+DEFAULT_SAMPLE_RATES = (
+    8_000, 11_025, 16_000, 22_050, 24_000, 32_000,
+    44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
+)
+
+
+class AudioBackendError(RuntimeError):
+    """Audio endpoint discovery, negotiation, or stream failure."""
+
+
+def _status_flag(status: Any, name: str) -> bool:
+    try:
+        return bool(getattr(status, name))
+    except Exception:
+        return False
+
+
+class _CaptureSession:
+    def __init__(self, sd: Any, stream: Any, *, queue_blocks: int) -> None:
+        self._sd = sd
+        self._stream = stream
+        self._queue: queue.Queue[AudioBlock] = queue.Queue(maxsize=queue_blocks)
+        self._lock = threading.Lock()
+        self._overflows = 0
+        self._dropped = 0
+        self._errors: list[str] = []
+        self._closed = False
+
+    def callback(self, indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
+        try:
+            overflow = _status_flag(status, "input_overflow")
+            adc_time = float(time_info.inputBufferAdcTime)
+            callback_time = float(time_info.currentTime)
+            if not math.isfinite(adc_time) or not math.isfinite(callback_time):
+                raise ValueError("PortAudio returned non-finite capture timestamps")
+            block = AudioBlock(
+                samples=indata,
+                adc_time_s=adc_time,
+                callback_time_s=callback_time,
+                input_overflow=overflow,
+                status_text=str(status) if status else "",
+            )
+            with self._lock:
+                if overflow:
+                    self._overflows += 1
+            try:
+                self._queue.put_nowait(block)
+            except queue.Full:
+                with self._lock:
+                    self._dropped += 1
+        except Exception as exc:
+            with self._lock:
+                self._errors.append(f"{type(exc).__name__}: {exc}")
+            raise self._sd.CallbackAbort
+
+    def start(self) -> None:
+        self._stream.start()
+
+    def read(self, timeout: float | None = None) -> AudioBlock:
+        return self._queue.get(timeout=timeout)
+
+    def stop(self) -> None:
+        if self._stream.active:
+            self._stream.stop()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        try:
+            self.stop()
+        finally:
+            self._stream.close()
+            self._closed = True
+
+    @property
+    def diagnostics(self) -> CaptureDiagnostics:
+        with self._lock:
+            return CaptureDiagnostics(
+                callback_input_overflows=self._overflows,
+                dropped_blocks=self._dropped,
+                callback_errors=tuple(self._errors),
+            )
+
+
+class _PlaybackSession:
+    def __init__(self, sd: Any, stream: Any, sample_count: int) -> None:
+        self._sd = sd
+        self._stream = stream
+        self._sample_count = sample_count
+        self._cursor = 0
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._underflows = 0
+        self._first_dac_time: float | None = None
+        self._errors: list[str] = []
+        self._closed = False
+        self._samples: np.ndarray | None = None
+
+    def callback(self, outdata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
+        try:
+            if _status_flag(status, "output_underflow"):
+                with self._lock:
+                    self._underflows += 1
+            if self._first_dac_time is None:
+                first_time = float(time_info.outputBufferDacTime)
+                if math.isfinite(first_time):
+                    self._first_dac_time = first_time
+            remaining = self._sample_count - self._cursor
+            count = min(frames, max(remaining, 0))
+            outdata.fill(0.0)
+            if count:
+                outdata[:count] = self._samples[self._cursor:self._cursor + count]
+                self._cursor += count
+            if self._cursor >= self._sample_count:
+                self._done.set()
+                raise self._sd.CallbackStop
+        except self._sd.CallbackStop:
+            raise
+        except Exception as exc:
+            with self._lock:
+                self._errors.append(f"{type(exc).__name__}: {exc}")
+            self._done.set()
+            raise self._sd.CallbackAbort
+
+    def attach_samples(self, samples: np.ndarray) -> None:
+        self._samples = samples
+
+    def start(self) -> None:
+        self._stream.start()
+
+    def wait(self, timeout: float | None = None) -> None:
+        if not self._done.wait(timeout):
+            raise TimeoutError("audio playback did not finish before timeout")
+        with self._lock:
+            if self._errors:
+                raise AudioBackendError("; ".join(self._errors))
+
+    def stop(self) -> None:
+        if self._stream.active:
+            self._stream.stop()
+        self._done.set()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        try:
+            self.stop()
+        finally:
+            self._stream.close()
+            self._closed = True
+
+    @property
+    def diagnostics(self) -> PlaybackDiagnostics:
+        with self._lock:
+            return PlaybackDiagnostics(
+                output_underflows=self._underflows,
+                first_output_dac_time_s=self._first_dac_time,
+                callback_errors=tuple(self._errors),
+            )
+
+
+class PortAudioWindowsBackend:
+    """Enumerate and stream Windows audio endpoints through PortAudio.
+
+    sounddevice is imported lazily. Tests may inject a compatible fake
+    module; normal construction is Windows-only.
+    """
+
+    def __init__(self, sounddevice_module: Any | None = None) -> None:
+        if sounddevice_module is None:
+            if platform.system() != "Windows":
+                raise OSError("PortAudioWindowsBackend is available only on Windows")
+            try:
+                import sounddevice as sd
+            except ImportError as exc:
+                raise AudioBackendError(
+                    "Install the Windows audio extra: pip install awave-phasealign[audio]"
+                ) from exc
+            sounddevice_module = sd
+        self._sd = sounddevice_module
+
+    def list_devices(self) -> tuple[AudioDevice, ...]:
+        try:
+            host_apis = self._sd.query_hostapis()
+            raw_devices = self._sd.query_devices()
+        except Exception as exc:
+            raise AudioBackendError(f"Windows audio endpoint enumeration failed: {exc}") from exc
+        result = []
+        for index, info in enumerate(raw_devices):
+            host_index = int(info["hostapi"])
+            host = host_apis[host_index]
+            result.append(AudioDevice(
+                device_index=index,
+                host_api_index=host_index,
+                name=str(info["name"]),
+                host_api=str(host["name"]),
+                max_input_channels=int(info["max_input_channels"]),
+                max_output_channels=int(info["max_output_channels"]),
+                default_sample_rate=float(info["default_samplerate"]),
+                is_default_input=int(host.get("default_input_device", -1)) == index,
+                is_default_output=int(host.get("default_output_device", -1)) == index,
+            ))
+        return tuple(result)
+
+    def _resolve(self, device: AudioDevice) -> dict[str, Any]:
+        try:
+            info = self._sd.query_devices(device.device_index)
+            host = self._sd.query_hostapis(int(info["hostapi"]))
+        except Exception as exc:
+            raise AudioBackendError("audio endpoint disappeared; refresh device list") from exc
+        if (str(info["name"]) != device.name
+                or str(host["name"]) != device.host_api
+                or int(info["hostapi"]) != device.host_api_index):
+            raise AudioBackendError("audio endpoint enumeration changed; refresh device list")
+        return info
+
+    def _extra_settings(self, device: AudioDevice, exclusive: bool) -> Any:
+        if device.host_api.casefold() == "wasapi":
+            return self._sd.WasapiSettings(
+                exclusive=exclusive,
+                auto_convert=False,
+                explicit_sample_format=False,
+            )
+        if exclusive:
+            raise ValueError("exclusive mode is only available for WASAPI endpoints")
+        return None
+
+    def _probe(
+        self, device: AudioDevice, *, input_direction: bool,
+        sample_rates: tuple[int, ...] | None,
+    ) -> tuple[AudioFormat, ...]:
+        info = self._resolve(device)
+        maximum = int(info["max_input_channels" if input_direction else "max_output_channels"])
+        if maximum < 1:
+            return ()
+        rates = sample_rates or DEFAULT_SAMPLE_RATES
+        formats: list[AudioFormat] = []
+        modes = (False, True) if device.host_api.casefold() == "wasapi" else (False,)
+        check = (
+            self._sd.check_input_settings if input_direction
+            else self._sd.check_output_settings
+        )
+        for exclusive in modes:
+            extra = self._extra_settings(device, exclusive)
+            for rate in rates:
+                if isinstance(rate, bool) or not isinstance(rate, int) or rate < 8_000:
+                    continue
+                for channels in range(1, maximum + 1):
+                    try:
+                        check(
+                            device=device.device_index,
+                            channels=channels,
+                            dtype="float32",
+                            samplerate=rate,
+                            extra_settings=extra,
+                        )
+                    except Exception:
+                        continue
+                    formats.append(AudioFormat(
+                        sample_rate=rate, channels=channels,
+                        dtype="float32", exclusive=exclusive,
+                    ))
+        return tuple(formats)
+
+    def probe_input_formats(
+        self, device: AudioDevice, *, sample_rates: tuple[int, ...] | None = None,
+    ) -> tuple[AudioFormat, ...]:
+        return self._probe(device, input_direction=True, sample_rates=sample_rates)
+
+    def probe_output_formats(
+        self, device: AudioDevice, *, sample_rates: tuple[int, ...] | None = None,
+    ) -> tuple[AudioFormat, ...]:
+        return self._probe(device, input_direction=False, sample_rates=sample_rates)
+
+    def open_input(
+        self, device: AudioDevice, audio_format: AudioFormat, *,
+        queue_blocks: int = 256,
+    ) -> _CaptureSession:
+        info = self._resolve(device)
+        audio_format.validate(max_channels=int(info["max_input_channels"]))
+        if isinstance(queue_blocks, bool) or not isinstance(queue_blocks, int) or queue_blocks < 2:
+            raise ValueError("queue_blocks must be an integer >= 2")
+        extra = self._extra_settings(device, audio_format.exclusive)
+        try:
+            self._sd.check_input_settings(
+                device=device.device_index, channels=audio_format.channels,
+                dtype=audio_format.dtype, samplerate=audio_format.sample_rate,
+                extra_settings=extra,
+            )
+            holder: dict[str, _CaptureSession] = {}
+            def callback(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
+                holder["session"].callback(indata, frames, time_info, status)
+            stream = self._sd.InputStream(
+                device=device.device_index, channels=audio_format.channels,
+                samplerate=audio_format.sample_rate, dtype=audio_format.dtype,
+                blocksize=0, latency="high", extra_settings=extra, callback=callback,
+            )
+            session = _CaptureSession(self._sd, stream, queue_blocks=queue_blocks)
+            holder["session"] = session
+            return session
+        except Exception as exc:
+            raise AudioBackendError(f"could not open input endpoint: {exc}") from exc
+
+    def open_output(
+        self, device: AudioDevice, audio_format: AudioFormat, samples: np.ndarray,
+    ) -> _PlaybackSession:
+        info = self._resolve(device)
+        audio_format.validate(max_channels=int(info["max_output_channels"]))
+        signal = np.asarray(samples, dtype=np.float32)
+        if signal.ndim != 2 or signal.shape[1] != audio_format.channels or signal.shape[0] == 0:
+            raise ValueError("playback samples must be non-empty [frames, channels] data")
+        if not np.all(np.isfinite(signal)) or float(np.max(np.abs(signal))) > 1.0:
+            raise ValueError("playback signal must be finite and within [-1, 1]")
+        signal = np.array(signal, dtype=np.float32, order="C", copy=True)
+        signal.setflags(write=False)
+        extra = self._extra_settings(device, audio_format.exclusive)
+        try:
+            self._sd.check_output_settings(
+                device=device.device_index, channels=audio_format.channels,
+                dtype=audio_format.dtype, samplerate=audio_format.sample_rate,
+                extra_settings=extra,
+            )
+            holder: dict[str, _PlaybackSession] = {}
+            def callback(outdata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
+                holder["session"].callback(outdata, frames, time_info, status)
+            stream = self._sd.OutputStream(
+                device=device.device_index, channels=audio_format.channels,
+                samplerate=audio_format.sample_rate, dtype=audio_format.dtype,
+                blocksize=0, latency="high", extra_settings=extra, callback=callback,
+            )
+            session = _PlaybackSession(self._sd, stream, len(signal))
+            session.attach_samples(signal)
+            holder["session"] = session
+            return session
+        except Exception as exc:
+            raise AudioBackendError(f"could not open output endpoint: {exc}") from exc
