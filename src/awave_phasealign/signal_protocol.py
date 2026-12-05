@@ -952,8 +952,18 @@ class CaptureAnalysis:
                 or not np.all(np.isfinite(frequencies))
                 or np.any(np.diff(frequencies) <= 0)):
             return False
-        if any(not band.accepted for band in self.frequency_snr_report.bands):
+        bands = self.frequency_snr_report.bands
+        if not bands:
             return False
+        previous_high = 0.0
+        for band in bands:
+            low = float(band.low_hz)
+            high = float(band.high_hz)
+            if (not isinstance(band.accepted, bool) or not band.accepted
+                    or not np.isfinite(low) or not np.isfinite(high)
+                    or low <= 0 or high <= low or low < previous_high):
+                return False
+            previous_high = high
         usable = (
             valid & np.isfinite(frequencies)
             & np.isfinite(transfer.real) & np.isfinite(transfer.imag)
