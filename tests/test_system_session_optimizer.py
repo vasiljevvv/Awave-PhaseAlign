@@ -283,3 +283,21 @@ def test_system_optimizer_averages_repeats_and_intersects_every_validity_mask(mo
         expected_mean, rtol=0.0, atol=1e-12,
     )
     assert np.all(captured["responses"][0, ~captured["active_masks"][0]] == 0.0)
+
+
+def test_system_optimizer_rejects_stale_measurements_after_acoustic_crossover_change():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    changed = _acoustic_crossovers()
+    changed[0] = EmitterAcousticCrossover(
+        channel_group=A10D_EMITTER_CHANNEL_GROUPS[0],
+        hpf=AcousticCrossoverBranch(True, 400.0, "unknown", None),
+        lpf=AcousticCrossoverBranch(False),
+    )
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+
+    with pytest.raises(ValueError, match="fingerprint is missing or stale"):
+        optimize_measured_system(
+            sessions, active_masks=masks, acoustic_crossovers=changed,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
