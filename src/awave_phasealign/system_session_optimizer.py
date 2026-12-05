@@ -72,13 +72,13 @@ def optimize_measured_system(
             "all seven sessions must declare the same non-empty system_context_fingerprint"
         )
     actual_groups = tuple(session.channel_group for session in sessions)
-    if tuple(item.channel_group for item in validated_crossovers) != actual_groups:
-        raise ValueError("crossover records do not match the physical channel groups of the sessions")
     if actual_groups != A10D_EMITTER_CHANNEL_GROUPS:
         raise ValueError(
             "sessions must be bound to A10D output groups in exact order: "
             "(1,), (2,), (3,), (4,), (5,), (6,), (7, 8)"
         )
+    if tuple(item.channel_group for item in validated_crossovers) != actual_groups:
+        raise ValueError("acoustic crossover records do not match the physical channel groups of the sessions")
     for index, session in enumerate(sessions):
         if session.state is not MeasurementState.RECOMMENDATION:
             raise RuntimeError(
