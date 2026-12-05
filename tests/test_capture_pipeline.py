@@ -519,7 +519,10 @@ def test_pipeline_runs_real_analyzer_on_synthetic_reference_and_target_paths():
     assert analysis.deconvolution is not None
     assert session.completed_repeats == 1
     assert len(session.responses) == 1
-    assert session.responses[0] is analysis.frf
+    committed_frf = session.responses[0]
+    assert np.array_equal(committed_frf.frequencies_hz, analysis.frf.frequencies_hz)
+    assert np.array_equal(committed_frf.transfer, analysis.frf.transfer)
+    assert np.array_equal(committed_frf.valid_bins, analysis.frf.valid_bins)
     assert session.state is MeasurementState.REPEAT_MEASUREMENT
     assert abs(
         analysis.deconvolution.detected_peak_sample
