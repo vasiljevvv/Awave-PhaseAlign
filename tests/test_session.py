@@ -1,3 +1,4 @@
+from dataclasses import replace
 import numpy as np
 import pytest
 
@@ -261,3 +262,13 @@ def test_session_rejects_boolean_instead_of_level_calibration_result():
     with pytest.raises(TypeError, match="LevelCalibrationResult"):
         session.level_calibration_finished(True)
     assert session.state is MeasurementState.LEVEL_CALIBRATION
+
+
+
+def test_capture_readiness_rejects_inconsistent_accepted_band_snr_report():
+    analysis = _analysis()
+    report = analysis.frequency_snr_report
+    inconsistent_band = replace(report.bands[0], snr_db=10.0)
+    inconsistent_report = replace(report, bands=(inconsistent_band,))
+    malformed = replace(analysis, frequency_snr_report=inconsistent_report)
+    assert not malformed.capture_quality_ready
