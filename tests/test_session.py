@@ -201,3 +201,21 @@ def test_capture_readiness_requires_complex_frf_coverage_in_each_snr_band():
     )
     assert np.count_nonzero(analysis.frf.valid_bins) >= 3
     assert not analysis.capture_quality_ready
+
+
+
+def test_session_snapshots_frfs_and_exposes_only_read_only_arrays():
+    session = _ready_session(required_repeats=2)
+    analysis = _analysis()
+    assert session.record_capture(analysis, context_fingerprint="setup-v1")
+    stored = session.responses[0]
+    expected = stored.transfer.copy()
+
+    # Mutating the caller-owned analysis after commit must not rewrite history.
+    analysis.frf.transfer[:] = 7.0 + 2.0j
+    analysis.frf.frequencies_hz[:] += 1.0
+    np.testing.assert_array_equal(stored.transfer, expected)
+    with pytest.raises(ValueError):
+        stored.transfer[0] = 0.0
+    with pytest.raises(ValueError):
+        stored.frequencies_hz[0] = 0.0
