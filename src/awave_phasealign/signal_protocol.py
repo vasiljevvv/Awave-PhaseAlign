@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .quality import SweepSnrReport
+    from .quality import IrTailReport, SweepSnrReport
 import numpy as np
 
 
@@ -923,6 +923,7 @@ class CaptureAnalysis:
     deconvolution: SweepDeconvolution | None
     frf: ComplexFrequencyResponse | None
     broadband_snr_report: SweepSnrReport | None = None
+    ir_tail_report: IrTailReport | None = None
 
     @property
     def recommendation_ready(self) -> bool:
@@ -1048,7 +1049,7 @@ def analyze_capture(
     )
     # Local import avoids a module cycle: quality.py consumes the protocol
     # dataclasses but analyze_capture may use its diagnostic at runtime.
-    from .quality import assess_broadband_sweep_snr
+    from .quality import assess_broadband_sweep_snr, assess_ir_tail
     broadband_snr = assess_broadband_sweep_snr(
         corrected,
         protocol,
@@ -1056,6 +1057,7 @@ def analyze_capture(
         deconvolution,
         min_snr_db=min_broadband_snr_db,
     )
+    ir_tail = assess_ir_tail(deconvolution)
     return CaptureAnalysis(
-        clock, quality, corrected, sweep_start, deconvolution, frf, broadband_snr
+        clock, quality, corrected, sweep_start, deconvolution, frf, broadband_snr, ir_tail
     )
