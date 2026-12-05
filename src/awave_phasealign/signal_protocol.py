@@ -242,9 +242,18 @@ def _refine_marker_pair_separation(
 
     correlation = np.correlate(first, second, mode="full")
     center = segment_length - 1
-    max_lag = min(128, max(16, marker_length // 10))
+    # This is only a sub-sample bias correction. A multi-sample shift
+    # between the two acoustic markers may indicate that the reference path
+    # changed during capture; absorbing it as clock drift would corrupt the
+    # timebase for the entire sweep. Keep the correction tightly bounded and
+    # reject a peak that reaches the search boundary.
+    max_lag = 2
     local = correlation[center - max_lag:center + max_lag + 1]
     local_index = int(np.argmax(local))
+    if local_index in (0, len(local) - 1):
+        raise ValueError(
+            "timing marker path changed or marker-pair alignment is ambiguous"
+        )
     lag = float(local_index - max_lag)
     if 0 < local_index < len(local) - 1:
         a, b, d = local[local_index - 1:local_index + 2]
