@@ -161,3 +161,19 @@ def test_rejects_playback_without_a_valid_dac_timestamp():
     report = monitor.finalize(_capture(), playback)
     assert not report.accepted
     assert any("DAC timestamp" in reason for reason in report.reasons)
+
+
+
+def test_rejects_all_zero_capture():
+    monitor = CaptureStreamMonitor(StreamMonitorConfig(sample_rate=48_000))
+    monitor.add_block(_block(1.0, 2.0))
+    report = monitor.finalize(_capture())
+    assert not report.accepted
+    assert any("no measurable digital signal" in reason for reason in report.reasons)
+
+
+def test_monitor_rejects_boolean_callback_gap_threshold():
+    with pytest.raises(ValueError):
+        CaptureStreamMonitor(StreamMonitorConfig(
+            sample_rate=48_000, max_callback_gap_s=True,
+        ))
