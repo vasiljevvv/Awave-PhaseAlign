@@ -105,6 +105,30 @@ def execute_protocol_capture(
     if not math.isclose(sweep_peak, expected_peak, rel_tol=2e-4, abs_tol=1e-7):
         raise ValueError("protocol sweep level differs from the session's calibrated fixed level")
 
+    # The right-CDT markers are a shared acoustic timing reference. Their
+    # digital level belongs to the shared summation context, while the sweep
+    # level is calibrated independently for each physical emitter.
+    if session.summation_context is not None:
+        marker_windows = (
+            (protocol.marker_1_sample, protocol.marker_1_sample + protocol.marker_length_samples),
+            (protocol.marker_2_sample, protocol.marker_2_sample + protocol.marker_length_samples),
+        )
+        marker_peaks = []
+        for marker_start, marker_end in marker_windows:
+            if marker_start < 0 or marker_end > playback_frames or marker_end <= marker_start:
+                raise ValueError("protocol reference-marker bounds are invalid")
+            marker_samples = signal[marker_start:marker_end, 1]
+            marker_peaks.append(float(np.max(np.abs(marker_samples))))
+        expected_marker_peak = 10.0 ** (
+            session.summation_context.reference_marker_level_dbfs / 20.0
+        )
+        if any(not math.isclose(
+            peak, expected_marker_peak, rel_tol=2e-4, abs_tol=1e-7
+        ) for peak in marker_peaks):
+            raise ValueError(
+                "protocol right-CDT marker level differs from the shared summation context"
+            )
+
     # Keep a tail after nominal playback so independent ADC/DAC clocks cannot
     # truncate the second timing marker at the capture boundary.
     expected_capture_frames = int(round(
