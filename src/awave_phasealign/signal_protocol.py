@@ -804,6 +804,8 @@ def analyze_capture(
     max_clipping_fraction: float = 1e-4,
     ir_pre_s: float = 0.075,
     ir_post_s: float = 0.500,
+    peak_search_pre_s: float = 0.050,
+    peak_search_post_s: float = 0.100,
     fft_length: int | None = None,
     window_alpha: float = 0.10,
     band_guard_fraction: float = 0.02,
@@ -877,6 +879,8 @@ def analyze_capture(
         sweep_start_sample=sweep_start,
         ir_pre_s=ir_pre_s,
         ir_post_s=ir_post_s,
+        peak_search_pre_s=peak_search_pre_s,
+        peak_search_post_s=peak_search_post_s,
     )
     frf = compute_complex_frf(
         deconvolution,
