@@ -1,5 +1,5 @@
 """Awave PhaseAlign research prototype."""
-from .identification import MimoFirResult, fir_frequency_response, identify_two_input_fir
+from .acoustic_crossover import AcousticCrossoverConfig, AcousticFilter\nfrom .identification import MimoFirResult, fir_frequency_response, identify_two_input_fir
 from .excitation import GeneratedProbe, ProbeSpec, generate_probe, generate_timing_marker
 from .audio_backend import AudioBackend, AudioBlock, AudioDevice, AudioFormat, CaptureDiagnostics, PlaybackDiagnostics
 from .wasapi_backend import AudioBackendError, PortAudioWindowsBackend
@@ -28,7 +28,7 @@ from .system_level_calibration import (
 )
 
 __all__ = [
-    "AlignmentResult", "MimoFirResult", "fir_frequency_response",
+    "AcousticFilter", "AcousticCrossoverConfig",\n    "AlignmentResult", "MimoFirResult", "fir_frequency_response",
     "GeneratedProbe", "ProbeSpec", "generate_probe", "generate_timing_marker",
     "AudioBackend", "AudioBlock", "AudioDevice", "AudioFormat", "CaptureDiagnostics", "PlaybackDiagnostics",
     "AudioBackendError", "PortAudioWindowsBackend",
