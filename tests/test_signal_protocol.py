@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from awave_phasealign.signal_protocol import (
     ProtocolConfig, build_protocol, detect_two_markers, estimate_clock_drift, analyze_capture,
-    resample_to_playback_clock, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
+    resample_to_playback_clock, resample_nominal_sample_rate, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
     estimate_sweep_start_sample, MarkerDetection, _sample_fractional_positions,
     _refine_marker_pair_separation, compute_complex_frf_from_sweep,
     _fft_full_convolution,
