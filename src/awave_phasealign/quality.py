@@ -494,7 +494,6 @@ def assess_frequency_dependent_snr(
         qf, qp = _one_sided_periodogram(segment, fs, fft_length)
         quiet_psds.append(qp)
         quiet_durations.append(len(segment) / fs)
-    noise_psd = np.mean(np.stack(quiet_psds, axis=0), axis=0)
     df = fs / fft_length
 
     reports: list[FrequencyBandSnr] = []
