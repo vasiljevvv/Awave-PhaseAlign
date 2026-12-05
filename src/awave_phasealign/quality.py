@@ -20,6 +20,7 @@ class RepeatabilityReport:
     valid_bin_count: int
     magnitude_std_p95_db: float
     phase_std_p95_deg: float
+    phase_std_max_deg: float
     phase_consistency_p05: float
     accepted: bool
     reasons: tuple[str, ...]
@@ -32,6 +33,7 @@ def assess_repeatability(
     min_relative_magnitude_db: float = -40.0,
     max_magnitude_std_p95_db: float = 1.0,
     max_phase_std_p95_deg: float = 15.0,
+    max_phase_std_max_deg: float = 45.0,
     min_phase_consistency_p05: float = 0.95,
 ) -> RepeatabilityReport:
     """Compare repeated complex FRFs on their common valid frequency grid.
@@ -50,13 +52,15 @@ def assess_repeatability(
         min_relative_magnitude_db,
         max_magnitude_std_p95_db,
         max_phase_std_p95_deg,
+        max_phase_std_max_deg,
         min_phase_consistency_p05,
     )
     if not all(np.isfinite(value) for value in thresholds):
         raise ValueError("repeatability thresholds must be finite")
     if min_relative_magnitude_db > 0:
         raise ValueError("min_relative_magnitude_db must be zero or negative")
-    if max_magnitude_std_p95_db <= 0 or max_phase_std_p95_deg <= 0:
+    if (max_magnitude_std_p95_db <= 0 or max_phase_std_p95_deg <= 0
+            or max_phase_std_max_deg <= 0):
         raise ValueError("dispersion limits must be positive")
     if not (0 < min_phase_consistency_p05 <= 1):
         raise ValueError("min_phase_consistency_p05 must be in (0, 1]")
@@ -116,6 +120,7 @@ def assess_repeatability(
     mean_transfer[common_valid] = np.mean(transfer[:, common_valid], axis=0)
     mag_p95 = float(np.percentile(magnitude_std[common_valid], 95))
     phase_p95 = float(np.percentile(phase_std[common_valid], 95))
+    phase_max = float(np.max(phase_std[common_valid]))
     consistency_p05 = float(np.percentile(consistency[common_valid], 5))
 
     reasons: list[str] = []
@@ -123,6 +128,8 @@ def assess_repeatability(
         reasons.append("repeated-measurement magnitude spread exceeds the configured limit")
     if phase_p95 > max_phase_std_p95_deg:
         reasons.append("repeated-measurement phase spread exceeds the configured limit")
+    if phase_max > max_phase_std_max_deg:
+        reasons.append("localized repeated-measurement phase instability exceeds the configured maximum")
     if consistency_p05 < min_phase_consistency_p05:
         reasons.append("repeated-measurement phase consistency is too low")
 
@@ -137,6 +144,7 @@ def assess_repeatability(
         valid_bin_count=int(np.count_nonzero(common_valid)),
         magnitude_std_p95_db=mag_p95,
         phase_std_p95_deg=phase_p95,
+        phase_std_max_deg=phase_max,
         phase_consistency_p05=consistency_p05,
         accepted=not reasons,
         reasons=tuple(reasons),
