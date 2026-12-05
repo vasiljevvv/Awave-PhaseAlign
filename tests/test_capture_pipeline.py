@@ -1,4 +1,4 @@
-"""Tests for capture orchestration and fail-closed behavior."""
+"""Tests for capture orchestration, native-rate frame counts, and fail-closed behavior."""
 
 import numpy as np
 import pytest
