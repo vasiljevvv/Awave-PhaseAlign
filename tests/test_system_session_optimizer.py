@@ -51,6 +51,7 @@ def _accepted_session(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
         channel_group=channel_group,
+        acoustic_crossover=AcousticCrossoverConfig(),
         required_repeats=repeats,
     )
     session.routing_prepared()
