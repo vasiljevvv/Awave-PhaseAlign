@@ -393,7 +393,7 @@ def test_context_bound_session_checks_actual_grid_and_calibrated_digital_level()
     assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
 
 
-def test_context_bound_session_rejects_calibration_level_mismatch():
+def test_context_bound_session_allows_per_emitter_sweep_level_distinct_from_marker_level():
     frequencies = np.linspace(100.0, 1000.0, 32)
     session = MeasurementSession(
         "front_left", context_fingerprint="setup-v1",
@@ -402,9 +402,9 @@ def test_context_bound_session_rejects_calibration_level_mismatch():
     )
     session.routing_prepared()
     session.confirm_routing()
-    with pytest.raises(ValueError, match="playback level"):
-        session.level_calibration_finished(_level_result(selected=-30.0))
-    assert session.state is MeasurementState.LEVEL_CALIBRATION
+    session.level_calibration_finished(_level_result(selected=-30.0))
+    assert session.state is MeasurementState.PLAYBACK_CAPTURE
+    assert session.selected_level_dbfs == -30.0
 
 
 def test_context_bound_retry_requires_new_full_context():
