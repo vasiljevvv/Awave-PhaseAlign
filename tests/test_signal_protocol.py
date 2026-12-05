@@ -138,7 +138,9 @@ def test_complex_frf_restores_absolute_delay_phase():
     relative_error = np.abs(frf.transfer[valid] - expected[valid]) / np.maximum(
         np.abs(expected[valid]), 1e-12
     )
-    assert frf.time_origin_samples == deconvolution.ir_start_sample - deconvolution.expected_linear_peak_sample
+    assert frf.time_origin_samples == deconvolution.detected_peak_sample - deconvolution.expected_linear_peak_sample
+    assert np.all(np.isfinite(frf.transfer[frf.valid_bins]))
+    assert np.all(np.isnan(frf.transfer[~frf.valid_bins]))
     assert np.max(relative_error) < 0.02
 
 
