@@ -24,6 +24,7 @@ A10D_PHASE_STATES_DEG.setflags(write=False)
 class EmitterAlignment:
     channel_group: tuple[int, ...]
     overlap_bin_count: int
+    reference_overlap_strength: float
     is_reference: bool
     optimized: bool
     relative_delay_ms: float
@@ -71,6 +72,14 @@ def optimize_system_alignment(
     The caller supplies the search grid; no undocumented A10D delay increment
     is assumed. The common offset then converts relative delays to legal
     non-negative A10D values in [0, 15] ms.
+
+    Each emitter also receives a continuous reference_overlap_strength: the
+    strongest bottleneck path of pairwise spectral-overlap strengths to the
+    right-CDT reference. Pair strength is 2*sum(|Ha||Hb|)/sum(|Ha|^2+|Hb|^2)
+    over common valid bins. This bounded diagnostic exposes weak-tail-only
+    connections without imposing an arbitrary frequency cutoff or claiming a
+    calibrated confidence probability. Connectivity still requires at least
+    three common usable bins per graph edge.
 
     The objective is measured-magnitude-weighted phase-summation efficiency over
     bins where at least two measured emitters overlap. If measured coherence is
@@ -162,21 +171,53 @@ def optimize_system_alignment(
     if insufficient:
         raise ValueError("each emitter included in an overlap must have at least three usable bins")
     pair_overlap = np.zeros((7, 7), dtype=np.int64)
+    pair_strength = np.zeros((7, 7), dtype=np.float64)
     for left in range(7):
         for right in range(left + 1, 7):
-            count = int(np.count_nonzero(
-                usable & active_response[left] & active_response[right]
-            ))
+            common = usable & active_response[left] & active_response[right]
+            count = int(np.count_nonzero(common))
             pair_overlap[left, right] = count
             pair_overlap[right, left] = count
+            if count:
+                left_mag = magnitudes[left, common]
+                right_mag = magnitudes[right, common]
+                # Bounded, level-sensitive spectral overlap. It is 1 for
+                # identical magnitude spectra and tends to 0 when one emitter
+                # contributes only a very weak tail relative to the other.
+                # Scaling before squaring avoids overflow for unusual FRF units.
+                scale = float(max(np.max(left_mag), np.max(right_mag)))
+                if scale > 0.0 and math.isfinite(scale):
+                    left_scaled = left_mag / scale
+                    right_scaled = right_mag / scale
+                    denominator = float(
+                        np.dot(left_scaled, left_scaled)
+                        + np.dot(right_scaled, right_scaled)
+                    )
+                    if denominator > 0.0:
+                        strength = float(
+                            2.0 * np.dot(left_scaled, right_scaled) / denominator
+                        )
+                        pair_strength[left, right] = strength
+                        pair_strength[right, left] = strength
+    # Keep connectivity as a topological/validity check, but also calculate
+    # the strongest bottleneck path from the fixed reference. The latter is
+    # continuous diagnostic evidence, not a probability or a pass threshold.
+    reference_strength = np.zeros(7, dtype=np.float64)
+    reference_strength[A10D_REFERENCE_EMITTER_INDEX] = 1.0
     connected = {A10D_REFERENCE_EMITTER_INDEX}
     pending = [A10D_REFERENCE_EMITTER_INDEX]
     while pending:
         current = pending.pop()
         for neighbor in range(7):
-            if pair_overlap[current, neighbor] >= 3 and neighbor not in connected:
-                connected.add(neighbor)
-                pending.append(neighbor)
+            if pair_overlap[current, neighbor] >= 3:
+                path_strength = min(
+                    reference_strength[current], pair_strength[current, neighbor]
+                )
+                if path_strength > reference_strength[neighbor]:
+                    reference_strength[neighbor] = path_strength
+                if neighbor not in connected:
+                    connected.add(neighbor)
+                    pending.append(neighbor)
     disconnected = [
         index for index, count in enumerate(emitter_overlap_counts)
         if count > 0 and index not in connected
@@ -289,6 +330,7 @@ def optimize_system_alignment(
         settings.append(EmitterAlignment(
             channel_group=channel_group,
             overlap_bin_count=overlap_count,
+            reference_overlap_strength=float(reference_strength[index]),
             is_reference=(index == A10D_REFERENCE_EMITTER_INDEX),
             optimized=(
                 index != A10D_REFERENCE_EMITTER_INDEX and overlap_count >= 3
