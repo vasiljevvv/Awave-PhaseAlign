@@ -17,6 +17,7 @@ A10D_EMITTER_CHANNEL_GROUPS = (
 A10D_REFERENCE_EMITTER_INDEX = 1
 A10D_MAX_DELAY_MS = 15.0
 A10D_PHASE_STATES_DEG = np.arange(0, 360, 6, dtype=np.int16)
+A10D_PHASE_STATES_DEG.setflags(write=False)
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,8 @@ class SystemAlignmentResult:
     reference_channel_group: tuple[int, ...]
     phase_model: str
     phase_model_verified: bool
+    coherence_was_supplied: bool
+    optimization_method: str
 
 
 def optimize_system_alignment(
@@ -69,7 +72,10 @@ def optimize_system_alignment(
     where at least two measured emitters overlap:
         |sum(H_i)|^2 / (sum(|H_i|))^2
     It does not optimize tonal balance, EQ, or loudness. Phase Rotation is
-    provisionally modeled as a constant phase offset across frequency.
+    provisionally modeled as a constant phase offset across frequency. The
+    coordinate-descent search returns a local candidate, not a proven global
+    optimum. If coherence is omitted, all accepted bins receive uniform
+    coherence weighting.
     """
     f = np.asarray(frequency_hz, dtype=np.float64)
     h_input = np.asarray(responses, dtype=np.complex128)
@@ -80,6 +86,8 @@ def optimize_system_alignment(
         raise ValueError("frequency_hz must be positive and strictly increasing")
     if h_input.shape != (7, len(f)):
         raise ValueError("responses must have shape [7, len(frequency_hz)]")
+    if not np.all(np.isfinite(h_input[masks_input])):
+        raise ValueError("active complex FRF bins must be finite")
     if masks_input.shape != h_input.shape or masks_input.dtype != np.bool_:
         raise ValueError("active_masks must be a boolean array with the same shape as responses")
     if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
@@ -92,7 +100,10 @@ def optimize_system_alignment(
             or convergence_tolerance < 0):
         raise ValueError("convergence_tolerance must be a finite non-negative real number")
 
-    delays = np.asarray(delay_candidates_ms, dtype=np.float64)
+    raw_delays = np.asarray(delay_candidates_ms)
+    if raw_delays.dtype.kind not in "iuf":
+        raise ValueError("delay_candidates_ms must contain real numeric values")
+    delays = np.asarray(raw_delays, dtype=np.float64)
     if (delays.ndim != 1 or len(delays) < 1 or not np.all(np.isfinite(delays))
             or np.any(np.diff(delays) <= 0)):
         raise ValueError("delay_candidates_ms must be a finite strictly increasing 1D grid")
@@ -104,13 +115,17 @@ def optimize_system_alignment(
     if coherence is None:
         coh_input = np.ones(h_input.shape, dtype=np.float64)
     else:
-        coh_input = np.asarray(coherence, dtype=np.float64)
-        if coh_input.shape != h_input.shape:
+        raw_coherence = np.asarray(coherence)
+        if raw_coherence.dtype.kind not in "iuf":
+            raise ValueError("coherence must contain real numeric values")
+        if raw_coherence.shape != h_input.shape:
             raise ValueError("coherence must have the same shape as responses")
-        active_coherence = coh_input[masks_input]
+        active_coherence = np.asarray(raw_coherence[masks_input], dtype=np.float64)
         if (not np.all(np.isfinite(active_coherence))
                 or np.any((active_coherence < 0) | (active_coherence > 1))):
             raise ValueError("active coherence values must be finite and in [0, 1]")
+        coh_input = np.zeros(h_input.shape, dtype=np.float64)
+        coh_input[masks_input] = active_coherence
 
     active_response = masks_input & (np.abs(h_input) > np.finfo(float).tiny)
     active_response &= coh_input > 0
@@ -252,4 +267,6 @@ def optimize_system_alignment(
         reference_channel_group=A10D_EMITTER_CHANNEL_GROUPS[A10D_REFERENCE_EMITTER_INDEX],
         phase_model="ideal_frequency_independent_constant_phase",
         phase_model_verified=False,
+        coherence_was_supplied=coherence is not None,
+        optimization_method="coordinate_descent_local_candidate",
     )
