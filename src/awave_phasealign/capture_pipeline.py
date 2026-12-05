@@ -94,7 +94,12 @@ def execute_protocol_capture(
     if not math.isclose(sweep_peak, expected_peak, rel_tol=2e-4, abs_tol=1e-7):
         raise ValueError("protocol sweep level differs from the session's calibrated fixed level")
 
-    # Keep a tail after nominal playback so independent ADC/DAC clocks cannot\n    # truncate the second timing marker at the capture boundary.\n    expected_capture_frames = int(round(\n        playback_frames * input_format.sample_rate / output_format.sample_rate\n        + capture_tail_s * input_format.sample_rate\n    ))
+    # Keep a tail after nominal playback so independent ADC/DAC clocks cannot
+    # truncate the second timing marker at the capture boundary.
+    expected_capture_frames = int(round(
+        playback_frames * input_format.sample_rate / output_format.sample_rate
+        + capture_tail_s * input_format.sample_rate
+    ))
     timeout = total_timeout_s
     if timeout is None:
         timeout = playback_frames / output_format.sample_rate * 2.0 + 10.0
