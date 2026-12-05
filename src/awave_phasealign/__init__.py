@@ -3,6 +3,7 @@ from .identification import MimoFirResult, fir_frequency_response, identify_two_
 from .excitation import GeneratedProbe, ProbeSpec, generate_probe, generate_timing_marker
 from .audio_backend import AudioBackend, AudioBlock, AudioDevice, AudioFormat, CaptureDiagnostics, PlaybackDiagnostics
 from .wasapi_backend import AudioBackendError, PortAudioWindowsBackend
+from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
 from .optimizer import AlignmentResult, optimize_alignment
 from .signal_protocol import (
     CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, ProtocolConfig, ProtocolSignal, QualityReport,
@@ -28,6 +29,7 @@ __all__ = [
     "GeneratedProbe", "ProbeSpec", "generate_probe", "generate_timing_marker",
     "AudioBackend", "AudioBlock", "AudioDevice", "AudioFormat", "CaptureDiagnostics", "PlaybackDiagnostics",
     "AudioBackendError", "PortAudioWindowsBackend",
+    "CaptureStreamMonitor", "StreamIntegrityReport", "StreamMonitorConfig",
     "identify_two_input_fir", "optimize_alignment",
     "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
