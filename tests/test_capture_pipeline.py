@@ -83,7 +83,7 @@ class FakeBackend:
         self.playback = None
 
     def open_input(self, device, audio_format, *, queue_blocks=256):
-        total = round(self.protocol.stereo.shape[0] * self.capture_rate / self.protocol.sample_rate)
+        total = round(\n            self.protocol.stereo.shape[0] * self.capture_rate / self.protocol.sample_rate\n            + 0.150 * self.capture_rate\n        )
         self.capture = FakeCapture(
             sample_rate=self.capture_rate, channels=self.channels,
             total_frames=total, events=self.events,
@@ -154,7 +154,7 @@ def test_pipeline_starts_capture_before_playback_and_scales_native_capture_frame
             context_fingerprint="ctx",
         )
     assert backend.events.index("capture.start") < backend.events.index("playback.start")
-    assert backend.capture.cursor == round(len(protocol.stereo) * 3)
+    assert backend.capture.cursor == round(len(protocol.stereo) * 3 + 0.150 * 48_000)
     assert session.state is MeasurementState.RETRY
 
 
