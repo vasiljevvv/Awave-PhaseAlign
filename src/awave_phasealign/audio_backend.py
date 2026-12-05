@@ -84,6 +84,9 @@ class CaptureDiagnostics:
 class PlaybackDiagnostics:
     output_underflows: int
     first_output_dac_time_s: float | None
+    frames_submitted: int
+    total_frames: int
+    completed: bool
     callback_errors: tuple[str, ...]
 
 
