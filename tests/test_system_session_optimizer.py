@@ -120,11 +120,11 @@ def test_system_optimizer_rejects_session_before_repeatability_gate():
 
     with pytest.raises(RuntimeError, match="has not passed repeatability"):
         optimize_measured_system(
-            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
-def test_system_optimizer_intersects_passbands_with_validity_of_every_repeat():
+def test_system_optimizer_uses_only_bins_valid_in_every_repeat():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
     invalid = np.zeros(len(frequencies), dtype=bool)
@@ -136,7 +136,7 @@ def test_system_optimizer_intersects_passbands_with_validity_of_every_repeat():
 
     with pytest.raises(ValueError, match="at least three usable bins"):
         optimize_measured_system(
-            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -150,7 +150,7 @@ def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
 
     with pytest.raises(ValueError, match="incompatible frequency grid"):
         optimize_measured_system(
-            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -166,7 +166,7 @@ def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts
 
     with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
         optimize_measured_system(
-            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -179,7 +179,7 @@ def test_system_optimizer_rejects_reused_capture_context_for_two_emitters():
 
     with pytest.raises(ValueError, match="distinct capture context fingerprint"):
         optimize_measured_system(
-            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -190,7 +190,7 @@ def test_system_optimizer_rejects_sessions_passed_in_wrong_physical_channel_orde
 
     with pytest.raises(ValueError, match="exact order"):
         optimize_measured_system(
-            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -212,11 +212,11 @@ def test_system_optimizer_rejects_missing_shared_system_context():
 
     with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
         optimize_measured_system(
-            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
-def test_system_optimizer_averages_repeats_and_intersects_every_validity_mask(monkeypatch):
+def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeypatch):
     import awave_phasealign.system_session_optimizer as integration
 
     frequencies = np.linspace(100.0, 1000.0, 32)
