@@ -125,3 +125,13 @@ def test_probe_rejects_non_numeric_or_boolean_fields(field, value):
     values[field] = value
     with pytest.raises(ValueError):
         generate_probe(ProbeSpec(**values))
+
+
+
+def test_probe_rejects_duration_with_too_few_low_frequency_cycles():
+    with pytest.raises(ValueError, match="three cycles"):
+        generate_probe(ProbeSpec(
+            sample_rate=48_000, duration_s=0.1,
+            low_hz=20.0, high_hz=200.0,
+            peak_level_dbfs=-30.0,
+        ))
