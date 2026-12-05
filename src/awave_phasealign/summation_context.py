@@ -29,6 +29,9 @@ class SummationMeasurementContext:
     timebase_reference_fingerprint: str
     dsp_state_fingerprint: str
     playback_level_reference_fingerprint: str
+    # Fixed digital level of the right-CDT acoustic reference markers.
+    # Per-emitter sweep levels are calibrated and recorded separately by each
+    # MeasurementSession; FRFs are transfer ratios Y/X using the exact sweep.
     playback_level_dbfs: float
     signal_chain_fingerprint: str
     frequency_grid_fingerprint: str
@@ -44,6 +47,11 @@ class SummationMeasurementContext:
                 object.__setattr__(self, field.name, float(value))
             elif not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field.name} must be a non-empty stable fingerprint")
+
+    @property
+    def reference_marker_level_dbfs(self) -> float:
+        """Digital dBFS peak level of the fixed right-CDT timing markers."""
+        return self.playback_level_dbfs
 
     def fingerprint(self) -> str:
         """Return a deterministic digest of every required invariant."""
