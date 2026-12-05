@@ -297,3 +297,36 @@ def test_session_rejects_accepted_level_calibration_without_probe_evidence():
     with pytest.raises(ValueError, match="probe evidence"):
         session.level_calibration_finished(fabricated)
     assert session.state is MeasurementState.LEVEL_CALIBRATION
+
+
+
+def test_session_exposes_exact_fixed_level_calibration_and_clears_it_on_retry():
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1", required_repeats=2
+    )
+    assert session.level_calibration is None
+    assert session.selected_level_dbfs is None
+
+    session.routing_prepared()
+    session.confirm_routing()
+    calibration = _level_result(selected=-30.0)
+    session.level_calibration_finished(calibration)
+
+    assert session.level_calibration is calibration
+    assert session.selected_level_dbfs == pytest.approx(-30.0)
+
+    assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
+    session.start_repeat_measurement()
+    assert session.selected_level_dbfs == pytest.approx(-30.0)
+    assert session.level_calibration is calibration
+
+    assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
+    assert session.assess_series().accepted
+    session.recommendation_presented()
+    session.confirm_manual_dsp_edit()
+    session.verification_result(False)
+    assert session.state is MeasurementState.RETRY
+
+    session.restart_after_retry(context_fingerprint="setup-v2")
+    assert session.level_calibration is None
+    assert session.selected_level_dbfs is None
