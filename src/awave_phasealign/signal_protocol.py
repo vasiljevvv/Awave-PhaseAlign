@@ -242,12 +242,11 @@ def _refine_marker_pair_separation(
 
     correlation = np.correlate(first, second, mode="full")
     center = segment_length - 1
-    # This is only a sub-sample bias correction. A multi-sample shift
-    # between the two acoustic markers may indicate that the reference path
-    # changed during capture; absorbing it as clock drift would corrupt the
-    # timebase for the entire sweep. Keep the correction tightly bounded and
-    # reject a peak that reaches the search boundary.
-    max_lag = 2
+    # Pair correlation compensates waveform-template mismatch, but must not
+    # absorb arbitrarily large path changes as clock drift. Retain a modest
+    # window for realistic marker-shape and interpolation differences;
+    # reaching its boundary is treated as an unstable reference path.
+    max_lag = 16
     local = correlation[center - max_lag:center + max_lag + 1]
     local_index = int(np.argmax(local))
     if local_index in (0, len(local) - 1):
