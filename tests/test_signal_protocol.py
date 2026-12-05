@@ -1208,3 +1208,55 @@ def test_ess_harmonic_report_shows_cubic_level_dependence():
         third = next(item for item in report.harmonics if item.order == 3)
         h3_levels.append(third.peak_level_db)
     assert h3_levels[1] > h3_levels[0] + 4.0
+
+
+
+def test_marker_pair_clock_estimate_is_stable_with_shared_delayed_reflection_path():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = protocol.stereo[
+        protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    separation = 120_000
+    first = 8_000
+    # Both reference markers traverse the same linear path: a direct arrival
+    # plus two delayed reflections. This must not masquerade as sample-clock drift.
+    path = np.zeros(721)
+    path[0] = 1.0
+    path[173] = 0.42
+    path[720] = 0.18
+    received = np.convolve(marker, path)
+    recording = np.zeros(first + separation + len(received) + 2_000)
+    recording[first:first + len(received)] += received
+    second = first + separation
+    recording[second:second + len(received)] += received
+    detected = detect_two_markers(
+        recording, marker,
+        expected_separation_samples=separation,
+        expected_first_marker_sample=first,
+        first_marker_search_radius_samples=100,
+        max_separation_error_ppm=100,
+    )
+    estimate = estimate_clock_drift(detected, separation)
+    assert abs(estimate.drift_ppm) < 1.0
+
+
+def test_marker_pair_rejects_reference_path_change_larger_than_refinement_window():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = protocol.stereo[
+        protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    first = 2_000
+    separation = 6_000
+    path_change = 24
+    recording = np.zeros(first + separation + path_change + len(marker) + 1_000)
+    recording[first:first + len(marker)] = marker
+    second = first + separation + path_change
+    recording[second:second + len(marker)] = marker
+    with pytest.raises(ValueError, match="path changed|ambiguous"):
+        detect_two_markers(
+            recording, marker,
+            expected_separation_samples=separation,
+            expected_first_marker_sample=first,
+            first_marker_search_radius_samples=100,
+            max_separation_error_ppm=10_000,
+        )
