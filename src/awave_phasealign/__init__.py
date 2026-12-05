@@ -13,6 +13,7 @@ from .signal_protocol import (
 )
 from .workflow import MeasurementState, MeasurementWorkflow
 from .session import MeasurementSession, SessionRepeatabilityResult
+from .system_session_optimizer import optimize_measured_system
 from .capture_pipeline import CapturePipelineError, CapturePipelineResult, execute_protocol_capture
 from .quality import (
     EssHarmonicLevel, EssHarmonicReport, FrequencyBandSnr, FrequencyDependentSnrReport, IrTailReport, MeasurementSeries, RepeatabilityReport, SweepSnrReport,
@@ -36,7 +37,7 @@ __all__ = [
     "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
     "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock", "resample_nominal_sample_rate",
-    "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "SessionRepeatabilityResult",
+    "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "SessionRepeatabilityResult", "optimize_measured_system",
     "CapturePipelineError", "CapturePipelineResult", "execute_protocol_capture", "MeasurementSeries", "RepeatabilityReport", "SweepSnrReport",
     "assess_broadband_sweep_snr", "assess_ess_harmonic_levels", "assess_frequency_dependent_snr", "assess_ir_tail", "assess_repeatability", "IrTailReport", "FrequencyBandSnr", "FrequencyDependentSnrReport", "EssHarmonicLevel", "EssHarmonicReport",
     "LevelCalibrationConfig", "LevelCalibrationResult", "LevelProbeReport",
