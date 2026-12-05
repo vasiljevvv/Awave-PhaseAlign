@@ -1,0 +1,196 @@
+import numpy as np
+import pytest
+
+from awave_phasealign.audio_backend import (
+    AudioBlock, AudioDevice, AudioFormat, CaptureDiagnostics, PlaybackDiagnostics,
+)
+from awave_phasealign.capture_pipeline import CapturePipelineError, execute_protocol_capture
+from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
+from awave_phasealign.session import MeasurementSession
+from awave_phasealign.signal_protocol import ProtocolConfig, build_protocol
+from awave_phasealign.workflow import MeasurementState
+
+
+class FakeCapture:
+    def __init__(self, *, sample_rate, channels, total_frames, events):
+        self.sample_rate = sample_rate
+        self.channels = channels
+        self.remaining = total_frames
+        self.cursor = 0
+        self.events = events
+
+    def start(self):
+        self.events.append("capture.start")
+
+    def read(self, timeout=None):
+        count = min(1024, self.remaining)
+        if count <= 0:
+            raise TimeoutError("no more frames")
+        self.remaining -= count
+        block = AudioBlock(
+            np.zeros((count, self.channels), dtype=np.float32),
+            adc_time_s=self.cursor / self.sample_rate,
+            callback_time_s=10.0 + self.cursor / self.sample_rate,
+            input_overflow=False,
+            status_text="",
+        )
+        self.cursor += count
+        return block
+
+    def stop(self):
+        self.events.append("capture.stop")
+
+    def close(self):
+        self.events.append("capture.close")
+
+    @property
+    def diagnostics(self):
+        return CaptureDiagnostics(0, 0, ())
+
+
+class FakePlayback:
+    def __init__(self, frames, events, *, underflows=0):
+        self.frames = frames
+        self.events = events
+        self.underflows = underflows
+
+    def start(self):
+        self.events.append("playback.start")
+
+    def wait(self, timeout=None):
+        self.events.append("playback.wait")
+
+    def stop(self):
+        pass
+
+    def close(self):
+        self.events.append("playback.close")
+
+    @property
+    def diagnostics(self):
+        return PlaybackDiagnostics(
+            self.underflows, 1.0, self.frames, self.frames, True, (),
+        )
+
+
+class FakeBackend:
+    def __init__(self, *, capture_rate, channels=1, underflows=0):
+        self.events = []
+        self.capture_rate = capture_rate
+        self.channels = channels
+        self.underflows = underflows
+        self.capture = None
+        self.playback = None
+
+    def open_input(self, device, audio_format, *, queue_blocks=256):
+        total = round(self.protocol.stereo.shape[0] * self.capture_rate / self.protocol.sample_rate)
+        self.capture = FakeCapture(
+            sample_rate=self.capture_rate, channels=self.channels,
+            total_frames=total, events=self.events,
+        )
+        return self.capture
+
+    def open_output(self, device, audio_format, samples):
+        self.playback = FakePlayback(
+            len(samples), self.events, underflows=self.underflows,
+        )
+        return self.playback
+
+
+def make_ready_session():
+    session = MeasurementSession("front_left", context_fingerprint="ctx")
+    session.routing_prepared()
+    session.confirm_routing()
+    session.level_calibration_finished(LevelCalibrationResult(
+        accepted=True,
+        selected_level_dbfs=-36.0,
+        reports=(LevelProbeReport(
+            playback_level_dbfs=-36.0,
+            captured_peak_dbfs=-18.0,
+            signal_rms_dbfs=-24.0,
+            noise_rms_dbfs=-60.0,
+            snr_db=36.0,
+            clipping_fraction=0.0,
+            stable=True,
+        ),),
+        reasons=(),
+        context_fingerprint="ctx",
+    ))
+    return session
+
+
+def make_protocol():
+    return build_protocol(ProtocolConfig(
+        sample_rate=16_000,
+        pre_roll_s=0.05,
+        marker_duration_s=0.025,
+        marker_gap_s=0.05,
+        marker_post_gap_s=0.75,
+        sweep_duration_s=0.20,
+        sweep_start_hz=100.0,
+        sweep_end_hz=7_000.0,
+        marker_start_hz=3_000.0,
+        marker_end_hz=3_500.0,
+        sweep_level=10 ** (-36.0 / 20.0),
+    ))
+
+
+def test_pipeline_starts_capture_before_playback_and_scales_native_capture_frames():
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=48_000)
+    backend.protocol = protocol
+    session = make_ready_session()
+    session.start_repeat_measurement() if session.state is MeasurementState.REPEAT_MEASUREMENT else None
+    # The first capture is already enabled after calibration.
+    with pytest.raises(CapturePipelineError, match="integrity checks rejected"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 48_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(48_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+    assert backend.events.index("capture.start") < backend.events.index("playback.start")
+    assert backend.capture.cursor == round(len(protocol.stereo) * 3)
+    assert session.state is MeasurementState.RETRY
+
+
+def test_pipeline_requires_explicit_channel_for_multichannel_microphone():
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000, channels=2)
+    backend.protocol = protocol
+    session = make_ready_session()
+    with pytest.raises(ValueError, match="explicitly"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 2, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 2),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+    assert session.state is MeasurementState.PLAYBACK_CAPTURE
+
+
+def test_pipeline_rejects_output_underflow_before_signal_analysis():
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000, underflows=1)
+    backend.protocol = protocol
+    session = make_ready_session()
+    with pytest.raises(CapturePipelineError, match="output underflow"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+    assert session.state is MeasurementState.RETRY
