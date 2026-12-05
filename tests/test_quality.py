@@ -555,3 +555,45 @@ def test_repeated_frf_gate_detects_narrowband_interference_present_only_during_o
         or report.magnitude_std_p95_db > 1.0
     )
     assert any("spread" in reason or "localized" in reason for reason in report.reasons)
+
+
+def test_alternating_sweep_polarity_exposes_repeatable_coherent_tone():
+    """Polarity coding can decorrelate an additive tone from the measured FRF."""
+    from awave_phasealign.signal_protocol import compute_complex_frf_from_sweep
+
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=1.0))
+    start = protocol.sweep_start_sample
+    sweep = protocol.stereo[start:start + protocol.sweep_length_samples, 0]
+    time = np.arange(len(sweep), dtype=np.float64) / protocol.sample_rate
+    tone = 0.08 * np.sin(2.0 * np.pi * 150.0 * time + 0.37)
+
+    uncoded = []
+    coded = []
+    for polarity in (1.0, 1.0, 1.0):
+        recording = np.zeros(protocol.stereo.shape[0] + 2048)
+        recording[start:start + len(sweep)] = polarity * sweep + tone
+        uncoded.append(compute_complex_frf_from_sweep(
+            recording, polarity * sweep, float(start),
+            sample_rate=protocol.sample_rate, pre_s=0.075, post_s=0.500,
+            sweep_start_hz=protocol.sweep_start_frequency_hz,
+            sweep_end_hz=protocol.sweep_end_frequency_hz,
+        ))
+
+    for polarity in (1.0, -1.0, 1.0):
+        recording = np.zeros(protocol.stereo.shape[0] + 2048)
+        recording[start:start + len(sweep)] = polarity * sweep + tone
+        coded.append(compute_complex_frf_from_sweep(
+            recording, polarity * sweep, float(start),
+            sample_rate=protocol.sample_rate, pre_s=0.075, post_s=0.500,
+            sweep_start_hz=protocol.sweep_start_frequency_hz,
+            sweep_end_hz=protocol.sweep_end_frequency_hz,
+        ))
+
+    uncoded_report = assess_repeatability(uncoded)
+    coded_report = assess_repeatability(coded)
+    assert uncoded_report.accepted
+    assert not coded_report.accepted
+    assert (
+        coded_report.phase_std_max_deg > 45.0
+        or coded_report.magnitude_std_p95_db > 1.0
+    )
