@@ -416,3 +416,34 @@ def test_frequency_dependent_snr_detects_stationary_colored_background():
     assert report.bands[1].accepted
     assert report.bands[0].noise_spread_db is not None
     assert report.bands[0].noise_spread_db <= 6.0
+
+
+
+def test_frequency_dependent_snr_rejects_when_only_one_quiet_window_is_usable():
+    from awave_phasealign.quality import assess_frequency_dependent_snr
+
+    protocol = build_protocol(ProtocolConfig(
+        sweep_duration_s=1.0, marker_gap_s=0.05, marker_post_gap_s=0.75
+    ))
+    rng = np.random.default_rng(91)
+    recording = np.zeros(protocol.stereo.shape[0] + 2048, dtype=np.float64)
+    start = protocol.sweep_start_sample
+    count = protocol.sweep_length_samples
+    recording[start:start + count] = protocol.stereo[start:start + count, 0]
+    post_start = start + count + int(0.050 * protocol.sample_rate)
+    post_end = min(
+        len(recording),
+        start + count + protocol.marker_post_gap_samples
+        - int(0.025 * protocol.sample_rate),
+    )
+    recording[post_start:post_end] += rng.normal(
+        0.0, 0.001, post_end - post_start
+    )
+    report = assess_frequency_dependent_snr(
+        recording, protocol, start, _dummy_deconvolution(protocol),
+        bands_hz=((100.0, 200.0), (1000.0, 2000.0)),
+    )
+    assert not report.accepted
+    assert all(not band.accepted for band in report.bands)
+    assert all(band.noise_spread_db is None for band in report.bands)
+    assert all("fewer than two usable quiet windows" in band.reason for band in report.bands)
