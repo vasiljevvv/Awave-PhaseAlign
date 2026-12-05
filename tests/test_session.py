@@ -96,7 +96,7 @@ def test_session_rejects_bad_single_capture_without_adding_it_to_series():
     session = _ready_session()
     assert not session.record_capture(_analysis(ready=False), context_fingerprint="setup-v1")
     assert session.state is MeasurementState.RETRY
-    assert session.series.responses == []
+    assert session.responses == []
     assert session.completed_repeats == 0
 
 
@@ -114,7 +114,7 @@ def test_session_failed_repeatability_blocks_recommendation_and_retry_resets_ser
 
     session.restart_after_retry(context_fingerprint="setup-v2")
     assert session.state is MeasurementState.PREPARE_ROUTING
-    assert session.series.responses == []
+    assert session.responses == []
     assert session.completed_repeats == 0
 
 
@@ -129,7 +129,7 @@ def test_session_frequency_grid_mismatch_does_not_consume_repeat_or_advance_stat
         )
     assert session.state is MeasurementState.PLAYBACK_CAPTURE
     assert session.completed_repeats == 1
-    assert len(session.series.responses) == 1
+    assert len(session.responses) == 1
 
 
 def test_session_cannot_accept_capture_outside_playback_state():
@@ -152,7 +152,7 @@ def test_session_rejects_context_change_between_repeats_without_consuming_captur
         session.record_capture(_analysis(), context_fingerprint="setup-v2")
     assert session.state is MeasurementState.PLAYBACK_CAPTURE
     assert session.completed_repeats == 1
-    assert len(session.series.responses) == 1
+    assert len(session.responses) == 1
 
 
 def test_session_requires_nonempty_measurement_context_fingerprint():
