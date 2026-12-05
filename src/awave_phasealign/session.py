@@ -45,6 +45,11 @@ class MeasurementSession:
         self._level_calibration: LevelCalibrationResult | None = None
 
     @property
+    def speaker_id(self) -> str:
+        """Stable logical emitter identifier assigned when this session was created."""
+        return self._workflow.speaker_id
+
+    @property
     def state(self) -> MeasurementState:
         return self._workflow.state
 
