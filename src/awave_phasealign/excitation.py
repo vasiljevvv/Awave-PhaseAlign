@@ -38,7 +38,7 @@ class ProbeSpec:
         if self.sweep not in {"log", "linear"}:
             raise ValueError("sweep must be 'log' or 'linear'")
         if not (0 <= self.fade_duration_s <= self.duration_s / 2):
-            raise ValueError("fade_duration_s must be non-negative and less than half duration")
+            raise ValueError("fade_duration_s must be non-negative and no more than half duration")
         if round(self.duration_s * self.sample_rate) < 8:
             raise ValueError("probe duration produces too few samples")
 
@@ -127,9 +127,6 @@ def generate_timing_marker(
     peak_level_dbfs: float = -15.0,
 ) -> GeneratedProbe:
     """Generate a Hann-windowed linear chirp for acoustic timing reference."""
-    count = int(round(duration_s * sample_rate))
-    if count < 8:
-        raise ValueError("marker duration produces too few samples")
     spec = ProbeSpec(
         sample_rate=sample_rate,
         duration_s=duration_s,
@@ -139,5 +136,6 @@ def generate_timing_marker(
         sweep="linear",
         fade_duration_s=duration_s / 2,
     )
-    # A half-duration raised-cosine fade at each end is a Hann window.
+    # ProbeSpec validates the sample rate, duration, band, level, and fade.
+    # A half-duration raised-cosine fade at each end is a Hann-like taper.
     return generate_probe(spec)
