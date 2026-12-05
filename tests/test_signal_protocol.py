@@ -957,6 +957,42 @@ def test_ess_harmonic_report_is_sensitive_to_added_capture_noise_but_not_a_gate(
     assert noisy_h2.peak_level_db > clean_h2.peak_level_db + 3.0
 
 
+def test_ess_harmonic_ratio_is_level_invariant_for_a_linear_direct_path():
+    sample_rate = 48_000
+    start_hz, end_hz = 100.0, 8_000.0
+    levels = (0.035, 0.07)
+    h2_levels = []
+    for sweep_level in levels:
+        protocol = build_protocol(ProtocolConfig(
+            sample_rate=sample_rate, sweep_duration_s=2.5,
+            sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+            sweep_level=sweep_level,
+        ))
+        start = protocol.sweep_start_sample
+        excitation = protocol.stereo[
+            start:start + protocol.sweep_length_samples, 0
+        ]
+        # A purely linear direct path: changing playback level must scale
+        # the harmonic-window energy and linear peak equally.
+        recording = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+        recording[start:start + len(excitation)] = 0.73 * excitation
+        deconvolution = deconvolve_log_sweep(
+            recording, excitation, sample_rate=sample_rate,
+            start_hz=start_hz, end_hz=end_hz,
+            sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+        )
+        report = assess_ess_harmonic_levels(
+            recording, protocol, float(start), deconvolution,
+            max_order=2, window_s=0.008,
+        )
+        h2 = next(item for item in report.harmonics if item.order == 2)
+        assert np.isfinite(h2.peak_level_db)
+        h2_levels.append(h2.peak_level_db)
+    # This checks normalization consistency only; it does not prove that the
+    # residual pre-peak energy is distortion or that it is negligible.
+    assert abs(h2_levels[1] - h2_levels[0]) < 0.02
+
+
 def test_ess_harmonic_report_is_stable_when_separated_reference_markers_share_mono_capture():
     sample_rate = 48_000
     start_hz, end_hz = 100.0, 8_000.0
