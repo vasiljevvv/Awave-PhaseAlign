@@ -15,6 +15,9 @@ from .level_calibration import (
     LevelCalibrationConfig, LevelCalibrationResult, LevelProbeReport,
     calibrate_playback_level, calibration_is_reusable,
 )
+from .system_level_calibration import (
+    EmitterLevelTarget, SystemLevelCalibrationResult, calibrate_system_levels,
+)
 
 __all__ = [
     "AlignmentResult", "MimoFirResult", "fir_frequency_response",
@@ -26,6 +29,7 @@ __all__ = [
     "assess_broadband_sweep_snr", "assess_repeatability",
     "LevelCalibrationConfig", "LevelCalibrationResult", "LevelProbeReport",
     "calibrate_playback_level", "calibration_is_reusable",
+    "EmitterLevelTarget", "SystemLevelCalibrationResult", "calibrate_system_levels",
 ]
 
 from .allpass import AllPassAlignmentResult, AllPassSetting, allpass_response, optimize_allpass_alignment
