@@ -68,20 +68,48 @@ def test_repeatability_gate_detects_narrowband_phase_instability_missed_by_globa
 
 def test_repeatability_uses_common_valid_bins_and_masks_deep_nulls():
     f = np.linspace(100, 1000, 12)
-    h = np.ones(len(f), dtype=np.complex128)
-    h[5] = 1e-8
+    h_a = np.ones(len(f), dtype=np.complex128)
+    h_b = np.ones(len(f), dtype=np.complex128)
+    # The deep null is physically ill-conditioned: deliberately unrelated
+    # phase in each repeat must not dominate the repeatability decision.
+    h_a[5] = 1e-8 * np.exp(1j * 0.2)
+    h_b[5] = 1e-8 * np.exp(1j * 2.7)
     valid_a = np.ones(len(f), dtype=bool)
     valid_b = np.ones(len(f), dtype=bool)
     valid_b[3] = False
     report = assess_repeatability(
-        [_response(h, valid=valid_a, frequencies=f),
-         _response(h, valid=valid_b, frequencies=f)]
+        [_response(h_a, valid=valid_a, frequencies=f),
+         _response(h_b, valid=valid_b, frequencies=f)]
     )
     assert report.accepted
     assert not report.valid_bins[3]
     assert not report.valid_bins[5]
     assert np.isnan(report.magnitude_std_db[3])
     assert np.isnan(report.phase_std_deg[5])
+
+
+def test_broadband_complex_noise_increases_repeatability_dispersion_monotonically():
+    f = np.linspace(100.0, 12_000.0, 512)
+    base = (0.7 + 0.2 * np.sin(f / 1800.0)) * np.exp(
+        -2j * np.pi * f * 9.3 / 48_000
+    )
+    rng = np.random.default_rng(20261208)
+    phase_spreads = []
+    magnitude_spreads = []
+
+    for noise_scale in (0.002, 0.02, 0.08):
+        reports = []
+        for _ in range(12):
+            noise = noise_scale * (
+                rng.normal(size=len(f)) + 1j * rng.normal(size=len(f))
+            ) / np.sqrt(2.0)
+            reports.append(_response(base + noise, frequencies=f))
+        report = assess_repeatability(reports)
+        phase_spreads.append(report.phase_std_p95_deg)
+        magnitude_spreads.append(report.magnitude_std_p95_db)
+
+    assert phase_spreads[0] < phase_spreads[1] < phase_spreads[2]
+    assert magnitude_spreads[0] < magnitude_spreads[1] < magnitude_spreads[2]
 
 
 def test_repeatability_rejects_incompatible_grids_and_single_measurement():
