@@ -152,12 +152,6 @@ class MeasurementSession:
         if result.context_fingerprint != self._context_fingerprint:
             raise ValueError("level calibration context does not match the measurement session")
         if result.accepted:
-            if self._summation_context is not None and not math.isclose(
-                result.selected_level_dbfs if result.selected_level_dbfs is not None else float("nan"),
-                self._summation_context.playback_level_dbfs,
-                rel_tol=0.0, abs_tol=1e-6,
-            ):
-                raise ValueError("level calibration playback level does not match summation context playback_level_dbfs")
             if (result.selected_level_dbfs is None
                     or not math.isfinite(result.selected_level_dbfs)
                     or result.selected_level_dbfs > 0):
