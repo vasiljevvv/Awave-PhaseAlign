@@ -440,6 +440,75 @@ def deconvolve_log_sweep(
     )
 
 
+@dataclass(frozen=True)
+class ComplexFrequencyResponse:
+    """Single-measurement complex FRF with phase restored to sweep time zero."""
+    frequencies_hz: np.ndarray
+    transfer: np.ndarray
+    magnitude_db: np.ndarray
+    phase_deg: np.ndarray
+    time_origin_samples: int
+
+
+def compute_complex_frf(
+    deconvolution: SweepDeconvolution,
+    *,
+    sample_rate: int,
+    fft_length: int | None = None,
+    window_alpha: float = 0.10,
+) -> ComplexFrequencyResponse:
+    """Calculate a one-sided complex FRF while restoring the IR's absolute time.
+
+    The extracted IR starts at deconvolution.ir_start_sample in the
+    deconvolution timeline. The zero-delay linear peak is at
+    expected_linear_peak_sample. Their difference is the local IR time origin
+    relative to sweep start. The FFT phase is corrected by exp(-j*w*t_origin),
+    so propagation/electronic delay remains in the complex FRF.
+
+    window_alpha is a Tukey-window fraction: 0 is rectangular, 1 is Hann.
+    No smoothing, microphone calibration, coherence estimate, or room-window
+    selection is performed here.
+    """
+    ir = np.asarray(deconvolution.impulse_response, dtype=np.float64)
+    if ir.ndim != 1 or len(ir) < 2 or not np.all(np.isfinite(ir)):
+        raise ValueError("deconvolved impulse response must be finite and one-dimensional")
+    if not isinstance(sample_rate, (int, np.integer)) or sample_rate <= 0:
+        raise ValueError("sample_rate must be a positive integer")
+    if not np.isfinite(window_alpha) or not (0 <= window_alpha <= 1):
+        raise ValueError("window_alpha must be in [0, 1]")
+    if fft_length is None:
+        fft_length = 1 << (len(ir) - 1).bit_length()
+    if not isinstance(fft_length, (int, np.integer)) or fft_length < len(ir):
+        raise ValueError("fft_length must be an integer no shorter than the IR")
+
+    n = len(ir)
+    if window_alpha == 0:
+        window = np.ones(n, dtype=np.float64)
+    else:
+        position = np.linspace(0.0, 1.0, n)
+        window = np.ones(n, dtype=np.float64)
+        edge = window_alpha / 2.0
+        left = position < edge
+        right = position > (1.0 - edge)
+        window[left] = 0.5 * (1.0 + np.cos(np.pi * (2.0 * position[left] / window_alpha - 1.0)))
+        window[right] = 0.5 * (1.0 + np.cos(np.pi * (2.0 * position[right] / window_alpha - 2.0 / window_alpha + 1.0)))
+
+    frequencies = np.fft.rfftfreq(fft_length, d=1.0 / sample_rate)
+    local_origin = int(deconvolution.ir_start_sample - deconvolution.expected_linear_peak_sample)
+    local_spectrum = np.fft.rfft(ir * window, n=fft_length)
+    phase_restore = np.exp(-2j * np.pi * frequencies * local_origin / sample_rate)
+    transfer = local_spectrum * phase_restore
+    magnitude_db = 20.0 * np.log10(np.maximum(np.abs(transfer), 1e-15))
+    phase_deg = np.rad2deg(np.unwrap(np.angle(transfer)))
+    return ComplexFrequencyResponse(
+        frequencies_hz=frequencies,
+        transfer=transfer,
+        magnitude_db=magnitude_db,
+        phase_deg=phase_deg,
+        time_origin_samples=local_origin,
+    )
+
+
 def assess_capture_quality(
     recording: np.ndarray,
     clock: ClockEstimate,
