@@ -856,8 +856,14 @@ def test_ess_harmonic_report_tracks_quadratic_distortion_without_claiming_thd():
     assert 2 in by_order and 3 in by_order
     assert np.isfinite(by_order[2].peak_level_db)
     assert np.isfinite(by_order[2].rms_level_db)
-    assert by_order[2].usable_fmax_hz == sample_rate / 4
-    assert 0 < by_order[2].usable_sweep_fraction < 1
+    expected_h2_fmax = min(end_hz, sample_rate / 4)
+    expected_h2_fraction = np.log(expected_h2_fmax / start_hz) / np.log(end_hz / start_hz)
+    assert by_order[2].usable_fmax_hz == expected_h2_fmax
+    assert np.isclose(by_order[2].usable_sweep_fraction, expected_h2_fraction)
+    expected_h3_fmax = min(end_hz, sample_rate / 6)
+    expected_h3_fraction = np.log(expected_h3_fmax / start_hz) / np.log(end_hz / start_hz)
+    assert by_order[3].usable_fmax_hz == expected_h3_fmax
+    assert np.isclose(by_order[3].usable_sweep_fraction, expected_h3_fraction)
 
 
 def test_ess_harmonic_report_shows_cubic_level_dependence():
