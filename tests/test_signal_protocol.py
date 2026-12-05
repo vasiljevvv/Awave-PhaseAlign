@@ -1269,3 +1269,69 @@ def test_marker_pair_path_delay_change_is_seen_as_clock_error_and_rejected_by_qu
     )
     assert not quality.accepted
     assert "clock drift" in quality.reasons[0]
+
+
+
+def test_end_to_end_capture_converts_44100_native_rate_before_residual_clock_estimation():
+    playback_rate = 48_000
+    capture_rate = 44_100
+    residual_drift = 1.0003
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=playback_rate,
+        sweep_duration_s=1.0,
+        sweep_start_hz=100.0,
+        sweep_end_hz=18_000.0,
+        marker_gap_s=0.1,
+    ))
+    reference_ir = np.zeros(180)
+    reference_ir[100] = 0.8
+    target_ir = np.zeros(512)
+    target_ir[240] = 1.0
+    target_ir[420] = 0.25
+    reference_path = np.convolve(protocol.stereo[:, 1], reference_ir)
+    target_path = np.convolve(protocol.stereo[:, 0], target_ir)
+    playback_capture = np.zeros(max(len(reference_path), len(target_path)))
+    playback_capture[:len(reference_path)] += reference_path
+    playback_capture[:len(target_path)] += target_path
+    playback_capture = np.pad(playback_capture, (0, 1000))
+
+    nominal_ratio = capture_rate / playback_rate
+    actual_capture_per_playback_sample = nominal_ratio * residual_drift
+    source_positions = (
+        np.arange(int((len(playback_capture) - 1) * actual_capture_per_playback_sample) + 1)
+        / actual_capture_per_playback_sample
+    )
+    native_capture = _sample_fractional_positions(playback_capture, source_positions)
+    native_capture = np.pad(native_capture, (250, 0))
+
+    result = analyze_capture(
+        native_capture,
+        protocol,
+        capture_sample_rate=capture_rate,
+        ir_pre_s=0.010,
+        ir_post_s=0.050,
+        fft_length=131_072,
+    )
+    assert result.capture_sample_rate_hz == capture_rate
+    assert result.nominal_capture_to_playback_ratio == pytest.approx(nominal_ratio)
+    assert abs(result.clock_estimate.drift_ppm - 300.0) < 3.0
+    assert result.quality_report.accepted
+    assert result.frf is not None
+    assert result.capture_quality_ready
+    measured_delay = (
+        result.deconvolution.detected_peak_sample
+        - result.deconvolution.expected_linear_peak_sample
+    )
+    assert abs(measured_delay - 140.0) < 0.08
+
+
+def test_capture_sample_rate_must_cover_the_requested_sweep_nyquist_band():
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=48_000,
+        sweep_duration_s=1.0,
+        sweep_start_hz=100.0,
+        sweep_end_hz=18_000.0,
+        marker_gap_s=0.1,
+    ))
+    with pytest.raises(ValueError, match="Nyquist"):
+        analyze_capture(np.zeros(10_000), protocol, capture_sample_rate=32_000)
