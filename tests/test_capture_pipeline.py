@@ -15,6 +15,7 @@ from awave_phasealign.signal_protocol import (
 )
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.session import MeasurementSession
+from awave_phasealign.summation_context import SummationMeasurementContext
 from awave_phasealign.signal_protocol import ProtocolConfig, build_protocol
 from awave_phasealign.workflow import MeasurementState
 
@@ -112,8 +113,8 @@ class FakeBackend:
         return self.playback
 
 
-def make_ready_session():
-    session = MeasurementSession("front_left", context_fingerprint="ctx")
+def make_ready_session(summation_context=None):
+    session = MeasurementSession("front_left", context_fingerprint="ctx", summation_context=summation_context)
     session.routing_prepared()
     session.confirm_routing()
     session.level_calibration_finished(LevelCalibrationResult(
@@ -558,3 +559,34 @@ def test_pipeline_runs_real_analyzer_on_synthetic_reference_and_target_paths():
     assert events.index("capture.open") < events.index("playback.open")
     assert events.index("capture.start") < events.index("playback.start")
     assert events.index("playback.close") < events.index("capture.close")
+
+
+
+def test_pipeline_rejects_reference_marker_level_mismatch_before_opening_streams():
+    context = SummationMeasurementContext(
+        system_context_fingerprint="system-v1",
+        microphone_position_fingerprint="mic-fixed-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        timebase_reference_fingerprint="dual-marker-v1",
+        dsp_state_fingerprint="dsp-v1",
+        playback_level_reference_fingerprint="fixed-marker-level-v1",
+        playback_level_dbfs=-12.0,
+        signal_chain_fingerprint="usb-mic-playback-v1",
+        frequency_grid_fingerprint="frequency-grid-v1",
+    )
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000)
+    backend.protocol = protocol
+    session = make_ready_session(context)
+    with pytest.raises(ValueError, match="marker level differs"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+    assert backend.events == []
