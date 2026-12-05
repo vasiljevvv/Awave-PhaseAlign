@@ -26,6 +26,7 @@ class SummationMeasurementContext:
     system_context_fingerprint: str
     microphone_position_fingerprint: str
     reference_path_fingerprint: str
+    timebase_reference_fingerprint: str
     dsp_state_fingerprint: str
     playback_level_reference_fingerprint: str
     playback_level_dbfs: float
