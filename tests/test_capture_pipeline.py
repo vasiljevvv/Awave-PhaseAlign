@@ -1,5 +1,7 @@
 """Tests for capture orchestration, native-rate frame counts, and fail-closed behavior."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -318,3 +320,33 @@ def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(
     assert session.remaining_repeats == 0
     assert len(session.responses) == 3
     assert session.state is MeasurementState.REPEATABILITY_CHECK
+
+
+def test_pipeline_rejects_analyzed_capture_that_fails_quality_gate(monkeypatch):
+    import awave_phasealign.capture_pipeline as pipeline_module
+
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000, signal_value=0.1)
+    backend.protocol = protocol
+    session = make_ready_session()
+    rejected = replace(
+        make_ready_analysis(),
+        quality_report=QualityReport(False, ("synthetic quality rejection",), 0.0, 0.9, 0.9, 0.0),
+    )
+    monkeypatch.setattr(pipeline_module, "analyze_capture", lambda *args, **kwargs: rejected)
+
+    with pytest.raises(CapturePipelineError, match="single-capture quality gates"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+
+    assert session.state is MeasurementState.RETRY
+    assert session.completed_repeats == 0
+    assert session.responses == ()
