@@ -134,6 +134,7 @@ def test_marker_failure_blocks_all_sweep_probes_and_routing_prompts():
         confirm_marker_routing=lambda: True,
         confirm_sweep_routing=lambda target: (calls.append(("confirm", target.emitter_id)) or True),
         marker_context_fingerprint="marker-context",
+        summation_context=_context(),
         emitters=[_target("cdt-left", (1,))],
     )
     assert not result.accepted
@@ -179,7 +180,8 @@ def test_linked_subwoofer_outputs_must_be_one_group():
         calibrate_system_levels(
             marker_probe=_report, sweep_probe=lambda target, level: _report(level),
             confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
-            marker_context_fingerprint="marker-context", emitters=[_target("subwoofer", (8,))],
+            marker_context_fingerprint="marker-context", summation_context=_context(),
+            emitters=[_target("subwoofer", (8,))],
         )
 
 
@@ -203,6 +205,7 @@ def test_each_emitter_uses_its_own_context_fingerprint():
         marker_probe=_report, sweep_probe=sweep_probe,
         confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
+        summation_context=_context(),
         emitters=[_target("cdt-left", (1,)), _target("r6-right", (4,))],
     )
     assert result.accepted
