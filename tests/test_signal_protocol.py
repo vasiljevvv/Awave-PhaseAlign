@@ -4,6 +4,7 @@ from awave_phasealign.signal_protocol import (
     ProtocolConfig, build_protocol, detect_two_markers, estimate_clock_drift,
     resample_to_playback_clock, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
     estimate_sweep_start_sample, MarkerDetection, _sample_fractional_positions,
+    _refine_marker_pair_separation,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 
@@ -38,9 +39,28 @@ def test_protocol_layout_and_reference_markers():
 
 def test_fractional_marker_position_maps_to_sweep_start():
     protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
-    marker = MarkerDetection(protocol.marker_1_sample + 137.375, 0.98)
-    estimated = estimate_sweep_start_sample(marker, protocol)
-    assert abs(estimated - (protocol.sweep_start_sample + 137.375)) < 1e-12
+    marker = MarkerDetection((protocol.marker_1_sample + 137.375) * 1.0008, 0.98)
+    estimated = estimate_sweep_start_sample(marker, protocol, clock_ratio=1.0008)
+    assert abs(estimated - (protocol.sweep_start_sample + 137.375)) < 1e-9
+
+
+def test_marker_pair_refinement_does_not_subtract_fractional_offset_twice():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = protocol.stereo[
+        protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    recording = np.zeros(7000)
+    padded = np.pad(marker, (100, 100))
+    sample_indices = np.arange(len(recording), dtype=np.float64)
+    for position in (1000.25, 5000.65):
+        recording += _sample_fractional_positions(
+            padded, sample_indices - position + 100
+        )
+    first, second = _refine_marker_pair_separation(
+        recording, 1000.25, 5000.65, len(marker)
+    )
+    assert abs(first - 1000.25) < 1e-12
+    assert abs((second - first) - 4000.4) < 0.08
 
 
 def test_right_reference_measurement_routes_sweep_to_right_output():
