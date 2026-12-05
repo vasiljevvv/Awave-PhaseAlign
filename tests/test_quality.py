@@ -48,6 +48,24 @@ def test_repeatability_gate_rejects_magnitude_and_phase_variation():
     assert any("magnitude spread" in reason for reason in report.reasons)
 
 
+def test_repeatability_gate_detects_narrowband_phase_instability_missed_by_global_p95():
+    f = np.linspace(100.0, 10_000.0, 256)
+    base = np.exp(-2j * np.pi * f * 8.0 / 48_000)
+    disturbed = base.copy()
+    # A narrow group of bins is corrupted in one repeat. Its contribution is
+    # too small to move the global 95th percentile materially.
+    disturbed[120:124] *= np.exp(1j * np.deg2rad(120.0))
+    report = assess_repeatability(
+        [_response(base, frequencies=f),
+         _response(base, frequencies=f),
+         _response(disturbed, frequencies=f)],
+    )
+    assert report.phase_std_p95_deg < 15.0
+    assert report.phase_std_max_deg > 45.0
+    assert not report.accepted
+    assert any("localized" in reason for reason in report.reasons)
+
+
 def test_repeatability_uses_common_valid_bins_and_masks_deep_nulls():
     f = np.linspace(100, 1000, 12)
     h = np.ones(len(f), dtype=np.complex128)
