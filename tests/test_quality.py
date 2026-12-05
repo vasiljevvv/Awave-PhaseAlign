@@ -131,7 +131,7 @@ def test_broadband_sweep_snr_accepts_clean_capture_and_rejects_noisy_capture():
 
 def test_broadband_sweep_snr_rejects_when_quiet_windows_are_too_short():
     protocol = build_protocol(
-        ProtocolConfig(sweep_duration_s=0.5, marker_gap_s=0.05)
+        ProtocolConfig(sweep_duration_s=0.5, marker_gap_s=0.05, marker_post_gap_s=0.05)
     )
     recording = np.random.default_rng(9).normal(0, 0.001, protocol.stereo.shape[0] + 1000)
     report = assess_broadband_sweep_snr(
