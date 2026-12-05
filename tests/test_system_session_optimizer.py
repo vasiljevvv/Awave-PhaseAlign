@@ -209,7 +209,7 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
     valid = np.ones(len(frequencies), dtype=bool)
-    valid[5:11] = False
+    valid[25:31] = False
     sessions[0] = _accepted_session(
         "emitter_0", frequencies,
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[0],
