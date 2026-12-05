@@ -948,10 +948,12 @@ class CaptureAnalysis:
 
     @property
     def capture_quality_ready(self) -> bool:
-        """Whether this single capture passed its available quality gates.
+        """Whether the capture has a usable, SNR-qualified portion of its FRF.
 
-        This is not series-level recommendation eligibility: repeatability
-        must still pass in MeasurementWorkflow before a recommendation.
+        Failed frequency bands are excluded from FRF validity rather than
+        invalidating the entire broadband capture. The broadband SNR remains
+        a separate whole-capture safety gate; repeatability and cross-emitter
+        overlap are assessed later.
         """
         if not (
             self.quality_report.accepted
@@ -959,7 +961,6 @@ class CaptureAnalysis:
             and self.broadband_snr_report.accepted
             and self.frf is not None
             and self.frequency_snr_report is not None
-            and self.frequency_snr_report.accepted
         ):
             return False
 
@@ -972,10 +973,10 @@ class CaptureAnalysis:
                 or not np.all(np.isfinite(frequencies))
                 or np.any(np.diff(frequencies) <= 0)):
             return False
+
         bands = self.frequency_snr_report.bands
         min_band_snr = float(self.frequency_snr_report.min_snr_db)
-        if (not bands or not np.isfinite(min_band_snr)
-                or self.frequency_snr_report.reasons):
+        if not bands or not np.isfinite(min_band_snr):
             return False
         previous_high = 0.0
         for band in bands:
@@ -985,30 +986,27 @@ class CaptureAnalysis:
             signal_power = float(band.signal_power)
             noise_power = float(band.noise_power)
             noise_spread = band.noise_spread_db
-            if (not isinstance(band.accepted, bool) or not band.accepted
+            if (not isinstance(band.accepted, bool)
                     or not np.isfinite(low) or not np.isfinite(high)
                     or low <= 0 or high <= low or low < previous_high
-                    or np.isnan(snr) or snr < min_band_snr
+                    or np.isnan(snr)
                     or not np.isfinite(signal_power) or signal_power < 0
-                    or not np.isfinite(noise_power) or noise_power < 0
-                    or noise_spread is None or not np.isfinite(noise_spread)
-                    or noise_spread < 0 or band.reason is not None):
+                    or not np.isfinite(noise_power) or noise_power < 0):
+                return False
+            if band.accepted:
+                if (snr < min_band_snr or band.reason is not None
+                        or noise_spread is None or not np.isfinite(noise_spread)
+                        or noise_spread < 0):
+                    return False
+            elif not band.reason:
                 return False
             previous_high = high
+
         usable = (
             valid & np.isfinite(frequencies)
             & np.isfinite(transfer.real) & np.isfinite(transfer.imag)
         )
-        if np.count_nonzero(usable) < 3:
-            return False
-        # A band-level SNR pass is not enough if the FRF estimator itself has
-        # too few usable complex bins in that band (for example, because the
-        # playback spectrum fell below its excitation floor).
-        for band in self.frequency_snr_report.bands:
-            band_bins = (frequencies >= band.low_hz) & (frequencies < band.high_hz)
-            if np.count_nonzero(usable & band_bins) < 3:
-                return False
-        return True
+        return bool(np.count_nonzero(usable) >= 3)
 
     @property
     def recommendation_ready(self) -> bool:
@@ -1174,6 +1172,28 @@ def analyze_capture(
     frequency_snr = assess_frequency_dependent_snr(
         corrected, protocol, sweep_start, deconvolution,
         min_snr_db=min_frequency_band_snr_db,
+    )
+    # A failed octave band is not evidence that the whole speaker capture is
+    # unusable. Remove only its FRF bins; later overlap analysis decides whether
+    # enough reliable shared spectrum remains to align this emitter.
+    snr_valid_bins = np.zeros(frf.valid_bins.shape, dtype=np.bool_)
+    for band in frequency_snr.bands:
+        if not band.accepted:
+            continue
+        band_bins = (
+            (frf.frequencies_hz >= band.low_hz)
+            & (frf.frequencies_hz < band.high_hz)
+            & frf.valid_bins
+        )
+        if np.count_nonzero(band_bins) >= 3:
+            snr_valid_bins |= band_bins
+    frf = ComplexFrequencyResponse(
+        frequencies_hz=frf.frequencies_hz,
+        transfer=frf.transfer,
+        magnitude_db=frf.magnitude_db,
+        phase_deg=frf.phase_deg,
+        time_origin_samples=frf.time_origin_samples,
+        valid_bins=frf.valid_bins & snr_valid_bins,
     )
     return CaptureAnalysis(
         clock, quality, corrected, sweep_start, deconvolution, frf,
