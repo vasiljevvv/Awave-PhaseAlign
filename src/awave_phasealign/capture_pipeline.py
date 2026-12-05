@@ -125,6 +125,7 @@ def execute_protocol_capture(
     playback = None
     blocks: list[np.ndarray] = []
     captured_frames = 0
+    integrity: StreamIntegrityReport | None = None
     started = None
     try:
         # Open both streams before starting the clocked sequence. Opening the
@@ -203,7 +204,9 @@ def execute_protocol_capture(
             session.record_capture_failure(str(exc))
         if isinstance(exc, CapturePipelineError):
             raise
-        raise CapturePipelineError(f"protocol capture failed: {type(exc).__name__}: {exc}") from exc
+        raise CapturePipelineError(
+            f"protocol capture failed: {type(exc).__name__}: {exc}", integrity=integrity,
+        ) from exc
     finally:
         if playback is not None:
             try:
