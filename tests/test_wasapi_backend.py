@@ -219,3 +219,36 @@ def test_stale_device_descriptor_is_rejected_when_endpoint_capabilities_change()
     fake.devices[0]["max_input_channels"] = 1
     with pytest.raises(AudioBackendError, match="enumeration changed"):
         backend.open_input(mic, AudioFormat(48_000, 1))
+
+
+
+def test_capture_callback_aborts_and_records_frame_count_mismatch():
+    backend, fake = _backend()
+    mic = backend.list_devices()[0]
+    session = backend.open_input(mic, AudioFormat(48_000, 1))
+    session.start()
+    with pytest.raises(CallbackAbort):
+        fake.last_input_stream.callback(
+            np.zeros((2, 1), dtype=np.float32), 3,
+            SimpleNamespace(inputBufferAdcTime=1.0, currentTime=1.1),
+            SimpleNamespace(input_overflow=False),
+        )
+    assert session.diagnostics.callback_errors
+    session.close()
+
+
+def test_playback_callback_aborts_and_records_frame_count_mismatch():
+    backend, fake = _backend()
+    speaker = backend.list_devices()[1]
+    session = backend.open_output(
+        speaker, AudioFormat(48_000, 2), np.ones((4, 2), dtype=np.float32) * 0.1
+    )
+    session.start()
+    with pytest.raises(CallbackAbort):
+        fake.last_output_stream.callback(
+            np.empty((2, 2), dtype=np.float32), 3,
+            SimpleNamespace(outputBufferDacTime=1.0),
+            SimpleNamespace(output_underflow=False),
+        )
+    assert session.diagnostics.callback_errors
+    session.close()
