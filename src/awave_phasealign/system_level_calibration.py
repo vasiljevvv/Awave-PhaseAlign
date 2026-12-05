@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from .summation_context import SummationMeasurementContext
+
 from .level_calibration import (
     LevelCalibrationConfig,
     LevelCalibrationResult,
@@ -54,12 +56,16 @@ class SystemLevelCalibrationResult:
     marker: LevelCalibrationResult | None
     sweep_results: tuple[tuple[str, LevelCalibrationResult], ...]
     reasons: tuple[str, ...]
+    summation_context: SummationMeasurementContext | None = None
 
     @property
     def accepted(self) -> bool:
         return (
-            self.marker is not None
+            self.summation_context is not None
+            and self.marker is not None
             and self.marker.accepted
+            and self.marker.selected_level_dbfs is not None
+            and abs(self.marker.selected_level_dbfs - self.summation_context.reference_marker_level_dbfs) <= 1e-6
             and len(self.sweep_results) > 0
             and all(result.accepted for _, result in self.sweep_results)
             and not self.reasons
@@ -79,6 +85,7 @@ def calibrate_system_levels(
     confirm_marker_routing: Callable[[], bool],
     confirm_sweep_routing: Callable[[EmitterLevelTarget], bool],
     marker_context_fingerprint: str,
+    summation_context: SummationMeasurementContext,
     emitters: Sequence[EmitterLevelTarget],
     marker_config: LevelCalibrationConfig = LevelCalibrationConfig(),
     sweep_config: LevelCalibrationConfig = LevelCalibrationConfig(),
@@ -96,6 +103,10 @@ def calibrate_system_levels(
     """
     if not isinstance(marker_context_fingerprint, str) or not marker_context_fingerprint.strip():
         raise ValueError("marker_context_fingerprint must be a non-empty string")
+    if not isinstance(summation_context, SummationMeasurementContext):
+        raise TypeError("summation_context must be a SummationMeasurementContext")
+    if marker_context_fingerprint != summation_context.playback_level_reference_fingerprint:
+        raise ValueError("marker calibration context must match the shared playback-level reference fingerprint")
     if not callable(confirm_marker_routing) or not callable(confirm_sweep_routing):
         raise TypeError("routing confirmation callbacks must be callable")
     if not isinstance(emitters, Sequence) or isinstance(emitters, (str, bytes)) or not emitters:
@@ -121,7 +132,7 @@ def calibrate_system_levels(
         raise ValueError("marker routing confirmation callback must return boolean")
     if not marker_confirmed:
         return SystemLevelCalibrationResult(
-            None, (), ("right CDT reference-marker routing was not confirmed",)
+            None, (), ("right CDT reference-marker routing was not confirmed",), summation_context
         )
 
     marker = calibrate_playback_level(
@@ -131,7 +142,15 @@ def calibrate_system_levels(
     )
     if not marker.accepted:
         return SystemLevelCalibrationResult(
-            marker, (), ("reference marker calibration failed: " + "; ".join(marker.reasons),)
+            marker, (), ("reference marker calibration failed: " + "; ".join(marker.reasons),), summation_context
+        )
+
+    if marker.selected_level_dbfs is None or abs(
+        marker.selected_level_dbfs - summation_context.reference_marker_level_dbfs
+    ) > 1e-6:
+        return SystemLevelCalibrationResult(
+            marker, (), ("reference marker calibration level differs from shared summation context",),
+            summation_context,
         )
 
     sweep_results: list[tuple[str, LevelCalibrationResult]] = []
@@ -159,4 +178,6 @@ def calibrate_system_levels(
 
     if len(sweep_results) != len(emitters) and not reasons:
         reasons.append("system sweep calibration is incomplete")
-    return SystemLevelCalibrationResult(marker, tuple(sweep_results), tuple(reasons))
+    return SystemLevelCalibrationResult(
+        marker, tuple(sweep_results), tuple(reasons), summation_context
+    )
