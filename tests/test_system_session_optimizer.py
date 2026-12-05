@@ -2,7 +2,9 @@ import numpy as np
 import pytest
 
 from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
-from awave_phasealign.crossover_config import (\n    AcousticCrossoverBranch, EmitterAcousticCrossover, acoustic_crossover_fingerprint,\n)
+from awave_phasealign.crossover_config import (
+    AcousticCrossoverBranch, EmitterAcousticCrossover, acoustic_crossover_fingerprint,
+)
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
@@ -136,7 +138,7 @@ def test_system_optimizer_rejects_session_before_repeatability_gate():
 
     with pytest.raises(RuntimeError, match="has not passed repeatability"):
         optimize_measured_system(
-            sessions, active_masks=masks, crossovers=_crossovers(),
+            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
@@ -151,7 +153,7 @@ def test_system_optimizer_intersects_passbands_with_validity_of_every_repeat():
 
     with pytest.raises(ValueError, match="at least three usable bins"):
         optimize_measured_system(
-            sessions, active_masks=masks, crossovers=_crossovers(),
+            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
@@ -167,7 +169,7 @@ def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
 
     with pytest.raises(ValueError, match="incompatible frequency grid"):
         optimize_measured_system(
-            sessions, active_masks=masks, crossovers=_crossovers(),
+            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
@@ -185,7 +187,7 @@ def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts
 
     with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
         optimize_measured_system(
-            sessions, active_masks=masks, crossovers=_crossovers(),
+            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
@@ -200,7 +202,7 @@ def test_system_optimizer_rejects_reused_capture_context_for_two_emitters():
 
     with pytest.raises(ValueError, match="distinct capture context fingerprint"):
         optimize_measured_system(
-            sessions, active_masks=masks, crossovers=_crossovers(),
+            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
@@ -213,7 +215,7 @@ def test_system_optimizer_rejects_sessions_passed_in_wrong_physical_channel_orde
 
     with pytest.raises(ValueError, match="exact order"):
         optimize_measured_system(
-            sessions, active_masks=masks, crossovers=_crossovers(),
+            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
@@ -237,7 +239,7 @@ def test_system_optimizer_rejects_missing_shared_system_context():
 
     with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
         optimize_measured_system(
-            sessions, active_masks=masks, crossovers=_crossovers(),
+            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
@@ -269,7 +271,7 @@ def test_system_optimizer_averages_repeats_and_intersects_every_validity_mask(mo
     monkeypatch.setattr(integration, "optimize_system_alignment", fake_optimizer)
     masks = np.ones((7, len(frequencies)), dtype=bool)
     result = integration.optimize_measured_system(
-        sessions, active_masks=masks, crossovers=_crossovers(),
+        sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
         delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
     )
 
