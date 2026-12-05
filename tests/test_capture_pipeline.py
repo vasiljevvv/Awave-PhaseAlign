@@ -6,7 +6,11 @@ import pytest
 from awave_phasealign.audio_backend import (
     AudioBlock, AudioDevice, AudioFormat, CaptureDiagnostics, PlaybackDiagnostics,
 )
-from awave_phasealign.capture_pipeline import CapturePipelineError, execute_protocol_capture\nfrom awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport\nfrom awave_phasealign.signal_protocol import (\n    CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, QualityReport,\n)
+from awave_phasealign.capture_pipeline import CapturePipelineError, execute_protocol_capture
+from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
+from awave_phasealign.signal_protocol import (
+    CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, QualityReport,
+)
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.session import MeasurementSession
 from awave_phasealign.signal_protocol import ProtocolConfig, build_protocol
