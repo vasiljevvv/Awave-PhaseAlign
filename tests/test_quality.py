@@ -169,3 +169,86 @@ def test_measurement_series_rejects_mismatched_frequency_grid():
     series.add(a)
     with pytest.raises(ValueError):
         series.add(b)
+
+
+def test_ir_tail_diagnostic_reports_low_energy_for_decayed_response():
+    from awave_phasealign.quality import assess_ir_tail
+
+    ir = np.zeros(2000)
+    ir[100] = 1.0
+    ir[120:140] = np.linspace(0.1, 0.001, 20)
+    deconvolution = SweepDeconvolution(
+        impulse_response=ir,
+        reference_impulse_response=ir.copy(),
+        ir_start_sample=900.0,
+        expected_linear_peak_sample=1000.0,
+        detected_peak_sample=1000.0,
+        peak_value=1.0,
+        inverse_filter=np.ones(32),
+        sweep_start_hz=20.0,
+        sweep_end_hz=20_000.0,
+        sample_rate=48_000,
+    )
+    report = assess_ir_tail(deconvolution)
+    assert report.post_peak_sample_count == 1900
+    assert report.tail_duration_s > 0
+    assert report.tail_energy_fraction < 1e-8
+    assert report.tail_peak_relative_db < -100.0
+
+
+def test_ir_tail_diagnostic_detects_late_reflection_near_window_edge():
+    from awave_phasealign.quality import assess_ir_tail
+
+    ir = np.zeros(2000)
+    ir[100] = 1.0
+    ir[-10] = 0.5
+    deconvolution = SweepDeconvolution(
+        impulse_response=ir,
+        reference_impulse_response=ir.copy(),
+        ir_start_sample=900.0,
+        expected_linear_peak_sample=1000.0,
+        detected_peak_sample=1000.0,
+        peak_value=1.0,
+        inverse_filter=np.ones(32),
+        sweep_start_hz=20.0,
+        sweep_end_hz=20_000.0,
+        sample_rate=48_000,
+    )
+    report = assess_ir_tail(deconvolution)
+    assert report.tail_energy_fraction > 0.19
+    assert report.tail_peak_relative_db < 0
+
+
+def test_ir_tail_diagnostic_validates_window_and_peak():
+    from awave_phasealign.quality import assess_ir_tail
+
+    ir = np.zeros(64)
+    ir[10] = 1.0
+    base = SweepDeconvolution(
+        impulse_response=ir,
+        reference_impulse_response=ir.copy(),
+        ir_start_sample=0.0,
+        expected_linear_peak_sample=10.0,
+        detected_peak_sample=10.0,
+        peak_value=1.0,
+        inverse_filter=np.ones(32),
+        sweep_start_hz=20.0,
+        sweep_end_hz=20_000.0,
+        sample_rate=48_000,
+    )
+    with pytest.raises(ValueError):
+        assess_ir_tail(base, tail_fraction=0)
+    outside = SweepDeconvolution(
+        impulse_response=ir,
+        reference_impulse_response=ir.copy(),
+        ir_start_sample=0.0,
+        expected_linear_peak_sample=100.0,
+        detected_peak_sample=100.0,
+        peak_value=1.0,
+        inverse_filter=np.ones(32),
+        sweep_start_hz=20.0,
+        sweep_end_hz=20_000.0,
+        sample_rate=48_000,
+    )
+    with pytest.raises(ValueError):
+        assess_ir_tail(outside)
