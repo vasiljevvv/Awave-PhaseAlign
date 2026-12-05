@@ -484,9 +484,11 @@ def test_complex_frf_survives_stronger_late_reflection_than_direct_path():
     result = analyze_capture(recorded, protocol, window_alpha=0.0)
     assert result.frf is not None
     frequencies = result.frf.frequencies_hz
+    # FRF time origin is the acoustic right-CDT marker (55 ms), not
+    # the electrical playback start.
     expected = (
-        0.4 * np.exp(-2j * np.pi * frequencies * 0.010)
-        + np.exp(-2j * np.pi * frequencies * 0.013)
+        0.4 * np.exp(-2j * np.pi * frequencies * (0.010 - 0.055))
+        + np.exp(-2j * np.pi * frequencies * (0.013 - 0.055))
     )
     valid = result.frf.valid_bins & (frequencies >= 100) & (frequencies <= 15_000)
     useful = valid & (np.abs(expected) > 0.1)
