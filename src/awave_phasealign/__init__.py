@@ -2,18 +2,18 @@
 from .identification import MimoFirResult, fir_frequency_response, identify_two_input_fir
 from .optimizer import AlignmentResult, optimize_alignment
 from .signal_protocol import (
-    ClockEstimate, ComplexFrequencyResponse, MarkerDetection, ProtocolConfig, ProtocolSignal, QualityReport,
+    CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, ProtocolConfig, ProtocolSignal, QualityReport,
     SweepDeconvolution, assess_capture_quality, build_inverse_sweep, build_protocol, deconvolve_log_sweep,
-    compute_complex_frf, detect_two_markers, estimate_clock_drift, estimate_sweep_start_sample, resample_to_playback_clock,
+    analyze_capture, compute_complex_frf, detect_two_markers, estimate_clock_drift, estimate_sweep_start_sample, resample_to_playback_clock,
 )
 from .workflow import MeasurementState, MeasurementWorkflow
 
 __all__ = [
     "AlignmentResult", "MimoFirResult", "fir_frequency_response",
     "identify_two_input_fir", "optimize_alignment",
-    "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
+    "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
-    "compute_complex_frf", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock",
+    "analyze_capture", "compute_complex_frf", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock",
     "MeasurementState", "MeasurementWorkflow",
 ]
 
