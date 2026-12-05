@@ -210,3 +210,12 @@ def test_playback_wait_rejects_early_stop_instead_of_reporting_success():
     with pytest.raises(AudioBackendError, match="before the complete signal"):
         session.wait(timeout=0.1)
     session.close()
+
+
+
+def test_stale_device_descriptor_is_rejected_when_endpoint_capabilities_change():
+    backend, fake = _backend()
+    mic = backend.list_devices()[0]
+    fake.devices[0]["max_input_channels"] = 1
+    with pytest.raises(AudioBackendError, match="enumeration changed"):
+        backend.open_input(mic, AudioFormat(48_000, 1))
