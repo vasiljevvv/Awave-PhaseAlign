@@ -362,6 +362,7 @@ class FrequencyBandSnr:
     noise_power: float
     accepted: bool
     reason: str | None = None
+    noise_spread_db: float | None = None
 
 
 @dataclass(frozen=True)
@@ -407,6 +408,7 @@ def assess_frequency_dependent_snr(
     min_snr_db: float = 15.0,
     guard_s: float = 0.025,
     tail_guard_s: float = 0.050,
+    max_noise_spread_db: float = 6.0,
 ) -> FrequencyDependentSnrReport:
     """Estimate sweep SNR in broad frequency bands using quiet gaps as noise.
 
@@ -416,6 +418,9 @@ def assess_frequency_dependent_snr(
     than assigned a misleading zero-padded frequency resolution.
 
     This is a band-integrated diagnostic, not per-bin coherence or a THD test.
+    When both pre- and post-sweep quiet windows are usable, their band powers
+    are compared. A large discrepancy is treated as non-stationary background
+    and rejects that band rather than hiding the discrepancy in an average.
     """
     x = np.asarray(recording, dtype=np.float64)
     if x.ndim != 1 or len(x) == 0 or not np.all(np.isfinite(x)):
@@ -427,6 +432,8 @@ def assess_frequency_dependent_snr(
     if (not np.isfinite(guard_s) or guard_s < 0
             or not np.isfinite(tail_guard_s) or tail_guard_s < 0):
         raise ValueError("guard durations must be finite and non-negative")
+    if not np.isfinite(max_noise_spread_db) or max_noise_spread_db <= 0:
+        raise ValueError("max_noise_spread_db must be finite and positive")
 
     if bands_hz is None:
         band_start = float(protocol.sweep_start_frequency_hz)
@@ -516,18 +523,33 @@ def assess_frequency_dependent_snr(
             ))
             continue
         band_signal = float(np.sum(signal_psd[mask]) * df)
-        band_noise = float(np.mean([
-            np.sum(quiet_psds[index][mask]) * df for index in usable_noise
-        ]))
+        quiet_band_powers = [
+            float(np.sum(quiet_psds[index][mask]) * df)
+            for index in usable_noise
+        ]
+        band_noise = float(np.mean(quiet_band_powers))
+        noise_spread_db = None
+        if len(quiet_band_powers) >= 2:
+            largest = max(quiet_band_powers)
+            smallest = min(quiet_band_powers)
+            if smallest <= 1e-30:
+                noise_spread_db = float('inf') if largest > 1e-30 else 0.0
+            else:
+                noise_spread_db = float(10.0 * np.log10(largest / smallest))
         net_signal = max(band_signal - band_noise, 0.0)
         if band_noise <= 1e-30:
-            snr = float("inf") if band_signal > 1e-30 else float("-inf")
+            snr = float('inf') if band_signal > 1e-30 else float('-inf')
         else:
             snr = float(10.0 * np.log10(max(net_signal, 1e-30) / band_noise))
-        accepted = snr >= min_snr_db
-        reason = None if accepted else "frequency-band SNR is below the configured minimum"
+        reasons_for_band = []
+        if snr < min_snr_db:
+            reasons_for_band.append('frequency-band SNR is below the configured minimum')
+        if noise_spread_db is not None and noise_spread_db > max_noise_spread_db:
+            reasons_for_band.append('pre/post quiet-window noise differs beyond the stationarity limit')
+        accepted = not reasons_for_band
+        reason = '; '.join(reasons_for_band) if reasons_for_band else None
         reports.append(FrequencyBandSnr(
-            low, high, snr, band_signal, band_noise, accepted, reason,
+            low, high, snr, band_signal, band_noise, accepted, reason, noise_spread_db,
         ))
 
     reasons = tuple(
