@@ -131,3 +131,41 @@ def test_emitter_indices_are_validated_and_documented_groups_match_system_contra
         ("subwoofer_plus_front_midbass", (2, 3, 6)),
         ("front_midbass_plus_cdt", (0, 1, 2, 3)),
     )
+
+
+
+def test_unweighted_residual_preserves_single_contributor_band_mismatches():
+    frequencies, responses, masks = _inputs()
+    responses[0] = 1.0 + 0.0j
+    responses[1, 32:] = 1.0 + 0.0j
+    measured = responses[0] + responses[1]
+    measured[:32] += 0.5
+
+    result = diagnose_complex_summation(
+        frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
+        emitter_indices=(0, 1),
+    )
+
+    assert result.status == "available"
+    assert result.common_frequency_bin_count == len(frequencies)
+    assert result.frequency_bin_count == len(frequencies) - 32
+    assert result.unweighted_rms_complex_residual_fraction > 0.0
+    assert result.weighted_rms_complex_residual_fraction == pytest.approx(0.0, abs=1e-14)
+
+
+def test_complex_summation_metrics_are_stable_for_large_finite_amplitudes():
+    frequencies, responses, masks = _inputs()
+    responses[0] = 1.0e308 + 0.0j
+    responses[1] = 1.0e308 + 0.0j
+    measured = np.full(len(frequencies), 1.0e308 + 1.0e308j)
+
+    result = diagnose_complex_summation(
+        frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
+        emitter_indices=(0, 1),
+    )
+
+    assert result.status == "available"
+    assert result.weighted_rms_complex_residual_fraction == pytest.approx(
+        np.sqrt(0.5), rel=1e-12,
+    )
+    assert np.isfinite(result.unweighted_rms_complex_residual_fraction)
