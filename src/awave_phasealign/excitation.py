@@ -42,6 +42,8 @@ class ProbeSpec:
             raise ValueError("duration_s must be positive")
         if not (0 < self.low_hz < self.high_hz < self.sample_rate / 2):
             raise ValueError("probe band must be positive, ordered, and below Nyquist")
+        if self.duration_s * self.low_hz < 3.0:
+            raise ValueError("duration must cover at least three cycles at the lower band edge")
         if not (-120.0 <= self.peak_level_dbfs <= 0.0):
             raise ValueError("peak_level_dbfs must be in [-120, 0] dBFS")
         if self.sweep not in {"log", "linear"}:
