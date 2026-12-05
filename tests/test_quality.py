@@ -87,11 +87,15 @@ def _dummy_deconvolution(protocol, delay_samples=0):
     expected = protocol.sweep_start_sample + protocol.sweep_length_samples - 1
     return SweepDeconvolution(
         impulse_response=np.array([1.0]),
+        reference_impulse_response=np.array([1.0]),
         ir_start_sample=expected + delay_samples,
         expected_linear_peak_sample=expected,
         detected_peak_sample=expected + delay_samples,
         peak_value=1.0,
         inverse_filter=np.array([1.0]),
+        sweep_start_hz=protocol.sweep_start_frequency_hz,
+        sweep_end_hz=protocol.sweep_end_frequency_hz,
+        sample_rate=protocol.sample_rate,
     )
 
 
