@@ -36,11 +36,13 @@ class LevelCalibrationConfig:
             raise ValueError("initial level must be inside the configured playback bounds")
         if self.min_level_dbfs >= self.max_level_dbfs or self.step_db <= 0:
             raise ValueError("playback bounds and step size are invalid")
+        if self.max_level_dbfs > 0 or self.target_peak_max_dbfs > 0:
+            raise ValueError("digital playback and target capture peaks cannot exceed 0 dBFS")
         if self.target_peak_min_dbfs >= self.target_peak_max_dbfs:
             raise ValueError("target capture peak range is invalid")
         if self.min_snr_db < 0 or not 0 <= self.max_clipping_fraction < 1:
             raise ValueError("SNR or clipping threshold is invalid")
-        if not isinstance(self.max_probes, int) or self.max_probes < 1:
+        if not isinstance(self.max_probes, int) or isinstance(self.max_probes, bool) or self.max_probes < 1:
             raise ValueError("max_probes must be a positive integer")
 
 
@@ -139,11 +141,14 @@ def calibrate_playback_level(
             return LevelCalibrationResult(
                 True, level, tuple(reports), (), context_fingerprint
             )
-        elif report.captured_peak_dbfs < config.target_peak_min_dbfs or not adequate_snr:
-            reasons.append("capture peak or SNR is below the target")
+        elif in_peak_window:
+            reasons.append("SNR is inadequate despite an in-range capture peak")
+            break
+        elif report.captured_peak_dbfs < config.target_peak_min_dbfs:
+            reasons.append("capture peak is below the target")
             next_level = level + config.step_db
         else:
-            reasons.append("SNR is inadequate despite an in-range capture peak")
+            reasons.append("capture does not satisfy the configured level window")
             break
 
         if next_level < config.min_level_dbfs or next_level > config.max_level_dbfs:
