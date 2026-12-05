@@ -933,14 +933,33 @@ class CaptureAnalysis:
         This is not series-level recommendation eligibility: repeatability
         must still pass in MeasurementWorkflow before a recommendation.
         """
-        return (
+        if not (
             self.quality_report.accepted
             and self.broadband_snr_report is not None
             and self.broadband_snr_report.accepted
             and self.frf is not None
             and self.frequency_snr_report is not None
             and self.frequency_snr_report.accepted
-        )
+        ):
+            return False
+
+        frequencies = np.asarray(self.frf.frequencies_hz, dtype=np.float64)
+        transfer = np.asarray(self.frf.transfer, dtype=np.complex128)
+        valid = np.asarray(self.frf.valid_bins, dtype=bool)
+        if (frequencies.ndim != 1 or transfer.shape != frequencies.shape
+                or valid.shape != frequencies.shape):
+            return False
+        usable = valid & np.isfinite(transfer.real) & np.isfinite(transfer.imag)
+        if np.count_nonzero(usable) < 3:
+            return False
+        # A band-level SNR pass is not enough if the FRF estimator itself has
+        # too few usable complex bins in that band (for example, because the
+        # playback spectrum fell below its excitation floor).
+        for band in self.frequency_snr_report.bands:
+            band_bins = (frequencies >= band.low_hz) & (frequencies < band.high_hz)
+            if np.count_nonzero(usable & band_bins) < 3:
+                return False
+        return True
 
     @property
     def recommendation_ready(self) -> bool:
