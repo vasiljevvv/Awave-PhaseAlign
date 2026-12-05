@@ -262,8 +262,8 @@ def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
     playback_capture[:len(target_path)] += target_path
     playback_capture = np.pad(playback_capture, (0, 1000))
     ratio = 1.0004
-    capture_positions = np.arange(int(len(playback_capture) * ratio)) / ratio
-    raw = np.interp(capture_positions, np.arange(len(playback_capture)), playback_capture)
+    capture_positions = np.arange(int((len(playback_capture) - 1) * ratio) + 1) / ratio
+    raw = _sample_fractional_positions(playback_capture, capture_positions)
     raw = np.pad(raw, (250, 0))
     result = analyze_capture(
         raw, protocol, ir_pre_s=0.010, ir_post_s=0.050,
