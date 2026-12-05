@@ -4,7 +4,7 @@ from awave_phasealign.signal_protocol import (
     ProtocolConfig, build_protocol, detect_two_markers, estimate_clock_drift, analyze_capture,
     resample_to_playback_clock, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
     estimate_sweep_start_sample, MarkerDetection, _sample_fractional_positions,
-    _refine_marker_pair_separation,
+    _refine_marker_pair_separation, compute_complex_frf_from_sweep,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 
@@ -516,3 +516,62 @@ def test_complex_frf_survives_stronger_late_reflection_than_direct_path():
         complex(result.frf.transfer[useful][worst]),
         complex(expected[useful][worst]),
     )
+
+
+
+def test_complex_frf_window_length_exposes_truncated_multipath_tail():
+    """A short post-window truncates late reflections and biases the complex FRF."""
+    sample_rate = 48_000
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate,
+        sweep_duration_s=1.5,
+        marker_gap_s=0.1,
+        marker_post_gap_s=0.75,
+        sweep_start_hz=30.0,
+        sweep_end_hz=18_000.0,
+    ))
+    direct_delay = round(0.008 * sample_rate)
+    reflection_delay = round(0.028 * sample_rate)
+    target_ir = np.zeros(reflection_delay + 1)
+    target_ir[direct_delay] = 1.0
+    target_ir[reflection_delay] = 0.55
+    response = np.convolve(protocol.stereo[:, 0], target_ir)
+    response = np.pad(response, (300, 2048))
+    excitation = protocol.stereo[
+        protocol.sweep_start_sample:
+        protocol.sweep_start_sample + protocol.sweep_length_samples, 0
+    ]
+    sweep_start = protocol.sweep_start_sample + 300
+
+    long_window = compute_complex_frf_from_sweep(
+        response, excitation, sweep_start,
+        sample_rate=sample_rate, pre_s=0.075, post_s=0.050,
+        sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+        fft_length=131_072,
+    )
+    short_window = compute_complex_frf_from_sweep(
+        response, excitation, sweep_start,
+        sample_rate=sample_rate, pre_s=0.075, post_s=0.010,
+        sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+        fft_length=131_072,
+    )
+    frequencies = long_window.frequencies_hz
+    expected = (
+        np.exp(-2j * np.pi * frequencies * (direct_delay / sample_rate))
+        + 0.55 * np.exp(-2j * np.pi * frequencies * (reflection_delay / sample_rate))
+    )
+    valid = (
+        long_window.valid_bins & short_window.valid_bins
+        & (frequencies >= 100.0) & (frequencies <= 15_000.0)
+        & (np.abs(expected) > 0.15)
+    )
+    long_error = (
+        np.abs(long_window.transfer[valid] - expected[valid])
+        / np.abs(expected[valid])
+    )
+    short_error = (
+        np.abs(short_window.transfer[valid] - expected[valid])
+        / np.abs(expected[valid])
+    )
+    assert np.percentile(long_error, 95) < 0.02
+    assert np.percentile(short_error, 95) > np.percentile(long_error, 95) * 2.0
