@@ -152,3 +152,18 @@ def test_optimizer_rejects_nonfinite_active_frfs_and_missing_reference_overlap()
             frequencies, responses, active_masks=active,
             delay_candidates_ms=np.array([0.0]),
         )
+
+
+
+@pytest.mark.parametrize("active_masks", [
+    np.ones((6, 20), dtype=bool),
+    np.ones((7, 20), dtype=np.int8),
+])
+def test_optimizer_rejects_malformed_active_masks(active_masks):
+    frequencies = np.linspace(100.0, 1_000.0, 20)
+    responses = np.ones((7, 20), dtype=np.complex128)
+    with pytest.raises(ValueError, match="active_masks"):
+        optimize_system_alignment(
+            frequencies, responses, active_masks=active_masks,
+            delay_candidates_ms=np.array([0.0]),
+        )
