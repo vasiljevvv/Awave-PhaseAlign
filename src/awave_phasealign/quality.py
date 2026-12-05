@@ -1,7 +1,7 @@
 """Repeatability analysis for independent acoustic measurements."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Sequence
 import numpy as np
 
@@ -246,3 +246,45 @@ def assess_broadband_sweep_snr(
         accepted=not reasons,
         reasons=tuple(reasons),
     )
+
+
+@dataclass
+class MeasurementSeries:
+    """In-memory collection of repeated FRFs for one unchanged DSP setup."""
+    speaker_id: str
+    required_repeats: int = 3
+    responses: list[ComplexFrequencyResponse] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.speaker_id, str) or not self.speaker_id.strip():
+            raise ValueError("speaker_id must be a non-empty string")
+        if not isinstance(self.required_repeats, int) or self.required_repeats < 2:
+            raise ValueError("required_repeats must be an integer of at least 2")
+        if len(self.responses) > self.required_repeats:
+            raise ValueError("responses cannot exceed required_repeats")
+
+    @property
+    def complete(self) -> bool:
+        return len(self.responses) == self.required_repeats
+
+    @property
+    def remaining_repeats(self) -> int:
+        return self.required_repeats - len(self.responses)
+
+    def add(self, response: ComplexFrequencyResponse) -> None:
+        if self.complete:
+            raise RuntimeError("measurement series already contains all required repeats")
+        if self.responses:
+            reference_grid = np.asarray(self.responses[0].frequencies_hz, dtype=np.float64)
+            candidate_grid = np.asarray(response.frequencies_hz, dtype=np.float64)
+            if (candidate_grid.shape != reference_grid.shape
+                    or not np.allclose(candidate_grid, reference_grid, rtol=0, atol=1e-9)):
+                raise ValueError("repeat measurement uses an incompatible frequency grid")
+        self.responses.append(response)
+
+    def assess(self, **kwargs) -> RepeatabilityReport:
+        if not self.complete:
+            raise RuntimeError(
+                f"repeat series is incomplete: {len(self.responses)}/{self.required_repeats}"
+            )
+        return assess_repeatability(self.responses, **kwargs)
