@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
-from awave_phasealign.crossover_config import CrossoverBranch, EmitterCrossover
+from awave_phasealign.crossover_config import (\n    AcousticCrossoverBranch, EmitterAcousticCrossover, acoustic_crossover_fingerprint,\n)
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
@@ -13,12 +13,12 @@ from awave_phasealign.system_session_optimizer import optimize_measured_system
 from awave_phasealign.workflow import MeasurementState
 
 
-def _crossovers():
+def _acoustic_crossovers():
     return [
-        EmitterCrossover(
+        EmitterAcousticCrossover(
             channel_group=group,
-            hpf=CrossoverBranch(False),
-            lpf=CrossoverBranch(False),
+            hpf=AcousticCrossoverBranch(False),
+            lpf=AcousticCrossoverBranch(False),
         )
         for group in A10D_EMITTER_CHANNEL_GROUPS
     ]
@@ -62,6 +62,7 @@ def _accepted_session(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
         channel_group=channel_group,
+        acoustic_crossover_fingerprint=acoustic_crossover_fingerprint(_acoustic_crossovers()),
         required_repeats=repeats,
     )
     session.routing_prepared()
@@ -110,7 +111,7 @@ def test_system_optimizer_consumes_only_repeatability_accepted_sessions():
     masks = np.ones((7, len(frequencies)), dtype=bool)
 
     result = optimize_measured_system(
-        sessions, active_masks=masks, crossovers=_crossovers(),
+        sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
         delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
     )
 
