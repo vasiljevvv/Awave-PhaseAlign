@@ -106,13 +106,13 @@ def optimize_measured_system(
         selected = common_valid
         if not np.any(selected):
             raise ValueError(
-                f"session {index} has no bins jointly valid across repeats inside its selected passband"
+                f"session {index} has no frequency bins jointly valid across repeats"
             )
         stacked = np.stack([
             np.asarray(response.transfer, dtype=np.complex128) for response in repeats
         ])
         if not np.all(np.isfinite(stacked[:, selected])):
-            raise ValueError(f"session {index} contains non-finite transfer values in active valid bins")
+            raise ValueError(f"session {index} contains non-finite transfer values in jointly valid bins")
         responses[index, selected] = np.mean(stacked[:, selected], axis=0)
         usable_masks[index] = selected
 
