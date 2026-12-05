@@ -1,7 +1,9 @@
 import numpy as np
 import pytest
 
-from awave_phasealign.summation_context import SummationMeasurementContext
+from awave_phasealign.summation_context import (
+    SummationMeasurementContext, frequency_grid_fingerprint,
+)
 from awave_phasealign.summation_diagnostics import (
     A10D_SUMMATION_GROUPS,
     diagnose_complex_summation,
@@ -15,8 +17,9 @@ def _contexts(**changes):
         reference_path_fingerprint="right-cdt-reference-v1",
         dsp_state_fingerprint="dsp-state-after-manual-entry-v1",
         playback_level_reference_fingerprint="fixed-level-calibration-v1",
+        playback_level_dbfs=-36.0,
         signal_chain_fingerprint="usb-mic-and-playback-chain-v1",
-        frequency_grid_fingerprint="grid-25-18000-64-v1",
+        frequency_grid_fingerprint=frequency_grid_fingerprint(np.geomspace(25.0, 18000.0, 64)),
     )
     values.update(changes)
     return SummationMeasurementContext(**values)
@@ -216,6 +219,7 @@ def test_summation_rejects_changed_dsp_or_playback_context():
         ("dsp_state_fingerprint", "dsp-state-changed-v1"),
         ("playback_level_reference_fingerprint", "level-changed-v1"),
         ("reference_path_fingerprint", "reference-path-changed-v1"),
+        ("playback_level_dbfs", -33.0),
     ):
         with pytest.raises(ValueError, match=field):
             diagnose_complex_summation(
@@ -232,3 +236,23 @@ def test_summation_context_fingerprint_is_stable_and_sensitive_to_grid_identity(
     changed = _contexts(frequency_grid_fingerprint="different-grid-same-bin-count-v1")
     assert first.fingerprint() == same.fingerprint()
     assert first.fingerprint() != changed.fingerprint()
+
+
+
+def test_summation_context_frequency_grid_must_match_actual_array():
+    frequencies, responses, masks = _inputs()
+    measured = responses[0] + responses[1]
+    altered_grid = frequencies.copy()
+    altered_grid[-1] += 1.0
+    with pytest.raises(ValueError, match="does not match frequency_hz"):
+        diagnose_complex_summation(
+            altered_grid, responses, masks, measured, np.ones(len(frequencies), bool),
+            emitter_indices=(0, 1),
+            individual_context=_contexts(),
+            group_context=_contexts(),
+        )
+
+
+def test_summation_context_rejects_invalid_playback_level():
+    with pytest.raises(ValueError, match="playback_level_dbfs"):
+        _contexts(playback_level_dbfs=0.1)
