@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-import math
 
 import numpy as np
 
@@ -171,9 +170,9 @@ def diagnose_complex_summation(
     weighted_rms = float(np.sqrt(np.sum(balance * residual_fraction**2) / weight_sum))
 
     db_floor = np.finfo(np.float64).tiny
-    magnitude_error_db = 20.0 * np.log10(
-        np.maximum(measured_magnitude, db_floor)
-        / np.maximum(predicted_magnitude, db_floor)
+    magnitude_error_db = 20.0 * (
+        np.log10(np.maximum(measured_magnitude, db_floor))
+        - np.log10(np.maximum(predicted_magnitude, db_floor))
     )
     predicted_cancellation = predicted_magnitude / magnitude_sum
     measured_cancellation = measured_magnitude / magnitude_sum
