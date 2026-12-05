@@ -37,7 +37,7 @@ class ProbeSpec:
             raise ValueError("peak_level_dbfs must be in [-120, 0] dBFS")
         if self.sweep not in {"log", "linear"}:
             raise ValueError("sweep must be 'log' or 'linear'")
-        if not (0 <= self.fade_duration_s < self.duration_s / 2):
+        if not (0 <= self.fade_duration_s <= self.duration_s / 2):
             raise ValueError("fade_duration_s must be non-negative and less than half duration")
         if round(self.duration_s * self.sample_rate) < 8:
             raise ValueError("probe duration produces too few samples")
