@@ -269,6 +269,7 @@ class SweepDeconvolution:
     inverse_filter: np.ndarray
     sweep_start_hz: float
     sweep_end_hz: float
+    sample_rate: int
 
 
 def resample_to_playback_clock(
@@ -450,6 +451,7 @@ def deconvolve_log_sweep(
         inverse_filter=inverse,
         sweep_start_hz=start_hz,
         sweep_end_hz=end_hz,
+        sample_rate=sample_rate,
     )
 
 
@@ -488,6 +490,8 @@ def compute_complex_frf(
         raise ValueError("measured and reference IR windows must be finite and have equal length")
     if not isinstance(sample_rate, (int, np.integer)) or sample_rate <= 0:
         raise ValueError("sample_rate must be a positive integer")
+    if sample_rate != deconvolution.sample_rate:
+        raise ValueError("FRF sample_rate must match the deconvolution sample_rate")
     if not np.isfinite(window_alpha) or not (0 <= window_alpha <= 1):
         raise ValueError("window_alpha must be in [0, 1]")
     if not np.isfinite(band_guard_fraction) or not (0 <= band_guard_fraction < 0.25):
@@ -518,6 +522,8 @@ def compute_complex_frf(
         & (frequencies <= deconvolution.sweep_end_hz * (1.0 - band_guard_fraction))
         & (reference_magnitude >= reference_floor)
     )
+    if not np.any(valid):
+        raise ValueError("no valid FRF bins remain inside the guarded sweep band")
     delay_samples = int(deconvolution.detected_peak_sample - deconvolution.expected_linear_peak_sample)
     transfer = np.full(len(frequencies), np.nan + 1j * np.nan, dtype=np.complex128)
     transfer[valid] = (
