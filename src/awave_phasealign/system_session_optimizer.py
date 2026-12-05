@@ -45,6 +45,11 @@ def optimize_measured_system(
         raise TypeError("every item in sessions must be a MeasurementSession")
     if len({id(session) for session in sessions}) != 7:
         raise ValueError("each physical emitter must have its own distinct measurement session")
+    shared_contexts = {session.system_context_fingerprint for session in sessions}
+    if len(shared_contexts) != 1 or None in shared_contexts:
+        raise ValueError(
+            "all seven sessions must declare the same non-empty system_context_fingerprint"
+        )
     for index, session in enumerate(sessions):
         if session.state is not MeasurementState.RECOMMENDATION:
             raise RuntimeError(
