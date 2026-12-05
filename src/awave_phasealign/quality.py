@@ -8,6 +8,126 @@ import numpy as np
 from .signal_protocol import ComplexFrequencyResponse, ProtocolSignal, SweepDeconvolution
 
 
+
+@dataclass(frozen=True)
+class EssHarmonicLevel:
+    """Observed ESS harmonic-window level relative to the linear IR peak."""
+    order: int
+    time_offset_s: float
+    peak_level_db: float
+    rms_level_db: float
+    usable_fmax_hz: float
+    usable_sweep_fraction: float
+    window_sample_count: int
+
+
+@dataclass(frozen=True)
+class EssHarmonicReport:
+    """Diagnostic ESS harmonic levels; not a calibrated THD or pass/fail gate."""
+    harmonics: tuple[EssHarmonicLevel, ...]
+    reasons: tuple[str, ...]
+    diagnostic_only: bool = True
+
+
+def assess_ess_harmonic_levels(
+    recording: np.ndarray,
+    protocol: ProtocolSignal,
+    sweep_start_sample: float,
+    deconvolution: SweepDeconvolution,
+    *,
+    max_order: int = 5,
+    window_s: float = 0.010,
+    marker_guard_s: float = 0.025,
+) -> EssHarmonicReport:
+    """Measure pre-linear ESS harmonic windows relative to the linear IR peak.
+
+    For an exponential sweep, harmonic order k is expected approximately
+    T*ln(k)/ln(f_end/f_start) before the linear impulse. This reports local
+    peak and RMS levels in those windows. It is a screening diagnostic only:
+    finite inverse-sweep sidelobes, long linear impulse responses, room noise,
+    aliasing and marker leakage can contribute. It is not THD, and it does not
+    reject a measurement or establish a universal distortion threshold.
+    """
+    x = np.asarray(recording, dtype=np.float64)
+    if x.ndim != 1 or len(x) == 0 or not np.all(np.isfinite(x)):
+        raise ValueError("recording must be a non-empty finite mono signal")
+    if not np.isfinite(sweep_start_sample) or sweep_start_sample < 0:
+        raise ValueError("sweep_start_sample must be finite and non-negative")
+    if protocol.sample_rate != deconvolution.sample_rate:
+        raise ValueError("protocol and deconvolution sample rates must match")
+    if not isinstance(max_order, (int, np.integer)) or not 2 <= max_order <= 12:
+        raise ValueError("max_order must be an integer in [2, 12]")
+    if not np.isfinite(window_s) or window_s <= 0:
+        raise ValueError("window_s must be finite and positive")
+    if not np.isfinite(marker_guard_s) or marker_guard_s < 0:
+        raise ValueError("marker_guard_s must be finite and non-negative")
+    if (deconvolution.sweep_start_hz != protocol.sweep_start_frequency_hz
+            or deconvolution.sweep_end_hz != protocol.sweep_end_frequency_hz):
+        raise ValueError("deconvolution sweep band does not match protocol")
+    linear_peak = abs(float(deconvolution.peak_value))
+    if not np.isfinite(linear_peak) or linear_peak <= 0:
+        raise ValueError("linear deconvolution peak must be finite and non-zero")
+
+    from .signal_protocol import _fft_full_convolution
+
+    full_ir = _fft_full_convolution(x, deconvolution.inverse_filter)
+    fs = int(protocol.sample_rate)
+    sweep_duration = protocol.sweep_length_samples / float(fs)
+    log_ratio = float(np.log(protocol.sweep_end_frequency_hz
+                             / protocol.sweep_start_frequency_hz))
+    half_window = max(2, int(round(window_s * fs / 2.0)))
+    marker_guard = int(round(marker_guard_s * fs))
+    pre_gap = (
+        protocol.sweep_start_sample - protocol.marker_1_sample
+        - protocol.marker_length_samples
+    )
+    marker_end_in_deconvolution = (
+        float(sweep_start_sample) - pre_gap
+        + protocol.sweep_length_samples - 1
+    )
+    harmonics = []
+    reasons = []
+    floor = 1e-15
+
+    for order in range(2, max_order + 1):
+        usable_fmax = min(
+            protocol.sweep_end_frequency_hz,
+            fs / (2.0 * order),
+        )
+        if usable_fmax <= protocol.sweep_start_frequency_hz:
+            reasons.append(f"order {order}: no non-aliased fundamental sweep band")
+            continue
+        usable_fraction = float(
+            np.log(usable_fmax / protocol.sweep_start_frequency_hz) / log_ratio
+        )
+        offset_s = sweep_duration * float(np.log(order)) / log_ratio
+        center = float(deconvolution.detected_peak_sample) - offset_s * fs
+        begin = int(np.floor(center)) - half_window
+        end = int(np.floor(center)) + half_window + 1
+        if begin < 0 or end > len(full_ir):
+            reasons.append(f"order {order}: harmonic window is outside the captured convolution")
+            continue
+        if begin <= marker_end_in_deconvolution + marker_guard:
+            reasons.append(f"order {order}: harmonic window is too close to the reference marker")
+            continue
+        segment = full_ir[begin:end]
+        peak_ratio = float(np.max(np.abs(segment)) / linear_peak)
+        rms_ratio = float(np.sqrt(np.mean(segment * segment)) / linear_peak)
+        harmonics.append(EssHarmonicLevel(
+            order=order,
+            time_offset_s=float(offset_s),
+            peak_level_db=float(20.0 * np.log10(max(peak_ratio, floor))),
+            rms_level_db=float(20.0 * np.log10(max(rms_ratio, floor))),
+            usable_fmax_hz=float(usable_fmax),
+            usable_sweep_fraction=usable_fraction,
+            window_sample_count=len(segment),
+        ))
+
+    if not harmonics and not reasons:
+        reasons.append("no ESS harmonic windows could be evaluated")
+    return EssHarmonicReport(tuple(harmonics), tuple(reasons))
+
+
 @dataclass(frozen=True)
 class RepeatabilityReport:
     frequencies_hz: np.ndarray
