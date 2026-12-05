@@ -60,8 +60,10 @@ class FakeSoundDevice:
         self.last_input_stream = None
         self.last_output_stream = None
 
-    def query_hostapis(self):
-        return self.hostapis
+    def query_hostapis(self, index=None):
+        if index is None:
+            return self.hostapis
+        return self.hostapis[index]
 
     def query_devices(self, device=None):
         if device is None:
