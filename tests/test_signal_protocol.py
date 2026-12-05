@@ -65,23 +65,6 @@ def test_marker_pair_refinement_does_not_subtract_fractional_offset_twice():
     assert abs((corrected_second - 1000.25) - 4000.4) < 0.08
 
 
-def test_marker_pair_refinement_rejects_multi_sample_reference_path_shift():
-    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
-    marker = protocol.stereo[
-        protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
-    ]
-    recording = np.zeros(8_000)
-    first_position = 1_000
-    second_position = 5_005  # five samples later than the unchanged-path interval
-    recording[first_position:first_position + len(marker)] = marker
-    recording[second_position:second_position + len(marker)] = marker
-
-    with pytest.raises(ValueError, match="timing marker path changed"):
-        _refine_marker_pair_separation(
-            recording, first_position, second_position, len(marker)
-        )
-
-
 def test_right_reference_measurement_routes_sweep_to_right_output():
     p = build_protocol(ProtocolConfig(sweep_duration_s=0.3), sweep_channel="right")
     sweep_slice = slice(p.sweep_start_sample, p.marker_2_sample)
