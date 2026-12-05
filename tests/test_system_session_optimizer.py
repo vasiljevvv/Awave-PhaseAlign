@@ -56,7 +56,7 @@ def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3):
     )
     session.level_calibration_finished(LevelCalibrationResult(
         accepted=True, selected_level_dbfs=-36.0, reports=(probe,),
-        reasons=(), context_fingerprint="same-project-context",
+        reasons=(), context_fingerprint=f"emitter-route-{speaker_id}",
     ))
     for index in range(repeats):
         if index:
