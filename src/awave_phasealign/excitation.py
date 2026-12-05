@@ -137,7 +137,7 @@ def generate_timing_marker(
     *, sample_rate: int, duration_s: float, low_hz: float, high_hz: float,
     peak_level_dbfs: float = -15.0,
 ) -> GeneratedProbe:
-    """Generate a Hann-windowed linear chirp for acoustic timing reference."""
+    """Generate a raised-cosine-tapered linear chirp for acoustic timing reference."""
     spec = ProbeSpec(
         sample_rate=sample_rate,
         duration_s=duration_s,
@@ -148,5 +148,5 @@ def generate_timing_marker(
         fade_duration_s=duration_s / 2,
     )
     # ProbeSpec validates the sample rate, duration, band, level, and fade.
-    # A half-duration raised-cosine fade at each end is a Hann-like taper.
+    # A half-duration raised-cosine fade at each end forms a symmetric taper.
     return generate_probe(spec)
