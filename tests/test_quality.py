@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse
-from awave_phasealign.quality import assess_repeatability
+from awave_phasealign.quality import assess_repeatability, assess_broadband_sweep_snr
+from awave_phasealign.signal_protocol import ProtocolConfig, build_protocol, SweepDeconvolution
 
 
 def _response(transfer, *, valid=None, frequencies=None):
@@ -80,3 +81,57 @@ def test_repeatability_validates_thresholds_and_band():
         assess_repeatability([a, a], max_phase_std_p95_deg=0)
     with pytest.raises(ValueError):
         assess_repeatability([a, a], band_hz=(500, 100))
+
+
+def _dummy_deconvolution(protocol, delay_samples=0):
+    expected = protocol.sweep_start_sample + protocol.sweep_length_samples - 1
+    return SweepDeconvolution(
+        impulse_response=np.array([1.0]),
+        ir_start_sample=expected + delay_samples,
+        expected_linear_peak_sample=expected,
+        detected_peak_sample=expected + delay_samples,
+        peak_value=1.0,
+        inverse_filter=np.array([1.0]),
+    )
+
+
+def test_broadband_sweep_snr_accepts_clean_capture_and_rejects_noisy_capture():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.5))
+    rng = np.random.default_rng(42)
+    n = protocol.stereo.shape[0] + 1000
+    noise = rng.normal(0.0, 0.001, n)
+    clean = noise.copy()
+    start = protocol.sweep_start_sample
+    count = protocol.sweep_length_samples
+    clean[start:start + count] += 0.1 * np.sin(
+        2 * np.pi * 1000 * np.arange(count) / protocol.sample_rate
+    )
+    good = assess_broadband_sweep_snr(
+        clean, protocol, start, _dummy_deconvolution(protocol), min_snr_db=20.0
+    )
+    assert good.accepted
+    assert good.snr_db > 30.0
+    noisy = rng.normal(0.0, 0.005, n)
+    noisy[start:start + count] += 0.01 * np.sin(
+        2 * np.pi * 1000 * np.arange(count) / protocol.sample_rate
+    )
+    bad = assess_broadband_sweep_snr(
+        noisy, protocol, start, _dummy_deconvolution(protocol), min_snr_db=20.0
+    )
+    assert not bad.accepted
+    assert bad.snr_db < 20.0
+    assert bad.reasons
+
+
+def test_broadband_sweep_snr_rejects_when_quiet_windows_are_too_short():
+    protocol = build_protocol(
+        ProtocolConfig(sweep_duration_s=0.5, marker_gap_s=0.05)
+    )
+    recording = np.random.default_rng(9).normal(0, 0.001, protocol.stereo.shape[0] + 1000)
+    report = assess_broadband_sweep_snr(
+        recording, protocol, protocol.sweep_start_sample,
+        _dummy_deconvolution(protocol), min_snr_db=10.0,
+    )
+    assert not report.accepted
+    assert report.noise_sample_count == 0
+    assert "insufficient quiet audio" in report.reasons[0]
