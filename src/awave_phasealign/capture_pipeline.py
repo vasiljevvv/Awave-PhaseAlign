@@ -125,7 +125,7 @@ def execute_protocol_capture(
     playback = None
     blocks: list[np.ndarray] = []
     captured_frames = 0
-    started = time.monotonic()
+    started = None
     try:
         # Open both streams before starting the clocked sequence. Opening the
         # output after capture starts would consume the capture tail and could
@@ -134,6 +134,7 @@ def execute_protocol_capture(
         playback = backend.open_output(output_device, output_format, signal)
         capture.start()
         playback.start()
+        started = time.monotonic()
         while captured_frames < expected_capture_frames:
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
