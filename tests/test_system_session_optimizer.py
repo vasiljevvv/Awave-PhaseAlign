@@ -171,13 +171,13 @@ def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts
     sessions = _seven_sessions(frequencies)
     other = MeasurementSession(
         "different_vehicle_context", context_fingerprint="different-route",
-        system_context_fingerprint="different-mic-position-or-dsp-state",
+        system_context_fingerprint=None,
         summation_context=_summation_context(frequencies, system_context_fingerprint="different-mic-position-or-dsp-state"),
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[3],
     )
     sessions[3] = other
 
-    with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
+    with pytest.raises(ValueError, match="summation measurement context; system_context_fingerprint differs"):
         optimize_measured_system(
             sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
