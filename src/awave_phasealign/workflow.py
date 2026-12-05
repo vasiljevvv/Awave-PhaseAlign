@@ -69,6 +69,8 @@ class MeasurementWorkflow:
     def quality_result(self, accepted: bool) -> None:
         if self.state is not MeasurementState.QUALITY_CHECK:
             raise RuntimeError("quality check is not expected")
+        if not isinstance(accepted, bool):
+            raise ValueError("accepted must be boolean")
         self.state = MeasurementState.ANALYSIS if accepted else MeasurementState.RETRY
 
     def restart_after_retry(self) -> None:
@@ -84,6 +86,8 @@ class MeasurementWorkflow:
     def analysis_finished(self, has_valid_measurement: bool) -> None:
         if self.state is not MeasurementState.ANALYSIS:
             raise RuntimeError("analysis is not active")
+        if not isinstance(has_valid_measurement, bool):
+            raise ValueError("has_valid_measurement must be boolean")
         if not has_valid_measurement:
             self.state = MeasurementState.REJECTED
             return
@@ -108,6 +112,8 @@ class MeasurementWorkflow:
     def repeatability_result(self, accepted: bool) -> None:
         if self.state is not MeasurementState.REPEATABILITY_CHECK:
             raise RuntimeError("repeatability check is not expected")
+        if not isinstance(accepted, bool):
+            raise ValueError("accepted must be boolean")
         self.state = MeasurementState.RECOMMENDATION if accepted else MeasurementState.RETRY
 
     def recommendation_presented(self) -> None:
@@ -124,5 +130,7 @@ class MeasurementWorkflow:
     def verification_result(self, passed: bool) -> None:
         if self.state is not MeasurementState.VERIFY_MEASUREMENT:
             raise RuntimeError("verification measurement is not expected")
+        if not isinstance(passed, bool):
+            raise ValueError("passed must be boolean")
         self.verification_passed = passed
         self.state = MeasurementState.COMPLETE if passed else MeasurementState.RETRY
