@@ -12,6 +12,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .summation_context import (
+    SummationMeasurementContext,
+    require_compatible_summation_contexts,
+)
+
 
 # Indices follow A10D physical emitter order:
 # 0 CDT-L, 1 CDT-R, 2 R6-L, 3 R6-R, 4 Tonemix-L, 5 Tonemix-R, 6 sub.
@@ -72,13 +77,17 @@ def diagnose_complex_summation(
     measured_combined_valid_mask: np.ndarray,
     *,
     emitter_indices: Sequence[int],
+    individual_context: SummationMeasurementContext,
+    group_context: SummationMeasurementContext,
 ) -> ComplexSummationDiagnostic:
     """Compare a simultaneous group capture against its predicted complex sum.
 
     The caller must supply individual FRFs measured after the same manual DSP
-    corrections used during the combined capture. All captures must share the
-    same mic position, acoustic reference path, frequency grid, playback level,
-    and unchanged routing/DSP state.
+    corrections used during the combined capture. Both capture sets must carry
+    matching SummationMeasurementContext values. The context guard checks the
+    microphone position, reference path, DSP state, playback-level reference,
+    signal chain, system identity and exact frequency-grid identity. Active
+    emitter routing is intentionally different and is checked by the protocol.
 
     Only bins valid in every selected individual FRF and in the combined
     capture are considered. The unweighted RMS residual covers every such bin.
@@ -91,6 +100,8 @@ def diagnose_complex_summation(
     measurement instability, or a mismatch in reference/time alignment.
     The diagnostic alone cannot identify the cause.
     """
+    require_compatible_summation_contexts(individual_context, group_context)
+
     f = np.asarray(frequency_hz, dtype=np.float64)
     responses = np.asarray(individual_responses, dtype=np.complex128)
     masks = np.asarray(individual_valid_masks)
