@@ -84,13 +84,6 @@ def optimize_measured_system(
         raise ValueError(
             f"all seven sessions must share identical summation measurement context; {differing} differs"
         )
-    if any(
-        session.selected_level_dbfs is not None
-        and not np.isclose(session.selected_level_dbfs, first_context.playback_level_dbfs,
-                           rtol=0.0, atol=1e-6)
-        for session in sessions
-    ):
-        raise ValueError("session calibrated playback level does not match shared summation context")
     actual_groups = tuple(session.channel_group for session in sessions)
     if actual_groups != A10D_EMITTER_CHANNEL_GROUPS:
         raise ValueError(
