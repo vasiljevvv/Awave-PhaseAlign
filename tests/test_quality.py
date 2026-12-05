@@ -649,6 +649,6 @@ def test_colored_in_sweep_tone_reduces_phase_repeatability_and_is_seen_by_band_s
         min_relative_magnitude_db=-60.0,
     )
     assert all(not band.accepted for band in low_band_reports)
-    assert all("SNR" in band.reason or "signal" in band.reason for band in low_band_reports)
+    assert all(band.snr_db < 15.0 for band in low_band_reports)
     assert not repeatability.accepted
-    assert repeatability.phase_std_p95_deg > 15.0
+    assert repeatability.phase_std_max_deg > 45.0
