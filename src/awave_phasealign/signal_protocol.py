@@ -121,34 +121,6 @@ def estimate_sweep_start_sample(
     return float(corrected_marker_position + protocol.sweep_start_sample - protocol.marker_1_sample)
 
 
-def _chirp(start_hz: float, end_hz: float, count: int, sample_rate: int) -> np.ndarray:
-    t = np.arange(count, dtype=float) / sample_rate
-    duration = count / sample_rate
-    slope = (end_hz - start_hz) / duration
-    phase = 2 * np.pi * (start_hz * t + 0.5 * slope * t * t)
-    return np.sin(phase) * np.hanning(count)
-
-
-def _log_sweep(start_hz: float, end_hz: float, count: int, sample_rate: int) -> np.ndarray:
-    """Generate a logarithmic sine sweep for measurement excitation."""
-    t = np.arange(count, dtype=float) / sample_rate
-    duration = count / sample_rate
-    log_ratio = np.log(end_hz / start_hz)
-    phase = 2 * np.pi * start_hz * duration / log_ratio * (np.exp(t * log_ratio / duration) - 1.0)
-    return np.sin(phase)
-
-
-def _fade(signal: np.ndarray, fade_samples: int) -> np.ndarray:
-    if fade_samples <= 0:
-        return signal
-    fade_samples = min(fade_samples, len(signal) // 2)
-    result = signal.copy()
-    ramp = np.sin(np.linspace(0, np.pi / 2, fade_samples, endpoint=True)) ** 2
-    result[:fade_samples] *= ramp
-    result[-fade_samples:] *= ramp[::-1]
-    return result
-
-
 def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: str = "left") -> ProtocolSignal:
     """Build stereo playback: reference markers on R, sweep on selected L/R.
 
@@ -163,7 +135,6 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     pre_gap_n = round(config.marker_gap_s * sr)
     post_gap_n = round(config.marker_post_gap_s * sr)
     sweep_n = round(config.sweep_duration_s * sr)
-    fade_n = round(config.fade_duration_s * sr)
     marker = generate_timing_marker(
         sample_rate=sr,
         duration_s=config.marker_duration_s,
