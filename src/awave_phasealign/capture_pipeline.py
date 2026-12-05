@@ -78,8 +78,8 @@ def execute_protocol_capture(
         raise ValueError("input_channel is outside the selected microphone format")
     if (not math.isfinite(read_timeout_s) or read_timeout_s <= 0):
         raise ValueError("read_timeout_s must be positive and finite")
-    expected_frames = int(np.asarray(protocol.stereo).shape[0])
-    if expected_frames < 1 or np.asarray(protocol.stereo).shape != (expected_frames, 2):
+    playback_frames = int(np.asarray(protocol.stereo).shape[0])
+    if playback_frames < 1 or np.asarray(protocol.stereo).shape != (playback_frames, 2):
         raise ValueError("protocol must contain a non-empty stereo signal")
     signal = np.asarray(protocol.stereo, dtype=np.float32)
     if not np.all(np.isfinite(signal)) or float(np.max(np.abs(signal))) > 1.0:
@@ -91,15 +91,16 @@ def execute_protocol_capture(
     if not math.isclose(sweep_peak, expected_peak, rel_tol=2e-4, abs_tol=1e-7):
         raise ValueError("protocol sweep level differs from the session's calibrated fixed level")
 
+    expected_capture_frames = int(round(playback_frames * input_format.sample_rate / output_format.sample_rate))
     timeout = total_timeout_s
     if timeout is None:
-        timeout = expected_frames / output_format.sample_rate * 2.0 + 10.0
+        timeout = playback_frames / output_format.sample_rate * 2.0 + 10.0
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("total_timeout_s must be positive and finite")
 
     monitor = CaptureStreamMonitor(StreamMonitorConfig(
         sample_rate=input_format.sample_rate,
-        expected_frames=expected_frames,
+        expected_frames=expected_capture_frames,
         max_timestamp_error_samples=2.0,
         max_clipping_fraction=0.0,
     ))
@@ -112,7 +113,7 @@ def execute_protocol_capture(
         capture.start()
         playback = backend.open_output(output_device, output_format, signal)
         playback.start()
-        while captured_frames < expected_frames:
+        while captured_frames < expected_capture_frames:
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
                 raise CapturePipelineError("capture timed out before the complete protocol was recorded")
@@ -125,7 +126,7 @@ def execute_protocol_capture(
             samples = block.samples
             if samples.shape[1] != input_format.channels:
                 raise CapturePipelineError("microphone channel count changed or differs from negotiated format")
-            take = min(samples.shape[0], expected_frames - captured_frames)
+            take = min(samples.shape[0], expected_capture_frames - captured_frames)
             if take <= 0:
                 raise CapturePipelineError("audio backend returned an empty capture block")
             if take != samples.shape[0]:
@@ -146,7 +147,7 @@ def execute_protocol_capture(
                 integrity=integrity,
             )
         recording = np.concatenate(blocks).astype(np.float64, copy=False)
-        if len(recording) != expected_frames:
+        if len(recording) != expected_capture_frames:
             raise CapturePipelineError("assembled recording length does not match the protocol")
         analysis = analyze_capture(
             recording, protocol, capture_sample_rate=input_format.sample_rate,
