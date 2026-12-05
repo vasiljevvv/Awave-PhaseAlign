@@ -285,6 +285,23 @@ def make_ready_analysis():
     )
 
 
+def test_band_limited_capture_is_not_vetoed_by_low_broadband_average():
+    analysis = make_ready_analysis()
+    low_broadband = replace(
+        analysis.broadband_snr_report,
+        snr_db=10.0,
+        accepted=False,
+        reasons=("broadband average is below the diagnostic threshold",),
+    )
+    band_valid_analysis = replace(
+        analysis, broadband_snr_report=low_broadband,
+    )
+
+    assert not band_valid_analysis.broadband_snr_report.accepted
+    assert band_valid_analysis.frequency_snr_report.accepted
+    assert band_valid_analysis.capture_quality_ready
+
+
 def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(monkeypatch):
     import awave_phasealign.capture_pipeline as pipeline_module
 
