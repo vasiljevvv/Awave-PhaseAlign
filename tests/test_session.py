@@ -55,6 +55,7 @@ def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_range=None, 
         bands=tuple(FrequencyBandSnr(
             low, high, 30.0, 1.0, 0.001, ready,
             None if ready else "band SNR rejected",
+            0.0 if ready else None,
         ) for low, high in bands),
         accepted=ready, min_snr_db=15.0,
         reasons=() if ready else ("band SNR rejected",),
