@@ -417,3 +417,44 @@ def test_workflow_repeatability_failure_blocks_recommendation():
 def test_workflow_requires_at_least_two_repeats():
     with pytest.raises(ValueError):
         MeasurementWorkflow("speaker", required_repeats=1)
+
+
+def test_end_to_end_measurement_accepts_target_arriving_before_reference():
+    """A target driver may acoustically arrive earlier than the right-CDT marker.
+
+    The reference marker path is delayed by 55 ms while the target sweep path
+    is delayed by 10 ms. The resulting -45 ms relative arrival must not be
+    clipped by an arbitrary 10 ms pre-search window.
+    """
+    sample_rate = 48_000
+    ratio = 1.00025
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate,
+        sweep_duration_s=1.5,
+        marker_gap_s=0.1,
+        sweep_start_hz=30.0,
+        sweep_end_hz=18_000.0,
+    ))
+    reference_ir = np.zeros(4096)
+    reference_ir[round(0.055 * sample_rate)] = 1.0
+    target_ir = np.zeros(4096)
+    target_ir[round(0.010 * sample_rate)] = 1.0
+    recorded = (
+        np.convolve(protocol.stereo[:, 1], reference_ir)
+        + np.convolve(protocol.stereo[:, 0], target_ir)
+    )
+    recorded = np.pad(recorded, (317, 2000))
+    capture_positions = np.arange(int(len(recorded) * ratio), dtype=np.float64) / ratio
+    capture = np.interp(
+        capture_positions, np.arange(len(recorded), dtype=np.float64), recorded,
+        left=0.0, right=0.0,
+    )
+    result = analyze_capture(capture, protocol)
+    assert result.quality_report.accepted
+    assert result.frf is not None
+    measured_relative_delay = (
+        result.deconvolution.detected_peak_sample
+        - result.deconvolution.expected_linear_peak_sample
+    ) / sample_rate
+    expected_relative_delay = 0.010 - 0.055
+    assert abs(measured_relative_delay - expected_relative_delay) < 2.0 / sample_rate
