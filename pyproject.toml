@@ -12,6 +12,7 @@ dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
 test = ["pytest>=7.4"]
+audio = ["sounddevice>=0.5.2; platform_system == \"Windows\""]
 
 [tool.setuptools.packages.find]
 where = ["src"]
