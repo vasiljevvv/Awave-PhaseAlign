@@ -202,22 +202,35 @@ def optimize_system_alignment(
     # Keep connectivity as a topological/validity check, but also calculate
     # the strongest bottleneck path from the fixed reference. The latter is
     # continuous diagnostic evidence, not a probability or a pass threshold.
-    reference_strength = np.zeros(7, dtype=np.float64)
-    reference_strength[A10D_REFERENCE_EMITTER_INDEX] = 1.0
     connected = {A10D_REFERENCE_EMITTER_INDEX}
     pending = [A10D_REFERENCE_EMITTER_INDEX]
     while pending:
         current = pending.pop()
         for neighbor in range(7):
-            if pair_overlap[current, neighbor] >= 3:
-                path_strength = min(
-                    reference_strength[current], pair_strength[current, neighbor]
+            if pair_overlap[current, neighbor] >= 3 and neighbor not in connected:
+                connected.add(neighbor)
+                pending.append(neighbor)
+
+    # Widest-path relaxation propagates improved bottleneck strengths even
+    # when a better route is discovered after a node was first visited.
+    reference_strength = np.zeros(7, dtype=np.float64)
+    reference_strength[A10D_REFERENCE_EMITTER_INDEX] = 1.0
+    for _ in range(7):
+        changed_strength = False
+        for left in range(7):
+            if reference_strength[left] <= 0.0:
+                continue
+            for right in range(7):
+                if pair_overlap[left, right] < 3:
+                    continue
+                candidate = min(
+                    reference_strength[left], pair_strength[left, right]
                 )
-                if path_strength > reference_strength[neighbor]:
-                    reference_strength[neighbor] = path_strength
-                if neighbor not in connected:
-                    connected.add(neighbor)
-                    pending.append(neighbor)
+                if candidate > reference_strength[right]:
+                    reference_strength[right] = candidate
+                    changed_strength = True
+        if not changed_strength:
+            break
     disconnected = [
         index for index, count in enumerate(emitter_overlap_counts)
         if count > 0 and index not in connected
