@@ -356,13 +356,13 @@ def build_inverse_sweep(
         raise ValueError("sweep frequencies must be positive, ordered and below Nyquist")
     if normalization not in {"unit_peak", "none"}:
         raise ValueError("normalization must be 'unit_peak' or 'none'")
-    duration = len(x) / sample_rate
     log_ratio = np.log(end_hz / start_hz)
     envelope = np.exp(-np.arange(len(x), dtype=np.float64) * log_ratio / len(x))
     inverse = x[::-1] * envelope
     if normalization == "unit_peak":
         correlation = _fft_full_convolution(x, inverse)
-        peak = float(np.max(np.abs(correlation)))
+        # Normalize at the linear autocorrelation peak, not an earlier harmonic.
+        peak = float(abs(correlation[len(x) - 1]))
         if not np.isfinite(peak) or peak <= 1e-15:
             raise ArithmeticError("inverse sweep normalization failed")
         inverse /= peak
