@@ -181,6 +181,7 @@ def test_optimizer_rejects_an_emitter_with_too_few_overlap_bins():
     active = np.zeros(responses.shape, dtype=bool)
     active[1, :] = True
     active[0, :2] = True
+    active[2, 2:5] = True
     with pytest.raises(ValueError, match="at least three usable bins"):
         optimize_system_alignment(
             frequencies, responses, active_masks=active,
