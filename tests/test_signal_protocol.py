@@ -1335,3 +1335,31 @@ def test_capture_sample_rate_must_cover_the_requested_sweep_nyquist_band():
     ))
     with pytest.raises(ValueError, match="Nyquist"):
         analyze_capture(np.zeros(10_000), protocol, capture_sample_rate=32_000)
+
+
+
+def test_capture_sample_rate_must_also_cover_the_timing_marker_band():
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=48_000,
+        sweep_duration_s=1.0,
+        sweep_start_hz=100.0,
+        sweep_end_hz=3_000.0,
+        marker_start_hz=3_600.0,
+        marker_end_hz=5_000.0,
+        marker_gap_s=0.1,
+    ))
+    with pytest.raises(ValueError, match="timing-marker"):
+        analyze_capture(np.zeros(10_000), protocol, capture_sample_rate=8_000)
+
+
+@pytest.mark.parametrize("capture_rate", [True, 7_999, 48_000.0])
+def test_capture_sample_rate_argument_rejects_non_integer_or_out_of_range(capture_rate):
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=48_000,
+        sweep_duration_s=1.0,
+        sweep_start_hz=100.0,
+        sweep_end_hz=18_000.0,
+        marker_gap_s=0.1,
+    ))
+    with pytest.raises(ValueError, match="capture_sample_rate"):
+        analyze_capture(np.zeros(10_000), protocol, capture_sample_rate=capture_rate)
