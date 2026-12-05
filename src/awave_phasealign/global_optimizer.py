@@ -23,6 +23,8 @@ A10D_PHASE_STATES_DEG.setflags(write=False)
 @dataclass(frozen=True)
 class EmitterAlignment:
     channel_group: tuple[int, ...]
+    overlap_bin_count: int
+    optimized: bool
     relative_delay_ms: float
     delay_ms: float
     phase_rotation_deg: int
@@ -149,6 +151,13 @@ def optimize_system_alignment(
     reference_overlap = usable & active_response[A10D_REFERENCE_EMITTER_INDEX]
     if np.count_nonzero(reference_overlap) < 3:
         raise ValueError("right CDT reference must overlap at least three usable bins")
+    emitter_overlap_counts = np.count_nonzero(active_response[:, usable], axis=1)
+    insufficient = [
+        index for index, count in enumerate(emitter_overlap_counts)
+        if index != A10D_REFERENCE_EMITTER_INDEX and 0 < count < 3
+    ]
+    if insufficient:
+        raise ValueError("each emitter included in an overlap must have at least three usable bins")
 
     f = f[usable]
     h = h[:, usable]
@@ -181,7 +190,7 @@ def optimize_system_alignment(
         for emitter_index in range(7):
             if emitter_index == A10D_REFERENCE_EMITTER_INDEX:
                 continue
-            if not np.any(active_response[emitter_index, usable]):
+            if emitter_overlap_counts[emitter_index] == 0:
                 continue
 
             base = total_sum - contributions[emitter_index]
@@ -248,8 +257,11 @@ def optimize_system_alignment(
         else:
             polarity = False
             phase_rotation = net_phase
+        overlap_count = int(emitter_overlap_counts[index])
         settings.append(EmitterAlignment(
             channel_group=channel_group,
+            overlap_bin_count=overlap_count,
+            optimized=(overlap_count >= 3),
             relative_delay_ms=float(relative_delays[index]),
             delay_ms=float(actual_delays[index]),
             phase_rotation_deg=phase_rotation,
