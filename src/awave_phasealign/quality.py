@@ -141,3 +141,108 @@ def assess_repeatability(
         accepted=not reasons,
         reasons=tuple(reasons),
     )
+
+
+@dataclass(frozen=True)
+class SweepSnrReport:
+    snr_db: float
+    signal_rms: float
+    noise_rms: float
+    signal_sample_count: int
+    noise_sample_count: int
+    accepted: bool
+    reasons: tuple[str, ...]
+
+
+def assess_broadband_sweep_snr(
+    recording: np.ndarray,
+    protocol,
+    sweep_start_sample: float,
+    deconvolution,
+    *,
+    min_snr_db: float = 20.0,
+    guard_s: float = 0.025,
+    tail_guard_s: float = 0.050,
+    min_quiet_window_s: float = 0.050,
+) -> SweepSnrReport:
+    """Estimate broadband sweep SNR using the quiet gaps around the sweep.
+
+    The signal window is shifted by the measured direct-response delay. Noise
+    is estimated from the pre-sweep and post-sweep quiet gaps, excluding guards
+    around the reference markers and sweep tail. This is a conservative
+    broadband diagnostic only; it is not a frequency-dependent SNR or THD
+    measurement and must not be treated as the final full-band quality gate.
+    """
+    x = np.asarray(recording, dtype=np.float64)
+    if x.ndim != 1 or len(x) == 0 or not np.all(np.isfinite(x)):
+        raise ValueError("recording must be a non-empty finite mono signal")
+    if not np.isfinite(sweep_start_sample) or sweep_start_sample < 0:
+        raise ValueError("sweep_start_sample must be finite and non-negative")
+    if not np.isfinite(min_snr_db):
+        raise ValueError("min_snr_db must be finite")
+    if (not np.isfinite(guard_s) or guard_s < 0
+            or not np.isfinite(tail_guard_s) or tail_guard_s < 0
+            or not np.isfinite(min_quiet_window_s) or min_quiet_window_s <= 0):
+        raise ValueError("guard and quiet-window durations are invalid")
+    sample_rate = int(protocol.sample_rate)
+    sweep_length = int(protocol.sweep_length_samples)
+    gap_samples = int(protocol.sweep_start_sample - protocol.marker_1_sample
+                      - protocol.marker_length_samples)
+    if sample_rate <= 0 or sweep_length <= 0 or gap_samples <= 0:
+        raise ValueError("protocol timing metadata is invalid")
+
+    measured_delay = (
+        float(deconvolution.detected_peak_sample)
+        - float(deconvolution.expected_linear_peak_sample)
+    )
+    signal_start = int(round(sweep_start_sample + measured_delay))
+    signal_end = signal_start + sweep_length
+    if signal_start < 0 or signal_end > len(x):
+        raise ValueError("recording does not contain the full delayed sweep response")
+    signal_segment = x[signal_start:signal_end]
+    signal_power = float(np.mean(signal_segment * signal_segment))
+
+    guard = int(round(guard_s * sample_rate))
+    tail_guard = int(round(tail_guard_s * sample_rate))
+    min_quiet = int(round(min_quiet_window_s * sample_rate))
+    sweep_start = int(round(sweep_start_sample))
+    pre_start = max(0, sweep_start - gap_samples + guard)
+    pre_end = max(0, sweep_start - guard)
+    post_start = max(0, signal_end + tail_guard)
+    post_end = min(len(x), sweep_start + sweep_length + gap_samples - guard)
+
+    quiet_parts = []
+    if pre_end - pre_start >= min_quiet:
+        quiet_parts.append(x[pre_start:pre_end])
+    if post_end - post_start >= min_quiet:
+        quiet_parts.append(x[post_start:post_end])
+    if not quiet_parts:
+        return SweepSnrReport(
+            snr_db=float("-inf"), signal_rms=float(np.sqrt(signal_power)),
+            noise_rms=float("nan"), signal_sample_count=len(signal_segment),
+            noise_sample_count=0, accepted=False,
+            reasons=("insufficient quiet audio before/after sweep to estimate noise",),
+        )
+
+    noise_segment = np.concatenate(quiet_parts)
+    noise_power = float(np.mean(noise_segment * noise_segment))
+    signal_rms = float(np.sqrt(max(signal_power, 0.0)))
+    noise_rms = float(np.sqrt(max(noise_power, 0.0)))
+    if noise_power <= 1e-30:
+        snr_db = float("inf") if signal_power > 1e-30 else float("-inf")
+    else:
+        net_signal_power = max(signal_power - noise_power, 0.0)
+        snr_db = 10.0 * np.log10(max(net_signal_power, 1e-30) / noise_power)
+
+    reasons = []
+    if snr_db < min_snr_db:
+        reasons.append("broadband sweep SNR is below the configured minimum")
+    return SweepSnrReport(
+        snr_db=float(snr_db),
+        signal_rms=signal_rms,
+        noise_rms=noise_rms,
+        signal_sample_count=len(signal_segment),
+        noise_sample_count=len(noise_segment),
+        accepted=not reasons,
+        reasons=tuple(reasons),
+    )
