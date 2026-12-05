@@ -92,3 +92,86 @@ def test_calibration_result_requires_boolean():
     workflow.confirm_routing()
     with pytest.raises(ValueError):
         workflow.level_calibration_finished(1)
+
+
+def test_workflow_requires_repeatability_acceptance_before_recommendation():
+    workflow = _ready_for_capture()
+    for repeat_index in range(workflow.required_repeats):
+        if repeat_index:
+            workflow.start_repeat_measurement()
+        workflow.capture_finished()
+        workflow.quality_result(True)
+        workflow.analysis_finished(True)
+    assert workflow.state is MeasurementState.REPEATABILITY_CHECK
+    with pytest.raises(RuntimeError):
+        workflow.recommendation_presented()
+    workflow.repeatability_result(False)
+    assert workflow.state is MeasurementState.RETRY
+    assert workflow.completed_repeats == workflow.required_repeats
+
+
+def test_workflow_recommendation_requires_repeatability_and_manual_step():
+    workflow = _ready_for_capture()
+    for repeat_index in range(workflow.required_repeats):
+        if repeat_index:
+            workflow.start_repeat_measurement()
+        workflow.capture_finished()
+        workflow.quality_result(True)
+        workflow.analysis_finished(True)
+    workflow.repeatability_result(True)
+    assert workflow.state is MeasurementState.RECOMMENDATION
+    workflow.recommendation_presented()
+    assert workflow.state is MeasurementState.WAIT_MANUAL_DSP_EDIT
+    assert not workflow.recommendation_confirmed
+    workflow.confirm_manual_dsp_edit()
+    assert workflow.state is MeasurementState.VERIFY_MEASUREMENT
+    assert workflow.recommendation_confirmed
+    workflow.verification_result(True)
+    assert workflow.state is MeasurementState.COMPLETE
+    assert workflow.verification_passed
+
+
+@pytest.mark.parametrize(
+    ("method_name", "setup"),
+    [
+        ("quality_result", lambda: _workflow_in_quality_check()),
+        ("analysis_finished", lambda: _workflow_in_analysis()),
+        ("repeatability_result", lambda: _workflow_in_repeatability_check()),
+        ("verification_result", lambda: _workflow_in_verification()),
+    ],
+)
+def test_workflow_decision_methods_reject_non_boolean_values(method_name, setup):
+    workflow = setup()
+    with pytest.raises(ValueError, match="boolean"):
+        getattr(workflow, method_name)(1)
+
+
+def _workflow_in_quality_check():
+    workflow = _ready_for_capture()
+    workflow.capture_finished()
+    return workflow
+
+
+def _workflow_in_analysis():
+    workflow = _workflow_in_quality_check()
+    workflow.quality_result(True)
+    return workflow
+
+
+def _workflow_in_repeatability_check():
+    workflow = _workflow_in_analysis()
+    for repeat_index in range(workflow.required_repeats):
+        if repeat_index:
+            workflow.start_repeat_measurement()
+            workflow.capture_finished()
+            workflow.quality_result(True)
+        workflow.analysis_finished(True)
+    return workflow
+
+
+def _workflow_in_verification():
+    workflow = _workflow_in_repeatability_check()
+    workflow.repeatability_result(True)
+    workflow.recommendation_presented()
+    workflow.confirm_manual_dsp_edit()
+    return workflow
