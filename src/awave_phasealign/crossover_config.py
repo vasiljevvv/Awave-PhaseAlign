@@ -104,8 +104,24 @@ def acoustic_crossover_fingerprint(
 ) -> str:
     """Stable SHA-256 identity for the exact acoustic-boundary configuration."""
     validated = validate_system_acoustic_crossovers(crossovers)
+    def branch_payload(branch: AcousticCrossoverBranch) -> dict[str, object]:
+        return {
+            "present": branch.present,
+            "frequency_hz": None if branch.frequency_hz is None else float(branch.frequency_hz),
+            "response_type": branch.response_type,
+            "slope_db_oct": None if branch.slope_db_oct is None else float(branch.slope_db_oct),
+        }
+
+    canonical = [
+        {
+            "channel_group": list(item.channel_group),
+            "hpf": branch_payload(item.hpf),
+            "lpf": branch_payload(item.lpf),
+        }
+        for item in validated
+    ]
     payload = json.dumps(
-        [asdict(item) for item in validated],
+        canonical,
         sort_keys=True,
         separators=(",", ":"),
         allow_nan=False,
