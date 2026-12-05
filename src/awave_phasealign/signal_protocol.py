@@ -790,9 +790,18 @@ def analyze_capture(
     corrected = resample_to_playback_clock(
         raw, clock.capture_samples_per_playback_sample
     )
+    # Re-detect the first marker after clock correction. This removes the
+    # matched-filter bias caused by correlating a playback-clock template
+    # against a capture-clock waveform whose time scale is slightly different.
+    corrected_detections = detect_two_markers(
+        corrected,
+        marker_template,
+        expected_separation_samples=protocol.marker_separation_samples,
+        expected_first_marker_sample=protocol.marker_1_sample,
+        first_marker_search_radius_samples=first_marker_search_radius_samples,
+    )
     sweep_start = estimate_sweep_start_sample(
-        detections[0], protocol,
-        clock_ratio=clock.capture_samples_per_playback_sample,
+        corrected_detections[0], protocol, clock_ratio=1.0
     )
     sweep_length = protocol.sweep_length_samples
     sweep_channel_index = 0 if protocol.sweep_channel == "left" else 1
