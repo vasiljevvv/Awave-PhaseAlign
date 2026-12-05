@@ -215,17 +215,27 @@ def test_measurement_session_rejects_boolean_as_physical_channel_number():
         )
 
 
-def test_system_optimizer_rejects_missing_shared_system_context():
+def test_system_optimizer_does_not_require_legacy_fingerprint_when_full_context_exists():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    sessions[2]._system_context_fingerprint = None
+
+    result = optimize_measured_system(
+        sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+    )
+    assert len(result.emitters) == 7
+
+
+def test_system_optimizer_rejects_session_without_full_context():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
     sessions[2] = MeasurementSession(
-        "missing_system_context", context_fingerprint="emitter-route-missing",
-        system_context_fingerprint=None,
-        summation_context=_summation_context(frequencies),
+        "missing_full_context", context_fingerprint="emitter-route-missing",
+        system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[2],
     )
 
-    with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
+    with pytest.raises(ValueError, match="complete SummationMeasurementContext"):
         optimize_measured_system(
             sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
