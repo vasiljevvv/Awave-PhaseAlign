@@ -363,6 +363,7 @@ def test_workflow_requires_manual_confirmation_and_never_auto_applies_dsp():
     w.routing_prepared()
     assert w.state is MeasurementState.WAIT_ROUTING_CONFIRMATION
     w.confirm_routing()
+    w.level_calibration_finished(True)
     w.capture_finished()
     w.quality_result(True)
     w.analysis_finished(True)
@@ -387,6 +388,7 @@ def test_workflow_retry_requires_new_manual_routing_confirmation():
     w = MeasurementWorkflow("left_midbass")
     w.routing_prepared()
     w.confirm_routing()
+    w.level_calibration_finished(True)
     w.capture_finished()
     w.quality_result(False)
     assert w.state is MeasurementState.RETRY
@@ -400,6 +402,7 @@ def test_workflow_repeatability_failure_blocks_recommendation():
     w = MeasurementWorkflow("left_midbass", required_repeats=2)
     w.routing_prepared()
     w.confirm_routing()
+    w.level_calibration_finished(True)
     w.capture_finished()
     w.quality_result(True)
     w.analysis_finished(True)
