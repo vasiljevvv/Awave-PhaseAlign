@@ -71,6 +71,7 @@ def test_system_calibrates_reference_marker_once_and_each_physical_emitter_separ
         confirm_marker_routing=lambda: calls.append(("confirm_marker",)) or True,
         confirm_sweep_routing=confirm_sweep,
         marker_context_fingerprint="usb-mic|dac|48k|right-cdt-marker",
+        summation_context=_context("usb-mic|dac|48k|right-cdt-marker"),
         emitters=emitters,
     )
     assert result.accepted
@@ -114,6 +115,7 @@ def test_unconfirmed_emitter_stops_before_its_probe_and_remaining_emitters():
         confirm_marker_routing=lambda: True,
         confirm_sweep_routing=confirm,
         marker_context_fingerprint="marker-context",
+        summation_context=_context(),
         emitters=targets,
     )
     assert not result.accepted
@@ -150,6 +152,7 @@ def test_sweep_failure_is_reported_for_the_specific_emitter():
         confirm_marker_routing=lambda: True,
         confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
+        summation_context=_context(),
         emitters=[_target("cdt-left", (1,)), _target("subwoofer", (7, 8))],
     )
     assert not result.accepted
@@ -163,6 +166,7 @@ def test_duplicate_ids_and_channel_collisions_are_rejected():
         marker_probe=_report, sweep_probe=lambda target, level: _report(level),
         confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
+        summation_context=_context(),
     )
     with pytest.raises(ValueError, match="unique"):
         calibrate_system_levels(**common, emitters=[_target("same", (1,)), _target("same", (2,))])
@@ -222,7 +226,7 @@ def test_routing_confirmation_callback_must_return_boolean():
         calibrate_system_levels(
             marker_probe=_report, sweep_probe=lambda target, level: _report(level),
             confirm_marker_routing=lambda: 1, confirm_sweep_routing=_confirm_all,
-            marker_context_fingerprint="marker-context", emitters=[_target("cdt-left", (1,))],
+            marker_context_fingerprint="marker-context", summation_context=_context(), emitters=[_target("cdt-left", (1,))],
         )
 
 
