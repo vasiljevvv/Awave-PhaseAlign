@@ -62,7 +62,7 @@ def test_four_emitter_group_uses_measured_contribution_balance():
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
         emitter_indices=(0, 1, 2, 3), individual_context=_contexts(), group_context=_contexts(),
-            individual_context=_contexts(), group_context=_contexts(),
+
     )
 
     assert result.status == "available"
@@ -79,7 +79,7 @@ def test_complex_cancellation_is_reported_without_undefined_phase_error():
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
         emitter_indices=(2, 3), individual_context=_contexts(), group_context=_contexts(),
-            individual_context=_contexts(), group_context=_contexts(),
+
     )
 
     assert result.status == "available"
