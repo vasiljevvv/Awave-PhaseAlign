@@ -173,6 +173,11 @@ def test_playback_is_sample_exact_and_reports_dac_time_and_underflow():
     assert np.array_equal(out2[1], np.zeros(2, dtype=np.float32))
     assert session.diagnostics.output_underflows == 1
     assert session.diagnostics.first_output_dac_time_s == 7.25
+    assert session.diagnostics.frames_submitted == 3
+    assert session.diagnostics.total_frames == 3
+    assert session.diagnostics.completed
+    fake.last_output_stream.active = False
+    session.wait(timeout=0.1)
     session.close()
 
 
@@ -189,3 +194,17 @@ def test_audio_format_rejects_invalid_channel_count_and_dtype():
         AudioFormat(48_000, 3).validate(max_channels=2)
     with pytest.raises(ValueError):
         AudioFormat(48_000, 1, dtype="int16").validate(max_channels=2)
+
+
+
+def test_playback_wait_rejects_early_stop_instead_of_reporting_success():
+    backend, fake = _backend()
+    speaker = backend.list_devices()[1]
+    session = backend.open_output(
+        speaker, AudioFormat(48_000, 2), np.ones((8, 2), dtype=np.float32) * 0.1
+    )
+    session.start()
+    session.stop()
+    with pytest.raises(AudioBackendError, match="before the complete signal"):
+        session.wait(timeout=0.1)
+    session.close()
