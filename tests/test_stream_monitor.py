@@ -11,7 +11,7 @@ from awave_phasealign.stream_monitor import (
 
 def _block(adc_time, callback_time, samples=None, *, overflow=False):
     if samples is None:
-        samples = np.zeros((4, 1), dtype=np.float32)
+        samples = np.full((4, 1), 0.1, dtype=np.float32)
     return AudioBlock(
         samples=np.asarray(samples, dtype=np.float32),
         adc_time_s=adc_time,
@@ -166,7 +166,7 @@ def test_rejects_playback_without_a_valid_dac_timestamp():
 
 def test_rejects_all_zero_capture():
     monitor = CaptureStreamMonitor(StreamMonitorConfig(sample_rate=48_000))
-    monitor.add_block(_block(1.0, 2.0))
+    monitor.add_block(_block(1.0, 2.0, np.zeros((4, 1), dtype=np.float32)))
     report = monitor.finalize(_capture())
     assert not report.accepted
     assert any("no measurable digital signal" in reason for reason in report.reasons)
