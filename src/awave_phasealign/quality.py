@@ -39,9 +39,11 @@ def assess_repeatability(
     """Compare repeated complex FRFs on their common valid frequency grid.
 
     The report uses the 95th percentile of magnitude and circular phase
-    dispersion, plus the 5th percentile of phase-vector consistency. Bins
-    more than min_relative_magnitude_db below the strongest common response
-    bin are excluded because phase is ill-conditioned near deep nulls.
+    dispersion, the maximum per-bin phase dispersion, and the 5th percentile
+    of phase-vector consistency. Bins more than min_relative_magnitude_db
+    below the strongest common response bin are excluded because phase is
+    ill-conditioned near deep nulls. The maximum is intended to expose narrow
+    localized instability that a global percentile can hide.
 
     This is a repeatability gate, not classical magnitude-squared coherence.
     It does not replace a noise/SNR or nonlinear-distortion assessment.
