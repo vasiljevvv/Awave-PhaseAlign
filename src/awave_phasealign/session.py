@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 from .level_calibration import LevelCalibrationResult
 from .quality import MeasurementSeries, RepeatabilityReport
@@ -71,8 +72,21 @@ class MeasurementSession:
             raise TypeError("result must be a LevelCalibrationResult")
         if result.context_fingerprint != self._context_fingerprint:
             raise ValueError("level calibration context does not match the measurement session")
-        if result.accepted and result.selected_level_dbfs is None:
-            raise ValueError("accepted level calibration must contain a selected digital level")
+        if result.accepted:
+            if (result.selected_level_dbfs is None
+                    or not math.isfinite(result.selected_level_dbfs)
+                    or result.selected_level_dbfs > 0):
+                raise ValueError("accepted level calibration must contain a finite non-positive digital level")
+            if not result.reports or result.reasons:
+                raise ValueError("accepted level calibration must contain probe evidence and no failure reasons")
+            last_report = result.reports[-1]
+            last_report.validate()
+            if not math.isclose(
+                last_report.playback_level_dbfs,
+                result.selected_level_dbfs,
+                abs_tol=1e-6,
+            ):
+                raise ValueError("selected level does not match the final calibration probe")
         self._workflow.level_calibration_finished(result.accepted)
 
     def start_repeat_measurement(self) -> None:
