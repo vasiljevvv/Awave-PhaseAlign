@@ -451,6 +451,7 @@ def test_end_to_end_measurement_accepts_target_arriving_before_reference():
     )
     result = analyze_capture(capture, protocol)
     assert result.quality_report.accepted
+    assert abs(result.clock_estimate.drift_ppm - 250.0) < 3.0
     assert result.frf is not None
     measured_relative_delay = (
         result.deconvolution.detected_peak_sample
@@ -458,3 +459,36 @@ def test_end_to_end_measurement_accepts_target_arriving_before_reference():
     ) / sample_rate
     expected_relative_delay = 0.010 - 0.055
     assert abs(measured_relative_delay - expected_relative_delay) < 2.0 / sample_rate
+
+
+def test_complex_frf_survives_stronger_late_reflection_than_direct_path():
+    """A later, stronger reflection may be the extraction anchor; phase must remain absolute."""
+    sample_rate = 48_000
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate,
+        sweep_duration_s=1.5,
+        marker_gap_s=0.1,
+        sweep_start_hz=30.0,
+        sweep_end_hz=18_000.0,
+    ))
+    reference_ir = np.zeros(4096)
+    reference_ir[round(0.055 * sample_rate)] = 1.0
+    target_ir = np.zeros(4096)
+    target_ir[round(0.010 * sample_rate)] = 0.4
+    target_ir[round(0.013 * sample_rate)] = 1.0
+    recorded = (
+        np.convolve(protocol.stereo[:, 1], reference_ir)
+        + np.convolve(protocol.stereo[:, 0], target_ir)
+    )
+    recorded = np.pad(recorded, (211, 2000))
+    result = analyze_capture(recorded, protocol, window_alpha=0.0)
+    assert result.frf is not None
+    frequencies = result.frf.frequencies_hz
+    expected = (
+        0.4 * np.exp(-2j * np.pi * frequencies * 0.010)
+        + np.exp(-2j * np.pi * frequencies * 0.013)
+    )
+    valid = result.frf.valid_bins & (frequencies >= 100) & (frequencies <= 15_000)
+    useful = valid & (np.abs(expected) > 0.1)
+    relative_error = np.abs(result.frf.transfer[useful] - expected[useful]) / np.abs(expected[useful])
+    assert np.max(relative_error) < 0.03
