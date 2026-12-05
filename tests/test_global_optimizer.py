@@ -31,6 +31,8 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
         delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
     )
     assert tuple(item.channel_group for item in result.emitters) == A10D_EMITTER_CHANNEL_GROUPS
+    assert all(item.optimized for item in result.emitters)
+    assert all(item.overlap_bin_count == 100 for item in result.emitters)
     assert np.allclose(
         [item.relative_delay_ms for item in result.emitters],
         expected_delays,
@@ -70,6 +72,9 @@ def test_optimizer_uses_only_bins_with_two_or_more_active_emitters():
     )
     assert result.overlap_bin_count == 20
     assert result.score == pytest.approx(1.0)
+    assert result.emitters[0].optimized
+    assert result.emitters[2].optimized
+    assert all(not result.emitters[index].optimized for index in (3, 4, 5, 6))
 
 
 def test_optimizer_accepts_nan_coherence_only_outside_active_masks():
@@ -165,5 +170,19 @@ def test_optimizer_rejects_malformed_active_masks(active_masks):
     with pytest.raises(ValueError, match="active_masks"):
         optimize_system_alignment(
             frequencies, responses, active_masks=active_masks,
+            delay_candidates_ms=np.array([0.0]),
+        )
+
+
+
+def test_optimizer_rejects_an_emitter_with_too_few_overlap_bins():
+    frequencies = np.linspace(100.0, 1_000.0, 20)
+    responses = np.ones((7, len(frequencies)), dtype=np.complex128)
+    active = np.zeros(responses.shape, dtype=bool)
+    active[1, :] = True
+    active[0, :2] = True
+    with pytest.raises(ValueError, match="at least three usable bins"):
+        optimize_system_alignment(
+            frequencies, responses, active_masks=active,
             delay_candidates_ms=np.array([0.0]),
         )
