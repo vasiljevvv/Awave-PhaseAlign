@@ -124,7 +124,7 @@ def make_ready_session():
     return session
 
 
-def make_protocol():
+def make_protocol(sweep_channel="left"):
     return build_protocol(ProtocolConfig(
         sample_rate=16_000,
         pre_roll_s=0.05,
@@ -137,7 +137,7 @@ def make_protocol():
         marker_start_hz=3_000.0,
         marker_end_hz=3_500.0,
         sweep_level=10 ** (-36.0 / 20.0),
-    ))
+    ), sweep_channel=sweep_channel)
 
 
 def test_pipeline_starts_capture_before_playback_and_scales_native_capture_frames():
@@ -211,6 +211,25 @@ def test_pipeline_moves_session_to_retry_when_input_stream_cannot_open():
     backend.open_input = fail_open_input
     session = make_ready_session()
     with pytest.raises(CapturePipelineError, match="device disappeared"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+    assert session.state is MeasurementState.RETRY
+
+
+def test_right_reference_sweep_level_check_excludes_markers_on_same_channel():
+    protocol = make_protocol(sweep_channel="right")
+    backend = FakeBackend(capture_rate=16_000)
+    backend.protocol = protocol
+    session = make_ready_session()
+    with pytest.raises(CapturePipelineError, match="integrity checks rejected"):
         execute_protocol_capture(
             backend,
             input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
