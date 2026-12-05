@@ -23,7 +23,7 @@ def test_system_requires_exactly_seven_physical_acoustic_records():
 def test_system_records_must_follow_physical_a10d_order():
     records = _system()
     records[0], records[1] = records[1], records[0]
-    with pytest.raises(ValueError, match="physical channel order"):
+    with pytest.raises(ValueError, match="follow A10D groups"):
         validate_system_acoustic_crossovers(records)
 
 
