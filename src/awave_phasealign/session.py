@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
+from .global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from .level_calibration import LevelCalibrationResult
 from .quality import MeasurementSeries, RepeatabilityReport
 from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse
@@ -33,6 +34,7 @@ class MeasurementSession:
         self, speaker_id: str, *, context_fingerprint: str,
         required_repeats: int = 3,
         system_context_fingerprint: str | None = None,
+        channel_group: tuple[int, ...] | None = None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
@@ -40,8 +42,15 @@ class MeasurementSession:
                 and (not isinstance(system_context_fingerprint, str)
                      or not system_context_fingerprint.strip())):
             raise ValueError("system_context_fingerprint must be a non-empty string when supplied")
+        if channel_group is not None:
+            if (not isinstance(channel_group, tuple)
+                    or channel_group not in A10D_EMITTER_CHANNEL_GROUPS):
+                raise ValueError(
+                    "channel_group must be one A10D physical group: (1,) through (6,) or (7, 8)"
+                )
         self._context_fingerprint = context_fingerprint
         self._system_context_fingerprint = system_context_fingerprint
+        self._channel_group = channel_group
         self._workflow = MeasurementWorkflow(
             speaker_id, required_repeats=required_repeats
         )
@@ -68,6 +77,11 @@ class MeasurementSession:
     def system_context_fingerprint(self) -> str | None:
         """Shared vehicle, microphone, reference-path and DSP context for cross-emitter alignment."""
         return self._system_context_fingerprint
+
+    @property
+    def channel_group(self) -> tuple[int, ...] | None:
+        """Physical A10D output group measured by this session, if assigned."""
+        return self._channel_group
 
     @property
     def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
