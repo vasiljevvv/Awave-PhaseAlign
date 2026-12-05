@@ -1,10 +1,24 @@
 import pytest
 
 from awave_phasealign.level_calibration import LevelProbeReport
+from awave_phasealign.summation_context import SummationMeasurementContext
 from awave_phasealign.system_level_calibration import (
     EmitterLevelTarget, calibrate_system_levels,
 )
 
+
+def _context(marker_reference="marker-context", marker_level=-36.0):
+    return SummationMeasurementContext(
+        system_context_fingerprint="system-v1",
+        microphone_position_fingerprint="mic-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        timebase_reference_fingerprint="dual-marker-v1",
+        dsp_state_fingerprint="dsp-v1",
+        playback_level_reference_fingerprint=marker_reference,
+        playback_level_dbfs=marker_level,
+        signal_chain_fingerprint="signal-chain-v1",
+        frequency_grid_fingerprint="grid-v1",
+    )
 
 def _report(level, peak=-18.0, snr=30.0, clipping=0.0, stable=True):
     return LevelProbeReport(
@@ -79,6 +93,7 @@ def test_unconfirmed_marker_route_fails_closed_before_any_probe():
         confirm_marker_routing=lambda: False,
         confirm_sweep_routing=_confirm_all,
         marker_context_fingerprint="marker-context",
+        summation_context=_context(),
         emitters=[_target("cdt-left", (1,))],
     )
     assert not result.accepted
@@ -170,9 +185,9 @@ def test_empty_emitters_and_empty_context_are_rejected():
         confirm_marker_routing=lambda: True, confirm_sweep_routing=_confirm_all,
     )
     with pytest.raises(ValueError):
-        calibrate_system_levels(**common, marker_context_fingerprint="marker", emitters=[])
+        calibrate_system_levels(**common, marker_context_fingerprint="marker", summation_context=_context("marker"), emitters=[])
     with pytest.raises(ValueError):
-        calibrate_system_levels(**common, marker_context_fingerprint=" ", emitters=[_target("cdt-left", (1,))])
+        calibrate_system_levels(**common, marker_context_fingerprint=" ", summation_context=_context(), emitters=[_target("cdt-left", (1,))])
 
 
 def test_each_emitter_uses_its_own_context_fingerprint():
@@ -217,3 +232,32 @@ def test_distinct_speakers_cannot_be_misdeclared_as_one_multi_channel_emitter():
         _target("both-cdt", (1, 2)).validate()
     with pytest.raises(ValueError, match="physical output channel"):
         _target("midbass-pair", (3, 4)).validate()
+
+
+def test_marker_level_must_match_shared_summation_context():
+    result = calibrate_system_levels(
+        marker_probe=_report,
+        sweep_probe=lambda target, level: _report(level),
+        confirm_marker_routing=lambda: True,
+        confirm_sweep_routing=_confirm_all,
+        marker_context_fingerprint="marker-context",
+        summation_context=_context(marker_level=-30.0),
+        emitters=[_target("cdt-left", (1,))],
+    )
+    assert not result.accepted
+    assert result.marker is not None and result.marker.accepted
+    assert not result.sweep_results
+    assert "differs from shared summation context" in result.reasons[0]
+
+
+def test_marker_calibration_reference_identity_must_match_shared_context():
+    with pytest.raises(ValueError, match="playback-level reference fingerprint"):
+        calibrate_system_levels(
+            marker_probe=_report,
+            sweep_probe=lambda target, level: _report(level),
+            confirm_marker_routing=lambda: True,
+            confirm_sweep_routing=_confirm_all,
+            marker_context_fingerprint="wrong-marker-context",
+            summation_context=_context(),
+            emitters=[_target("cdt-left", (1,))],
+        )
