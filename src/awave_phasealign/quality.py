@@ -351,3 +351,182 @@ def assess_ir_tail(
         post_peak_energy=energy,
         post_peak_sample_count=len(post_peak),
     )
+
+
+@dataclass(frozen=True)
+class FrequencyBandSnr:
+    low_hz: float
+    high_hz: float
+    snr_db: float
+    signal_power: float
+    noise_power: float
+    accepted: bool
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class FrequencyDependentSnrReport:
+    bands: tuple[FrequencyBandSnr, ...]
+    accepted: bool
+    min_snr_db: float
+    reasons: tuple[str, ...]
+
+
+def _one_sided_periodogram(
+    samples: np.ndarray,
+    sample_rate: int,
+    fft_length: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return a Hann-windowed one-sided PSD in signal-units squared per Hz."""
+    x = np.asarray(samples, dtype=np.float64)
+    if x.ndim != 1 or len(x) < 8 or not np.all(np.isfinite(x)):
+        raise ValueError("periodogram input must be a finite vector of at least 8 samples")
+    if fft_length < len(x):
+        raise ValueError("periodogram FFT length cannot be shorter than its input")
+    window = np.hanning(len(x))
+    window_power = float(np.dot(window, window))
+    if window_power <= 0:
+        raise ValueError("periodogram window has negligible energy")
+    spectrum = np.fft.rfft(x * window, n=fft_length)
+    psd = np.abs(spectrum) ** 2 / (float(sample_rate) * window_power)
+    if fft_length % 2 == 0:
+        psd[1:-1] *= 2.0
+    else:
+        psd[1:] *= 2.0
+    frequencies = np.fft.rfftfreq(fft_length, d=1.0 / sample_rate)
+    return frequencies, psd
+
+
+def assess_frequency_dependent_snr(
+    recording: np.ndarray,
+    protocol: ProtocolSignal,
+    sweep_start_sample: float,
+    deconvolution: SweepDeconvolution,
+    *,
+    bands_hz: Sequence[tuple[float, float]] | None = None,
+    min_snr_db: float = 15.0,
+    guard_s: float = 0.025,
+    tail_guard_s: float = 0.050,
+) -> FrequencyDependentSnrReport:
+    """Estimate sweep SNR in broad frequency bands using quiet gaps as noise.
+
+    Each band's signal PSD is estimated over the complete delayed sweep response.
+    Noise PSD is estimated independently from usable pre/post quiet windows.
+    Bands too narrow for the available quiet-window duration are rejected rather
+    than assigned a misleading zero-padded frequency resolution.
+
+    This is a band-integrated diagnostic, not per-bin coherence or a THD test.
+    """
+    x = np.asarray(recording, dtype=np.float64)
+    if x.ndim != 1 or len(x) == 0 or not np.all(np.isfinite(x)):
+        raise ValueError("recording must be a non-empty finite mono signal")
+    if not np.isfinite(sweep_start_sample) or sweep_start_sample < 0:
+        raise ValueError("sweep_start_sample must be finite and non-negative")
+    if not np.isfinite(min_snr_db):
+        raise ValueError("min_snr_db must be finite")
+    if (not np.isfinite(guard_s) or guard_s < 0
+            or not np.isfinite(tail_guard_s) or tail_guard_s < 0):
+        raise ValueError("guard durations must be finite and non-negative")
+
+    if bands_hz is None:
+        edges = [20.0]
+        while edges[-1] < min(20_000.0, protocol.sample_rate / 2):
+            edges.append(min(edges[-1] * 2.0, 20_000.0, protocol.sample_rate / 2))
+        bands = tuple((edges[i], edges[i + 1]) for i in range(len(edges) - 1))
+    else:
+        bands = tuple((float(low), float(high)) for low, high in bands_hz)
+    if not bands:
+        raise ValueError("at least one frequency band is required")
+    previous_high = 0.0
+    for low, high in bands:
+        if (not np.isfinite(low) or not np.isfinite(high)
+                or low <= 0 or high <= low or low < previous_high
+                or high >= protocol.sample_rate / 2):
+            raise ValueError("frequency bands must be finite, ordered, non-overlapping and below Nyquist")
+        previous_high = high
+
+    fs = int(protocol.sample_rate)
+    sweep_length = int(protocol.sweep_length_samples)
+    pre_gap_samples = int(
+        protocol.sweep_start_sample - protocol.marker_1_sample
+        - protocol.marker_length_samples
+    )
+    post_gap_samples = int(protocol.marker_post_gap_samples)
+    measured_delay = (
+        float(deconvolution.detected_peak_sample)
+        - float(deconvolution.expected_linear_peak_sample)
+    )
+    signal_start = int(round(sweep_start_sample + measured_delay))
+    signal_end = signal_start + sweep_length
+    if signal_start < 0 or signal_end > len(x):
+        raise ValueError("recording does not contain the full delayed sweep response")
+    guard = int(round(guard_s * fs))
+    tail_guard = int(round(tail_guard_s * fs))
+    sweep_start = int(round(sweep_start_sample))
+    pre_start = max(0, sweep_start - pre_gap_samples + guard)
+    pre_end = max(0, sweep_start - guard)
+    post_start = max(0, signal_end + tail_guard)
+    post_end = min(len(x), sweep_start + sweep_length + post_gap_samples - guard)
+    quiet = [
+        x[a:b] for a, b in ((pre_start, pre_end), (post_start, post_end))
+        if b - a >= 8
+    ]
+    if not quiet:
+        raise ValueError("no usable quiet windows for frequency-dependent noise estimate")
+
+    signal_segment = x[signal_start:signal_end]
+    fft_length = 1 << (max(len(signal_segment), *(len(q) for q in quiet)) - 1).bit_length()
+    frequencies, signal_psd = _one_sided_periodogram(signal_segment, fs, fft_length)
+    quiet_psds = []
+    quiet_durations = []
+    for segment in quiet:
+        qf, qp = _one_sided_periodogram(segment, fs, fft_length)
+        quiet_psds.append(qp)
+        quiet_durations.append(len(segment) / fs)
+    noise_psd = np.mean(np.stack(quiet_psds, axis=0), axis=0)
+    df = fs / fft_length
+
+    reports: list[FrequencyBandSnr] = []
+    for low, high in bands:
+        mask = (frequencies >= low) & (frequencies < high)
+        if np.count_nonzero(mask) < 2:
+            reports.append(FrequencyBandSnr(
+                low, high, float("-inf"), 0.0, 0.0, False,
+                "frequency band contains fewer than two FFT bins",
+            ))
+            continue
+        usable_noise = [
+            index for index, duration in enumerate(quiet_durations)
+            if duration * (high - low) >= 2.0
+        ]
+        if not usable_noise:
+            reports.append(FrequencyBandSnr(
+                low, high, float("-inf"), 0.0, 0.0, False,
+                "quiet window is too short to resolve this frequency-band width",
+            ))
+            continue
+        band_signal = float(np.sum(signal_psd[mask]) * df)
+        band_noise = float(np.mean([
+            np.sum(quiet_psds[index][mask]) * df for index in usable_noise
+        ]))
+        net_signal = max(band_signal - band_noise, 0.0)
+        if band_noise <= 1e-30:
+            snr = float("inf") if band_signal > 1e-30 else float("-inf")
+        else:
+            snr = float(10.0 * np.log10(max(net_signal, 1e-30) / band_noise))
+        accepted = snr >= min_snr_db
+        reason = None if accepted else "frequency-band SNR is below the configured minimum"
+        reports.append(FrequencyBandSnr(
+            low, high, snr, band_signal, band_noise, accepted, reason,
+        ))
+
+    reasons = tuple(
+        f"{band.low_hz:g}-{band.high_hz:g} Hz: {band.reason}"
+        for band in reports if not band.accepted
+    )
+    return FrequencyDependentSnrReport(
+        bands=tuple(reports),
+        accepted=not reasons,
+        min_snr_db=float(min_snr_db),
+        reasons=reasons,
+    )
