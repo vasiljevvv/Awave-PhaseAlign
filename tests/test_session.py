@@ -10,6 +10,7 @@ from awave_phasealign.quality import (
     SweepSnrReport,
 )
 from awave_phasealign.session import MeasurementSession
+from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from awave_phasealign.signal_protocol import (
     CaptureAnalysis,
     ComplexFrequencyResponse,
@@ -89,6 +90,21 @@ def _level_result(context="setup-v1", *, accepted=True, selected=-36.0):
         ),) if accepted else (),
         reasons=() if accepted else ("no safe level found",),
         context_fingerprint=context,
+    )
+
+
+
+def _summation_context(frequencies, *, playback_level_dbfs=-36.0):
+    return SummationMeasurementContext(
+        system_context_fingerprint="system-v1",
+        microphone_position_fingerprint="mic-fixed-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        timebase_reference_fingerprint="dual-marker-v1",
+        dsp_state_fingerprint="dsp-v1",
+        playback_level_reference_fingerprint="fixed-level-v1",
+        playback_level_dbfs=playback_level_dbfs,
+        signal_chain_fingerprint="usb-mic-playback-v1",
+        frequency_grid_fingerprint=frequency_grid_fingerprint(frequencies),
     )
 
 
@@ -353,3 +369,62 @@ def test_retry_clears_shared_system_context_until_explicitly_reattested():
         system_context_fingerprint="system-v3",
     )
     assert session.system_context_fingerprint == "system-v3"
+
+
+
+def test_context_bound_session_checks_actual_grid_and_calibrated_digital_level():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    context = _summation_context(frequencies)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        system_context_fingerprint="system-v1",
+        summation_context=context, required_repeats=2,
+    )
+    session.routing_prepared()
+    session.confirm_routing()
+    session.level_calibration_finished(_level_result(selected=-36.0))
+    with pytest.raises(ValueError, match="frequency grid does not match"):
+        session.record_capture(
+            _analysis(frequencies=np.linspace(101.0, 1001.0, 32)),
+            context_fingerprint="setup-v1",
+        )
+    assert session.state is MeasurementState.PLAYBACK_CAPTURE
+    assert session.completed_repeats == 0
+    assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
+
+
+def test_context_bound_session_rejects_calibration_level_mismatch():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        system_context_fingerprint="system-v1",
+        summation_context=_summation_context(frequencies),
+    )
+    session.routing_prepared()
+    session.confirm_routing()
+    with pytest.raises(ValueError, match="playback level"):
+        session.level_calibration_finished(_level_result(selected=-30.0))
+    assert session.state is MeasurementState.LEVEL_CALIBRATION
+
+
+def test_context_bound_retry_requires_new_full_context():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    context = _summation_context(frequencies)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        system_context_fingerprint="system-v1",
+        summation_context=context,
+    )
+    session.routing_prepared()
+    session.confirm_routing()
+    session.level_calibration_finished(_level_result())
+    session.record_capture_failure("synthetic capture failure")
+    with pytest.raises(ValueError, match="new summation_context"):
+        session.restart_after_retry(context_fingerprint="setup-v2")
+    session.restart_after_retry(
+        context_fingerprint="setup-v2",
+        system_context_fingerprint="system-v2",
+        summation_context=_summation_context(
+            frequencies,
+        ),
+    )
