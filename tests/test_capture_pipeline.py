@@ -381,7 +381,7 @@ def test_pipeline_does_not_commit_capture_when_stream_cleanup_fails(monkeypatch)
         lambda *args, **kwargs: analyzer_called.append(True),
     )
 
-    with pytest.raises(CapturePipelineError, match="capture stream close failed"):
+    with pytest.raises(CapturePipelineError, match="capture stream close failed") as error:
         execute_protocol_capture(
             backend,
             input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
@@ -394,5 +394,7 @@ def test_pipeline_does_not_commit_capture_when_stream_cleanup_fails(monkeypatch)
         )
 
     assert analyzer_called == []
+    assert error.value.integrity is not None
+    assert error.value.integrity.accepted
     assert session.state is MeasurementState.RETRY
     assert session.responses == ()
