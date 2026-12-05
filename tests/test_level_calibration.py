@@ -70,10 +70,13 @@ def test_calibration_rejects_unstable_capture_without_increasing_level():
 
 
 def test_calibration_rejects_when_snr_is_insufficient_at_peak_ceiling():
+    calls = []
     def probe(level):
+        calls.append(level)
         return _report(level, peak=-15.0, snr=12.0)
     result = calibrate_playback_level(probe, context_fingerprint="context")
     assert not result.accepted
+    assert calls == [-36.0]
     assert any("SNR is inadequate" in reason for reason in result.reasons)
 
 
@@ -121,3 +124,7 @@ def test_config_validation_rejects_invalid_bounds_and_probe_counts():
         LevelCalibrationConfig(max_probes=0).validate()
     with pytest.raises(ValueError):
         LevelCalibrationConfig(step_db=0).validate()
+    with pytest.raises(ValueError):
+        LevelCalibrationConfig(max_level_dbfs=1).validate()
+    with pytest.raises(ValueError):
+        LevelCalibrationConfig(target_peak_max_dbfs=1).validate()
