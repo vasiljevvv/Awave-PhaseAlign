@@ -229,7 +229,13 @@ def _refine_marker_pair_separation(
         raise ValueError(
             f"timing markers do not match the same stable acoustic path (similarity {similarity:.3f})"
         )
-    return float(second_position - lag), similarity
+    # `lag` is the relative sub-sample offset between segments whose origins
+    # are the rounded marker positions. Apply it to the rounded separation,
+    # not to the already fractional template estimate (that would subtract the
+    # fractional offset twice).
+    rounded_separation = round(second_position) - round(first_position)
+    corrected_second = first_position + rounded_separation - lag
+    return float(corrected_second), similarity
 
 
 def detect_two_markers(
