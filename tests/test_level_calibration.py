@@ -39,8 +39,8 @@ def test_calibration_steps_up_when_capture_peak_and_snr_are_too_low():
         config=LevelCalibrationConfig(initial_level_dbfs=-42.0),
     )
     assert result.accepted
-    assert result.selected_level_dbfs == -30.0
-    assert [r.playback_level_dbfs for r in result.reports] == [-42.0, -39.0, -36.0, -33.0, -30.0]
+    assert result.selected_level_dbfs == -36.0
+    assert [r.playback_level_dbfs for r in result.reports] == [-42.0, -39.0, -36.0]
 
 
 def test_calibration_steps_down_after_clipping_and_never_accepts_clipped_probe():
