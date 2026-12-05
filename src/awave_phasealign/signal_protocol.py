@@ -946,10 +946,18 @@ class CaptureAnalysis:
         frequencies = np.asarray(self.frf.frequencies_hz, dtype=np.float64)
         transfer = np.asarray(self.frf.transfer, dtype=np.complex128)
         valid = np.asarray(self.frf.valid_bins, dtype=bool)
-        if (frequencies.ndim != 1 or transfer.shape != frequencies.shape
-                or valid.shape != frequencies.shape):
+        if (frequencies.ndim != 1 or len(frequencies) < 3
+                or transfer.shape != frequencies.shape
+                or valid.shape != frequencies.shape
+                or not np.all(np.isfinite(frequencies))
+                or np.any(np.diff(frequencies) <= 0)):
             return False
-        usable = valid & np.isfinite(transfer.real) & np.isfinite(transfer.imag)
+        if any(not band.accepted for band in self.frequency_snr_report.bands):
+            return False
+        usable = (
+            valid & np.isfinite(frequencies)
+            & np.isfinite(transfer.real) & np.isfinite(transfer.imag)
+        )
         if np.count_nonzero(usable) < 3:
             return False
         # A band-level SNR pass is not enough if the FRF estimator itself has
