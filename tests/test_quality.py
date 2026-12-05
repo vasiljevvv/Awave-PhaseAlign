@@ -2,7 +2,9 @@ import numpy as np
 import pytest
 
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse
-from awave_phasealign.quality import assess_repeatability, assess_broadband_sweep_snr
+from awave_phasealign.quality import (
+    MeasurementSeries, assess_repeatability, assess_broadband_sweep_snr,
+)
 from awave_phasealign.signal_protocol import ProtocolConfig, build_protocol, SweepDeconvolution
 
 
@@ -139,3 +141,31 @@ def test_broadband_sweep_snr_rejects_when_quiet_windows_are_too_short():
     assert not report.accepted
     assert report.noise_sample_count == 0
     assert "insufficient quiet audio" in report.reasons[0]
+
+
+def test_measurement_series_collects_required_repeats_before_assessment():
+    f = np.linspace(100, 8000, 64)
+    h = np.exp(-2j * np.pi * f * 7.5 / 48_000)
+    series = MeasurementSeries("left_cdt", required_repeats=3)
+    assert not series.complete
+    assert series.remaining_repeats == 3
+    series.add(_response(h, frequencies=f))
+    series.add(_response(h, frequencies=f))
+    assert not series.complete
+    with pytest.raises(RuntimeError):
+        series.assess()
+    series.add(_response(h, frequencies=f))
+    assert series.complete
+    assert series.remaining_repeats == 0
+    assert series.assess().accepted
+    with pytest.raises(RuntimeError):
+        series.add(_response(h, frequencies=f))
+
+
+def test_measurement_series_rejects_mismatched_frequency_grid():
+    a = _response(np.ones(16, dtype=np.complex128))
+    b = _response(np.ones(16, dtype=np.complex128), frequencies=np.linspace(101, 1001, 16))
+    series = MeasurementSeries("subwoofer", required_repeats=2)
+    series.add(a)
+    with pytest.raises(ValueError):
+        series.add(b)
