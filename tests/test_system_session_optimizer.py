@@ -65,12 +65,14 @@ def _accepted_session(
     speaker_id, frequencies, phase_deg=0.0, repeats=3, channel_group=None,
     phase_by_repeat=None, valid_by_repeat=None,
     acoustic_crossover=AcousticCrossoverConfig(), summation_context=None,
+    sweep_level_dbfs=None,
 ):
     shared_context = (
         _summation_context(frequencies)
         if summation_context is None else summation_context
     )
-    level_dbfs = shared_context.playback_level_dbfs
+    level_dbfs = (shared_context.playback_level_dbfs
+                  if sweep_level_dbfs is None else sweep_level_dbfs)
     session = MeasurementSession(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint=shared_context.system_context_fingerprint,
@@ -348,3 +350,25 @@ def test_system_optimizer_rejects_each_changed_full_acquisition_invariant(field,
         optimize_measured_system(
             sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
+
+
+
+def test_system_optimizer_accepts_independent_emitter_sweep_levels_with_common_marker_level():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    levels = (-33.0, -36.0, -30.0, -39.0, -33.0, -36.0, -30.0)
+    for index, level in enumerate(levels):
+        sessions[index] = _accepted_session(
+            f"emitter_{index}", frequencies,
+            channel_group=A10D_EMITTER_CHANNEL_GROUPS[index],
+            sweep_level_dbfs=level,
+        )
+    result = optimize_measured_system(
+        sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+    )
+    assert len(result.emitters) == 7
+    assert {session.selected_level_dbfs for session in sessions} == set(levels)
+    assert all(
+        session.summation_context.reference_marker_level_dbfs == -36.0
+        for session in sessions
+    )
