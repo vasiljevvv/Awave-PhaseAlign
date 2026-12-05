@@ -160,7 +160,10 @@ def execute_protocol_capture(
             monitor.add_block(block)
             blocks.append(np.array(block.samples[:, input_channel], dtype=np.float32, copy=True))
             captured_frames += take
-        playback.wait(timeout=max(1.0, timeout - (time.monotonic() - started)))
+        playback_remaining = timeout - (time.monotonic() - started)
+        if playback_remaining <= 0:
+            raise CapturePipelineError("capture timed out while waiting for playback to drain")
+        playback.wait(timeout=playback_remaining)
         capture.stop()
         integrity = monitor.finalize(capture.diagnostics, playback.diagnostics)
         # Close hardware streams before expensive analysis and before the
