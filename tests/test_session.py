@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from awave_phasealign.level_calibration import LevelCalibrationResult
 from awave_phasealign.quality import (
     FrequencyBandSnr,
     FrequencyDependentSnrReport,
@@ -71,6 +72,16 @@ def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_range=None, 
     )
 
 
+def _level_result(context="setup-v1", *, accepted=True, selected=-36.0):
+    return LevelCalibrationResult(
+        accepted=accepted,
+        selected_level_dbfs=selected if accepted else None,
+        reports=(),
+        reasons=() if accepted else ("no safe level found",),
+        context_fingerprint=context,
+    )
+
+
 def _ready_session(required_repeats=3):
     session = MeasurementSession(
         "front_left", context_fingerprint="setup-v1",
@@ -78,7 +89,7 @@ def _ready_session(required_repeats=3):
     )
     session.routing_prepared()
     session.confirm_routing()
-    session.level_calibration_finished(True)
+    session.level_calibration_finished(_level_result())
     return session
 
 
@@ -230,3 +241,22 @@ def test_capture_readiness_rejects_empty_frequency_snr_band_list():
     analysis = _analysis(bands=())
     assert analysis.frequency_snr_report.accepted
     assert not analysis.capture_quality_ready
+
+
+
+def test_session_rejects_level_calibration_for_different_context():
+    session = MeasurementSession("front_left", context_fingerprint="setup-v1")
+    session.routing_prepared()
+    session.confirm_routing()
+    with pytest.raises(ValueError, match="context does not match"):
+        session.level_calibration_finished(_level_result("setup-v2"))
+    assert session.state is MeasurementState.LEVEL_CALIBRATION
+
+
+def test_session_rejects_boolean_instead_of_level_calibration_result():
+    session = MeasurementSession("front_left", context_fingerprint="setup-v1")
+    session.routing_prepared()
+    session.confirm_routing()
+    with pytest.raises(TypeError, match="LevelCalibrationResult"):
+        session.level_calibration_finished(True)
+    assert session.state is MeasurementState.LEVEL_CALIBRATION
