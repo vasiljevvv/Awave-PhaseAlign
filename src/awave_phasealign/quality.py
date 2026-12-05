@@ -397,7 +397,9 @@ class MeasurementSeries:
     def __post_init__(self) -> None:
         if not isinstance(self.speaker_id, str) or not self.speaker_id.strip():
             raise ValueError("speaker_id must be a non-empty string")
-        if not isinstance(self.required_repeats, int) or self.required_repeats < 2:
+        if (not isinstance(self.required_repeats, int)
+                or isinstance(self.required_repeats, bool)
+                or self.required_repeats < 2):
             raise ValueError("required_repeats must be an integer of at least 2")
         if len(self.responses) > self.required_repeats:
             raise ValueError("responses cannot exceed required_repeats")
