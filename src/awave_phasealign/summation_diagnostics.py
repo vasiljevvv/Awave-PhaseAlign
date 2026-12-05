@@ -14,6 +14,7 @@ import numpy as np
 
 from .summation_context import (
     SummationMeasurementContext,
+    frequency_grid_fingerprint,
     require_compatible_summation_contexts,
 )
 
@@ -112,6 +113,9 @@ def diagnose_complex_summation(
         raise ValueError("frequency_hz must be finite 1D with at least three bins")
     if np.any(f <= 0.0) or np.any(np.diff(f) <= 0.0):
         raise ValueError("frequency_hz must be positive and strictly increasing")
+    actual_grid_fingerprint = frequency_grid_fingerprint(f)
+    if individual_context.frequency_grid_fingerprint != actual_grid_fingerprint:
+        raise ValueError("summation context frequency_grid_fingerprint does not match frequency_hz")
     if responses.shape != (7, len(f)):
         raise ValueError("individual_responses must have shape [7, len(frequency_hz)]")
     if masks.shape != responses.shape or masks.dtype != np.bool_:
