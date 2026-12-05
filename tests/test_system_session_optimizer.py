@@ -43,7 +43,8 @@ def _analysis(frequencies, phase_deg=0.0, valid=None):
 
 def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3):
     session = MeasurementSession(
-        speaker_id, context_fingerprint="same-project-context",
+        speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
+        system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
         required_repeats=repeats,
     )
     session.routing_prepared()
@@ -62,7 +63,7 @@ def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3):
             session.start_repeat_measurement()
         assert session.record_capture(
             _analysis(frequencies, phase_deg),
-            context_fingerprint="same-project-context",
+            context_fingerprint=f"emitter-route-{speaker_id}",
         )
     result = session.assess_series()
     assert result.accepted
@@ -99,7 +100,8 @@ def test_system_optimizer_rejects_session_before_repeatability_gate():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
     incomplete = MeasurementSession(
-        "not_ready", context_fingerprint="same-project-context"
+        "not_ready", context_fingerprint="emitter-route-not_ready",
+        system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
     )
     sessions[4] = incomplete
     masks = np.ones((7, len(frequencies)), dtype=bool)
@@ -134,6 +136,23 @@ def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
     masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(ValueError, match="incompatible frequency grid"):
+        optimize_measured_system(
+            sessions, active_masks=masks,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
+def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    other = MeasurementSession(
+        "different_vehicle_context", context_fingerprint="different-route",
+        system_context_fingerprint="different-mic-position-or-dsp-state",
+    )
+    sessions[3] = other
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+
+    with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
         optimize_measured_system(
             sessions, active_masks=masks,
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
