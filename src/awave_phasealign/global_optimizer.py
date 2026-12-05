@@ -261,7 +261,9 @@ def optimize_system_alignment(
         settings.append(EmitterAlignment(
             channel_group=channel_group,
             overlap_bin_count=overlap_count,
-            optimized=(overlap_count >= 3),
+            optimized=(
+                index != A10D_REFERENCE_EMITTER_INDEX and overlap_count >= 3
+            ),
             relative_delay_ms=float(relative_delays[index]),
             delay_ms=float(actual_delays[index]),
             phase_rotation_deg=phase_rotation,
