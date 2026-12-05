@@ -8,6 +8,7 @@ from awave_phasealign.signal_protocol import (
     _fft_full_convolution,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
+from awave_phasealign.quality import assess_ess_harmonic_levels
 
 
 def _fixture_capture(ratio=1.00035, noise=0.002):
@@ -825,3 +826,67 @@ def test_ess_deconvolution_places_quadratic_second_harmonic_before_linear_peak()
         max(second_harmonic_peak, 1e-15) / abs(deconvolution.peak_value)
     )
     assert -30.0 < relative_h2_db < -18.0
+
+
+
+def test_ess_harmonic_report_tracks_quadratic_distortion_without_claiming_thd():
+    sample_rate = 48_000
+    start_hz, end_hz = 100.0, 8_000.0
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=1.5,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    start = protocol.sweep_start_sample
+    excitation = protocol.stereo[
+        start:start + protocol.sweep_length_samples, 0
+    ]
+    recording = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+    recording[start:start + len(excitation)] = excitation + excitation ** 2
+    deconvolution = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz,
+        sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+    )
+    report = assess_ess_harmonic_levels(
+        recording, protocol, float(start), deconvolution,
+        max_order=3, window_s=0.008,
+    )
+    by_order = {item.order: item for item in report.harmonics}
+    assert report.diagnostic_only
+    assert 2 in by_order and 3 in by_order
+    assert np.isfinite(by_order[2].peak_level_db)
+    assert np.isfinite(by_order[2].rms_level_db)
+    assert by_order[2].usable_fmax_hz == sample_rate / 4
+    assert 0 < by_order[2].usable_sweep_fraction < 1
+
+
+def test_ess_harmonic_report_shows_cubic_level_dependence():
+    sample_rate = 48_000
+    start_hz, end_hz = 100.0, 8_000.0
+    h3_levels = []
+    for sweep_level in (0.06, 0.12):
+        protocol = build_protocol(ProtocolConfig(
+            sample_rate=sample_rate, sweep_duration_s=1.5,
+            sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+            sweep_level=sweep_level,
+        ))
+        start = protocol.sweep_start_sample
+        excitation = protocol.stereo[
+            start:start + protocol.sweep_length_samples, 0
+        ]
+        recording = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+        recording[start:start + len(excitation)] = (
+            excitation + 20.0 * excitation ** 3
+        )
+        deconvolution = deconvolve_log_sweep(
+            recording, excitation, sample_rate=sample_rate,
+            start_hz=start_hz, end_hz=end_hz,
+            sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+        )
+        report = assess_ess_harmonic_levels(
+            recording, protocol, float(start), deconvolution,
+            max_order=3, window_s=0.008,
+        )
+        third = next(item for item in report.harmonics if item.order == 3)
+        h3_levels.append(third.peak_level_db)
+    assert h3_levels[1] > h3_levels[0] + 4.0
