@@ -459,6 +459,11 @@ def test_end_to_end_measurement_accepts_target_arriving_before_reference():
     ) / sample_rate
     expected_relative_delay = 0.010 - 0.055
     assert abs(measured_relative_delay - expected_relative_delay) < 2.0 / sample_rate
+    frequencies = result.frf.frequencies_hz
+    expected_frf = np.exp(-2j * np.pi * frequencies * expected_relative_delay)
+    valid = result.frf.valid_bins & (frequencies >= 100) & (frequencies <= 15_000)
+    phase_transfer_error = np.abs(result.frf.transfer[valid] - expected_frf[valid])
+    assert np.percentile(phase_transfer_error, 95) < 0.01
 
 
 def test_complex_frf_survives_stronger_late_reflection_than_direct_path():
