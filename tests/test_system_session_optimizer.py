@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
@@ -41,10 +42,11 @@ def _analysis(frequencies, phase_deg=0.0, valid=None):
     )
 
 
-def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3):
+def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3, channel_group=None):
     session = MeasurementSession(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
+        channel_group=channel_group,
         required_repeats=repeats,
     )
     session.routing_prepared()
@@ -73,7 +75,10 @@ def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3):
 
 def _seven_sessions(frequencies):
     return [
-        _accepted_session(f"emitter_{index}", frequencies, phase_deg=index * 3)
+        _accepted_session(
+            f"emitter_{index}", frequencies, phase_deg=index * 3,
+            channel_group=A10D_EMITTER_CHANNEL_GROUPS[index],
+        )
         for index in range(7)
     ]
 
@@ -102,6 +107,7 @@ def test_system_optimizer_rejects_session_before_repeatability_gate():
     incomplete = MeasurementSession(
         "not_ready", context_fingerprint="emitter-route-not_ready",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
+        channel_group=A10D_EMITTER_CHANNEL_GROUPS[4],
     )
     sessions[4] = incomplete
     masks = np.ones((7, len(frequencies)), dtype=bool)
@@ -132,7 +138,9 @@ def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
     other = np.linspace(101.0, 1001.0, 32)
-    sessions[6] = _accepted_session("subwoofer_7_8", other)
+    sessions[6] = _accepted_session(
+        "subwoofer_7_8", other, channel_group=A10D_EMITTER_CHANNEL_GROUPS[6]
+    )
     masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(ValueError, match="incompatible frequency grid"):
@@ -148,6 +156,7 @@ def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts
     other = MeasurementSession(
         "different_vehicle_context", context_fingerprint="different-route",
         system_context_fingerprint="different-mic-position-or-dsp-state",
+        channel_group=A10D_EMITTER_CHANNEL_GROUPS[3],
     )
     sessions[3] = other
     masks = np.ones((7, len(frequencies)), dtype=bool)
@@ -162,7 +171,9 @@ def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts
 def test_system_optimizer_rejects_reused_capture_context_for_two_emitters():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
-    sessions[6] = _accepted_session("emitter_0", frequencies)
+    sessions[6] = _accepted_session(
+        "emitter_0", frequencies, channel_group=A10D_EMITTER_CHANNEL_GROUPS[6]
+    )
     masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(ValueError, match="distinct capture context fingerprint"):
