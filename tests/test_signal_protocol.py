@@ -270,7 +270,12 @@ def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
         fft_length=16_384, window_alpha=0.0,
     )
     assert result.quality_report.accepted
-    assert abs(result.clock_estimate.drift_ppm - 400) < 10
+    assert abs(result.clock_estimate.drift_ppm - 400) < 10, (
+        f"drift={result.clock_estimate.drift_ppm:.3f} ppm; "
+        f"marker1={result.clock_estimate.marker_1.sample_position:.4f}; "
+        f"marker2={result.clock_estimate.marker_2.sample_position:.4f}; "
+        f"expected separation={protocol.marker_separation_samples}"
+    )
     assert result.corrected_recording is not None
     assert result.deconvolution is not None
     assert result.frf is not None
