@@ -873,7 +873,7 @@ def test_ess_harmonic_report_can_flag_early_linear_arrival_as_harmonic_energy():
     assert h2.peak_level_db > -25.0
 
 
-def test_ess_harmonic_report_changes_when_reference_markers_share_mono_capture():
+def test_ess_harmonic_report_is_stable_when_separated_reference_markers_share_mono_capture():
     sample_rate = 48_000
     start_hz, end_hz = 100.0, 8_000.0
     protocol = build_protocol(ProtocolConfig(
@@ -901,10 +901,10 @@ def test_ess_harmonic_report_changes_when_reference_markers_share_mono_capture()
     mono_capture = h2_level(sweep + marker)
     assert np.isfinite(sweep_only.peak_level_db)
     assert np.isfinite(mono_capture.peak_level_db)
-    # The reference marker shares the microphone channel in the real protocol.
-    # This test records its influence; the diagnostic must not be interpreted
-    # as a calibrated distortion estimate or a measurement acceptance gate.
-    assert abs(mono_capture.peak_level_db - sweep_only.peak_level_db) > 0.1
+    # In this ideal direct-path synthetic case, both markers are temporally
+    # separated from the H2 window. Their inverse-filter leakage must remain
+    # negligible. This does not establish a bound for real acoustic paths.
+    assert abs(mono_capture.peak_level_db - sweep_only.peak_level_db) < 0.01
 
 
 def test_ess_harmonic_report_tracks_quadratic_distortion_without_claiming_thd():
