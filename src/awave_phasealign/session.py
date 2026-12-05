@@ -44,6 +44,7 @@ class MeasurementSession:
             raise ValueError("system_context_fingerprint must be a non-empty string when supplied")
         if channel_group is not None:
             if (not isinstance(channel_group, tuple)
+                    or any(type(channel) is not int for channel in channel_group)
                     or channel_group not in A10D_EMITTER_CHANNEL_GROUPS):
                 raise ValueError(
                     "channel_group must be one A10D physical group: (1,) through (6,) or (7, 8)"
