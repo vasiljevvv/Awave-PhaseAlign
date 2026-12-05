@@ -113,16 +113,29 @@ A valid comparison requires all individual and group captures to share:
   hidden AGC or gain changes;
 - an exact frequency-grid identity, not merely an equal number of bins.
 
-The software requires matching `SummationMeasurementContext` fingerprints
-for the individual-capture set and the group capture. The context records
-system identity, microphone position, reference path, a separate timebase-reference
-fingerprint, DSP state, playback level reference and exact digital playback level
-in dBFS, signal chain and the hash of the exact ordered frequency grid. The
-timebase fingerprint identifies the marker/timebase method and its estimator /
-drift-correction configuration; it is not interchangeable with the physical
-reference-path fingerprint. A matching bin count alone is not
-sufficient. Active-emitter routing is
-not required to be identical: it necessarily changes between an individual
+Every individual `MeasurementSession` participating in the
+seven-emitter system optimizer must carry the complete immutable
+`SummationMeasurementContext`. The optimizer rejects a missing context and
+requires all seven context fingerprints to be identical before optimization.
+The legacy `system_context_fingerprint` string is not a substitute for this
+object.
+
+The session checks the context against acquisition evidence: the exact ordered
+frequency-grid hash is recomputed from each accepted FRF, and the selected
+digital playback peak level is compared with `playback_level_dbfs` from the
+context. This value is the digital playback input level in dBFS, not acoustic
+SPL and not the DSP or computer hardware master-volume setting. A context-bound
+session cannot be restarted after a failed series without an explicitly
+supplied new full context and a fresh level calibration.
+
+The context records system identity, microphone position, reference path, a
+separate timebase-reference fingerprint, DSP state, playback-level reference
+and exact digital playback level in dBFS, signal chain and the hash of the
+exact ordered frequency grid. The timebase fingerprint identifies the
+marker/timebase method and its estimator / drift-correction configuration; it
+is not interchangeable with the physical reference-path fingerprint. A
+matching bin count alone is not sufficient. Active-emitter routing is not
+required to be identical: it necessarily changes between an individual
 capture and a group capture and is instead checked against the accepted
 routing protocol.
 
@@ -153,6 +166,8 @@ omitted when either compared complex magnitude is too small.
   actual measured overlap region with both front midbass drivers.
 - Do not infer polarity solely from the first visible impulse excursion.
 - Do not treat a single microphone position as a cabin-wide validation.
-- Any change to microphone position, reference path, DSP state, routing, or
-  playback gain invalidates the corresponding comparison and requires a new
-  compatible measurement set.
+- Any change to microphone position, reference path, timebase method, DSP state,
+  signal chain, or digital playback level invalidates the shared context and
+  requires a new compatible measurement set. Routing must match the specific
+  individual/group capture pattern in the accepted protocol; its expected
+  differences between those patterns are not themselves a context mismatch.
