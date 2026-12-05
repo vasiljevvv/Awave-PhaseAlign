@@ -88,6 +88,15 @@ class QualityReport:
     drift_ppm: float
 
 
+def estimate_sweep_start_sample(
+    first_marker: MarkerDetection, protocol: ProtocolSignal
+) -> float:
+    """Map first marker to sweep start after capture clock correction."""
+    if not np.isfinite(first_marker.sample_position) or first_marker.sample_position < 0:
+        raise ValueError("first marker position must be finite and non-negative")
+    return float(first_marker.sample_position + protocol.sweep_start_sample - protocol.marker_1_sample)
+
+
 def _chirp(start_hz: float, end_hz: float, count: int, sample_rate: int) -> np.ndarray:
     t = np.arange(count, dtype=float) / sample_rate
     duration = count / sample_rate
@@ -423,10 +432,10 @@ def deconvolve_log_sweep(
     sample_rate: int,
     start_hz: float,
     end_hz: float,
-    sweep_start_sample: int,
+    sweep_start_sample: float,
     ir_pre_s: float = 0.075,
     ir_post_s: float = 0.500,
-    peak_search_pre_s: float = 0.002,
+    peak_search_pre_s: float = 0.010,
     peak_search_post_s: float = 0.100,
 ) -> SweepDeconvolution:
     """Deconvolve a recorded logarithmic sweep and extract its linear IR.
@@ -443,8 +452,8 @@ def deconvolve_log_sweep(
         raise ValueError("recording and excitation must be non-empty one-dimensional signals")
     if not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
         raise ValueError("recording and excitation must be finite")
-    if not isinstance(sweep_start_sample, (int, np.integer)) or sweep_start_sample < 0:
-        raise ValueError("sweep_start_sample must be a non-negative integer")
+    if not np.isfinite(sweep_start_sample) or sweep_start_sample < 0:
+        raise ValueError("sweep_start_sample must be finite and non-negative")
     durations = (ir_pre_s, ir_post_s, peak_search_pre_s, peak_search_post_s)
     if not all(np.isfinite(v) and v >= 0 for v in durations) or ir_post_s <= 0:
         raise ValueError("IR and peak-search durations must be finite and non-negative")
@@ -454,11 +463,11 @@ def deconvolve_log_sweep(
         x, sample_rate=sample_rate, start_hz=start_hz, end_hz=end_hz
     )
     deconvolved = _fft_full_convolution(y, inverse)
-    expected_peak = sweep_start_sample + len(x) - 1
-    search_lo = max(0, expected_peak - round(peak_search_pre_s * sample_rate))
+    expected_peak = float(sweep_start_sample + len(x) - 1)
+    search_lo = max(0, int(np.floor(expected_peak - round(peak_search_pre_s * sample_rate))))
     search_hi = min(
         len(deconvolved),
-        expected_peak + round(peak_search_post_s * sample_rate) + 1,
+        int(np.ceil(expected_peak + round(peak_search_post_s * sample_rate))) + 1,
     )
     if search_hi <= search_lo:
         raise ValueError("linear impulse peak search window is outside the deconvolution")
