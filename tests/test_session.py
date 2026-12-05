@@ -2,7 +2,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from awave_phasealign.level_calibration import LevelCalibrationResult
+from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import (
     FrequencyBandSnr,
     FrequencyDependentSnrReport,
@@ -78,7 +78,15 @@ def _level_result(context="setup-v1", *, accepted=True, selected=-36.0):
     return LevelCalibrationResult(
         accepted=accepted,
         selected_level_dbfs=selected if accepted else None,
-        reports=(),
+        reports=(LevelProbeReport(
+            playback_level_dbfs=selected if accepted else -36.0,
+            captured_peak_dbfs=-18.0,
+            signal_rms_dbfs=-24.0,
+            noise_rms_dbfs=-60.0,
+            snr_db=36.0,
+            clipping_fraction=0.0,
+            stable=True,
+        ),) if accepted else (),
         reasons=() if accepted else ("no safe level found",),
         context_fingerprint=context,
     )
@@ -272,3 +280,20 @@ def test_capture_readiness_rejects_inconsistent_accepted_band_snr_report():
     inconsistent_report = replace(report, bands=(inconsistent_band,))
     malformed = replace(analysis, frequency_snr_report=inconsistent_report)
     assert not malformed.capture_quality_ready
+
+
+
+def test_session_rejects_accepted_level_calibration_without_probe_evidence():
+    session = MeasurementSession("front_left", context_fingerprint="setup-v1")
+    session.routing_prepared()
+    session.confirm_routing()
+    fabricated = LevelCalibrationResult(
+        accepted=True,
+        selected_level_dbfs=-36.0,
+        reports=(),
+        reasons=(),
+        context_fingerprint="setup-v1",
+    )
+    with pytest.raises(ValueError, match="probe evidence"):
+        session.level_calibration_finished(fabricated)
+    assert session.state is MeasurementState.LEVEL_CALIBRATION
