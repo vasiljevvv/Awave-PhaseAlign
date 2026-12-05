@@ -39,9 +39,14 @@ class EmitterLevelTarget:
             raise ValueError("emitter channels must be unique")
         if tuple(sorted(self.channels)) != self.channels:
             raise ValueError("emitter channels must be sorted")
-        if 7 in self.channels or 8 in self.channels:
-            if self.channels != (7, 8):
-                raise ValueError("A10D subwoofer outputs 7–8 must be calibrated as one linked emitter")
+        allowed_groups = {
+            (1,), (2,), (3,), (4,), (5,), (6,), (7, 8),
+        }
+        if self.channels not in allowed_groups:
+            raise ValueError(
+                "A10D calibration targets must be one physical output channel "
+                "or the linked subwoofer pair (7, 8)"
+            )
 
 
 @dataclass(frozen=True)
