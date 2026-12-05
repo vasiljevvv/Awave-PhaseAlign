@@ -196,3 +196,27 @@ def test_pipeline_rejects_output_underflow_before_signal_analysis():
             context_fingerprint="ctx",
         )
     assert session.state is MeasurementState.RETRY
+
+
+def test_pipeline_moves_session_to_retry_when_input_stream_cannot_open():
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000)
+    backend.protocol = protocol
+
+    def fail_open_input(device, audio_format, *, queue_blocks=256):
+        raise RuntimeError("device disappeared")
+
+    backend.open_input = fail_open_input
+    session = make_ready_session()
+    with pytest.raises(CapturePipelineError, match="device disappeared"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+    assert session.state is MeasurementState.RETRY
