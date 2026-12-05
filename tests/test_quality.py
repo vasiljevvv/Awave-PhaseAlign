@@ -100,6 +100,8 @@ def test_repeatability_validates_thresholds_and_band():
     with pytest.raises(ValueError):
         assess_repeatability([a, a], max_phase_std_p95_deg=0)
     with pytest.raises(ValueError):
+        assess_repeatability([a, a], max_phase_std_max_deg=0)
+    with pytest.raises(ValueError):
         assess_repeatability([a, a], band_hz=(500, 100))
 
 
