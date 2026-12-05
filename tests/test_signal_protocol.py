@@ -299,6 +299,9 @@ def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
     assert result.corrected_recording is not None
     assert result.deconvolution is not None
     assert result.frf is not None
+    assert result.broadband_snr_report is not None
+    assert result.broadband_snr_report.accepted
+    assert result.recommendation_ready
     measured_relative_delay = (
         result.deconvolution.detected_peak_sample
         - result.deconvolution.expected_linear_peak_sample
