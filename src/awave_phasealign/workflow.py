@@ -58,6 +58,8 @@ class MeasurementWorkflow:
         self.state = MeasurementState.PLAYBACK_CAPTURE if accepted else MeasurementState.RETRY
 
     def capture_finished(self) -> None:
+        if self.state is MeasurementState.LEVEL_CALIBRATION:
+            raise RuntimeError("level calibration must complete before capture")
         if self.state is not MeasurementState.PLAYBACK_CAPTURE:
             raise RuntimeError("capture is not active")
         if not self.level_calibration_confirmed:
