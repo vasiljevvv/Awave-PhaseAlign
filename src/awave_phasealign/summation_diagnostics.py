@@ -151,10 +151,11 @@ def diagnose_complex_summation(
     frequencies = f[common]
     common_count = int(len(frequencies))
 
-    # Scale each bin by its strongest individual contribution before summing.
-    # This avoids overflow in |Hi| sums while preserving all relative metrics.
-    magnitudes = np.abs(selected)
-    scale = np.max(magnitudes, axis=0)
+    # Scale by the largest real/imaginary component before calculating complex
+    # magnitudes. Taking abs(complex) first can overflow for finite components
+    # near float64's maximum, even though component-wise scaling is safe.
+    component_scale = np.maximum(np.abs(selected.real), np.abs(selected.imag))
+    scale = np.max(component_scale, axis=0)
     nonzero = scale > 0.0
     if not np.any(nonzero):
         return ComplexSummationDiagnostic(
