@@ -6,10 +6,14 @@ not nominal filter labels, remain authoritative for actual spectral overlap.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 import numpy as np
 
-from .acoustic_crossover import AcousticCrossoverConfig
+from .acoustic_crossover import (
+    AcousticCrossoverConfig, acoustic_crossover_system_fingerprint,
+    diagnose_acoustic_crossover_trends,
+)
 from .global_optimizer import (
     A10D_EMITTER_CHANNEL_GROUPS, SystemAlignmentResult, optimize_system_alignment,
 )
@@ -31,21 +35,17 @@ def optimize_measured_system(
     required repeat series and passed actual repeatability assessment, which
     places it in RECOMMENDATION state.
 
-    REW is responsible for the acoustic response, crossover and EQ baseline.
-    This optimizer does not accept or alter crossover/EQ settings. The caller
-    must attest one unchanged shared system baseline through each session's
-    system_context_fingerprint. That identity covers the REW/A10D response setup,
-    routing, vehicle, reference path and microphone position.
+    REW remains responsible for the acoustic response, crossover and EQ baseline;
+    this function never alters them. Every session must explicitly declare HPF
+    and LPF metadata, using None for OFF. The declared configuration is hashed
+    into the result so later code can detect a stale recommendation.
 
-    For each emitter, usable bins are the intersection of valid bins across all
-    accepted repeats. There are no nominal-frequency cutoffs or user-entered
-    passband masks. The downstream objective weights bins continuously by the
-    measured complex-FRF magnitudes, so weak out-of-band contributions naturally
-    carry less weight without inventing a hard boundary.
-
-    The representative FRF is the complex arithmetic mean across accepted
-    repeats, computed only on bins valid in every repeat. Coherence is not
-    fabricated; the downstream optimizer uses its documented uniform weighting.
+    Usable bins are the intersection of valid bins across accepted repeats.
+    Nominal frequencies do not create hard masks or weights. A conservative
+    directional trend screen compares measured median levels on broad flanks
+    around each declared filter. It reports supporting/opposing/inconclusive
+    trends, but does not estimate filter order or slope and does not change the
+    phase objective. Measured complex FRFs remain authoritative.
     """
     if not isinstance(sessions, Sequence) or isinstance(sessions, (str, bytes)):
         raise TypeError("sessions must be a sequence of seven MeasurementSession objects")
@@ -124,11 +124,23 @@ def optimize_measured_system(
         responses[index, selected] = np.mean(stacked[:, selected], axis=0)
         usable_masks[index] = selected
 
-    return optimize_system_alignment(
+    configs = tuple(session.acoustic_crossover for session in sessions)
+    magnitude_db = 20.0 * np.log10(np.maximum(
+        np.abs(responses), np.finfo(np.float64).tiny,
+    ))
+    crossover_diagnostics = diagnose_acoustic_crossover_trends(
+        first_grid, magnitude_db, usable_masks, configs,
+    )
+    result = optimize_system_alignment(
         first_grid,
         responses,
         active_masks=usable_masks,
         delay_candidates_ms=delay_candidates_ms,
         allow_polarity_inversion=allow_polarity_inversion,
         max_iterations=max_iterations,
+    )
+    return replace(
+        result,
+        acoustic_crossover_fingerprint=acoustic_crossover_system_fingerprint(configs),
+        crossover_diagnostics=crossover_diagnostics,
     )
