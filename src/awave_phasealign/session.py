@@ -49,6 +49,11 @@ class MeasurementSession:
         return self._workflow.state
 
     @property
+    def context_fingerprint(self) -> str:
+        """Fingerprint of the unchanged routing/device/calibration context."""
+        return self._context_fingerprint
+
+    @property
     def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
         """Read-only snapshot of accepted FRFs; callers cannot mutate the series."""
         return tuple(self._series.responses)
@@ -135,6 +140,15 @@ class MeasurementSession:
         if ready:
             self._workflow.analysis_finished(True)
         return ready
+
+    def record_capture_failure(self, reason: str) -> None:
+        """Move a failed I/O attempt to RETRY without consuming a repeat."""
+        if self.state is not MeasurementState.PLAYBACK_CAPTURE:
+            raise RuntimeError("capture failure can only be recorded during PLAYBACK_CAPTURE")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("failure reason must be a non-empty string")
+        self._workflow.capture_finished()
+        self._workflow.quality_result(False)
 
     def assess_series(self, **kwargs) -> SessionRepeatabilityResult:
         """Run the actual FRF repeatability calculation and feed its result to workflow."""
