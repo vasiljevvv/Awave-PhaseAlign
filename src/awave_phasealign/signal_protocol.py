@@ -1006,7 +1006,19 @@ class CaptureAnalysis:
             valid & np.isfinite(frequencies)
             & np.isfinite(transfer.real) & np.isfinite(transfer.imag)
         )
-        return bool(np.count_nonzero(usable) >= 3)
+        if np.count_nonzero(usable) < 3:
+            return False
+        # Every SNR-accepted band must also have enough valid complex FRF
+        # bins. Conversely, a rejected band must already have been masked
+        # out of the FRF before it can enter a MeasurementSeries.
+        for band in bands:
+            band_bins = (frequencies >= band.low_hz) & (frequencies < band.high_hz)
+            valid_count = int(np.count_nonzero(usable & band_bins))
+            if band.accepted and valid_count < 3:
+                return False
+            if not band.accepted and valid_count:
+                return False
+        return True
 
     @property
     def recommendation_ready(self) -> bool:
