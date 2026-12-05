@@ -36,6 +36,7 @@ class MeasurementSession:
         required_repeats: int = 3,
         system_context_fingerprint: str | None = None,
         channel_group: tuple[int, ...] | None = None,
+        acoustic_crossover: AcousticCrossoverConfig | None = None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
@@ -50,6 +51,9 @@ class MeasurementSession:
                 raise ValueError(
                     "channel_group must be one A10D physical group: (1,) through (6,) or (7, 8)"
                 )
+        if acoustic_crossover is not None and not isinstance(acoustic_crossover, AcousticCrossoverConfig):
+            raise TypeError("acoustic_crossover must be an AcousticCrossoverConfig when supplied")
+        self._acoustic_crossover = acoustic_crossover
         self._context_fingerprint = context_fingerprint
         self._system_context_fingerprint = system_context_fingerprint
         self._channel_group = channel_group
@@ -60,6 +64,18 @@ class MeasurementSession:
             speaker_id, required_repeats=required_repeats
         )
         self._level_calibration: LevelCalibrationResult | None = None
+
+    @property
+    def acoustic_crossover(self) -> AcousticCrossoverConfig | None:
+        """User-entered acoustic HPF/LPF baseline; None means not documented."""
+        return self._acoustic_crossover
+
+    @property
+    def acoustic_crossover_fingerprint(self) -> str | None:
+        """Stable identity of the declared acoustic crossover configuration."""
+        if self._acoustic_crossover is None:
+            return None
+        return self._acoustic_crossover.fingerprint()
 
     @property
     def speaker_id(self) -> str:
