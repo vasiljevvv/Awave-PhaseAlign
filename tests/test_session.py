@@ -36,7 +36,7 @@ def _frf(*, phase_deg=0.0, frequencies=None, valid_range=None):
     )
 
 
-def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_range=None, bands=()):
+def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_range=None, bands=((100.0, 1000.0),)):
     frf = _frf(
         phase_deg=phase_deg, frequencies=frequencies, valid_range=valid_range
     ) if ready else None
@@ -223,3 +223,10 @@ def test_session_snapshots_frfs_and_exposes_only_read_only_arrays():
         stored.transfer.setflags(write=True)
     with pytest.raises(ValueError):
         stored.frequencies_hz.setflags(write=True)
+
+
+
+def test_capture_readiness_rejects_empty_frequency_snr_band_list():
+    analysis = _analysis(bands=())
+    assert analysis.frequency_snr_report.accepted
+    assert not analysis.capture_quality_ready
