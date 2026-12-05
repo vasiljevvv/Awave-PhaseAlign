@@ -957,6 +957,76 @@ def test_ess_harmonic_report_is_sensitive_to_added_capture_noise_but_not_a_gate(
     assert noisy_h2.peak_level_db > clean_h2.peak_level_db + 3.0
 
 
+def test_ess_harmonic_offsets_and_usable_bands_follow_sweep_duration_and_band():
+    sample_rate = 48_000
+    cases = (
+        (100.0, 8_000.0, 2.5),
+        (100.0, 12_000.0, 3.5),
+        (200.0, 12_000.0, 4.0),
+    )
+    for start_hz, end_hz, duration_s in cases:
+        protocol = build_protocol(ProtocolConfig(
+            sample_rate=sample_rate, sweep_duration_s=duration_s,
+            sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+        ))
+        start = protocol.sweep_start_sample
+        excitation = protocol.stereo[
+            start:start + protocol.sweep_length_samples, 0
+        ]
+        recording = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+        recording[start:start + len(excitation)] = 0.61 * excitation
+        deconvolution = deconvolve_log_sweep(
+            recording, excitation, sample_rate=sample_rate,
+            start_hz=start_hz, end_hz=end_hz,
+            sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+        )
+        report = assess_ess_harmonic_levels(
+            recording, protocol, float(start), deconvolution,
+            max_order=4, window_s=0.008,
+        )
+        by_order = {item.order: item for item in report.harmonics}
+        sweep_duration = protocol.sweep_length_samples / sample_rate
+        log_ratio = np.log(end_hz / start_hz)
+        for order, item in by_order.items():
+            expected_offset = sweep_duration * np.log(order) / log_ratio
+            expected_fmax = min(end_hz, sample_rate / (2.0 * order))
+            expected_fraction = np.log(expected_fmax / start_hz) / log_ratio
+            assert np.isclose(item.time_offset_s, expected_offset, atol=1e-12)
+            assert np.isclose(item.usable_fmax_hz, expected_fmax, atol=1e-12)
+            assert np.isclose(item.usable_sweep_fraction, expected_fraction, atol=1e-12)
+        # A longer sweep increases absolute harmonic separation, while the
+        # usable fundamental band is governed by Nyquist/order, not duration.
+        assert 2 in by_order
+        assert by_order[2].time_offset_s > 0.0
+
+
+def test_ess_harmonic_orders_without_nonaliased_fundamental_band_are_omitted():
+    sample_rate = 48_000
+    start_hz, end_hz = 5_000.0, 10_000.0
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=4.0,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    start = protocol.sweep_start_sample
+    excitation = protocol.stereo[
+        start:start + protocol.sweep_length_samples, 0
+    ]
+    recording = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+    recording[start:start + len(excitation)] = 0.61 * excitation
+    deconvolution = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz,
+        sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+    )
+    report = assess_ess_harmonic_levels(
+        recording, protocol, float(start), deconvolution,
+        max_order=5, window_s=0.008,
+    )
+    assert all(item.order < 5 for item in report.harmonics)
+    assert any("order 5: no non-aliased fundamental sweep band" in reason
+               for reason in report.reasons)
+
+
 def test_ess_harmonic_report_matches_finite_inverse_sweep_sidelobes_for_direct_path():
     sample_rate = 48_000
     start_hz, end_hz = 100.0, 8_000.0
