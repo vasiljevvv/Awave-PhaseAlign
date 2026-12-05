@@ -447,3 +447,47 @@ def test_frequency_dependent_snr_rejects_when_only_one_quiet_window_is_usable():
     assert all(not band.accepted for band in report.bands)
     assert all(band.noise_spread_db is None for band in report.bands)
     assert all("fewer than two usable quiet windows" in band.reason for band in report.bands)
+
+def test_frequency_dependent_snr_detects_late_noise_change_inside_long_post_gap():
+    from awave_phasealign.quality import assess_frequency_dependent_snr
+
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=1.0))
+    rng = np.random.default_rng(20261205)
+    recording = np.zeros(protocol.stereo.shape[0] + 2048, dtype=np.float64)
+    start = protocol.sweep_start_sample
+    count = protocol.sweep_length_samples
+    recording[start:start + count] = protocol.stereo[start:start + count, 0]
+    fs = protocol.sample_rate
+    pre_gap = protocol.sweep_start_sample - protocol.marker_1_sample - protocol.marker_length_samples
+    pre_start = max(0, start - pre_gap + int(0.025 * fs))
+    pre_end = start - int(0.025 * fs)
+    post_start = start + count + int(0.050 * fs)
+    post_end = min(
+        len(recording),
+        start + count + protocol.marker_post_gap_samples - int(0.025 * fs),
+    )
+    recording[pre_start:pre_end] += rng.normal(
+        0.0, 0.001, pre_end - pre_start
+    )
+    recording[post_start:post_end] += rng.normal(
+        0.0, 0.001, post_end - post_start
+    )
+
+    # The first equal-duration post segment remains quiet; interference starts
+    # only in the final segment, which the previous first-slice check missed.
+    segment_samples = pre_end - pre_start
+    late_start = post_start + 2 * segment_samples
+    late_end = min(post_end, late_start + segment_samples)
+    t = np.arange(late_end - late_start) / fs
+    recording[late_start:late_end] += 0.05 * np.sin(2 * np.pi * 150.0 * t)
+
+    report = assess_frequency_dependent_snr(
+        recording, protocol, start, _dummy_deconvolution(protocol),
+        bands_hz=((100.0, 200.0), (1000.0, 2000.0)),
+        min_snr_db=15.0,
+    )
+    assert not report.accepted
+    assert not report.bands[0].accepted
+    assert report.bands[0].noise_spread_db is not None
+    assert report.bands[0].noise_spread_db > 6.0
+    assert report.bands[1].accepted
