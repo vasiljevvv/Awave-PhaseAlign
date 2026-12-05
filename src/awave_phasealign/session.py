@@ -32,10 +32,16 @@ class MeasurementSession:
     def __init__(
         self, speaker_id: str, *, context_fingerprint: str,
         required_repeats: int = 3,
+        system_context_fingerprint: str | None = None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
+        if (system_context_fingerprint is not None
+                and (not isinstance(system_context_fingerprint, str)
+                     or not system_context_fingerprint.strip())):
+            raise ValueError("system_context_fingerprint must be a non-empty string when supplied")
         self._context_fingerprint = context_fingerprint
+        self._system_context_fingerprint = system_context_fingerprint
         self._workflow = MeasurementWorkflow(
             speaker_id, required_repeats=required_repeats
         )
@@ -57,6 +63,11 @@ class MeasurementSession:
     def context_fingerprint(self) -> str:
         """Fingerprint of the unchanged routing/device/calibration context."""
         return self._context_fingerprint
+
+    @property
+    def system_context_fingerprint(self) -> str | None:
+        """Shared vehicle, microphone, reference-path and DSP context for cross-emitter alignment."""
+        return self._system_context_fingerprint
 
     @property
     def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
