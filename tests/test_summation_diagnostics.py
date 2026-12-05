@@ -275,3 +275,11 @@ def test_complex_magnitude_scaling_handles_finite_components_near_float_max():
     assert result.status == "available"
     assert np.isfinite(result.weighted_rms_complex_residual_fraction)
     assert result.weighted_rms_complex_residual_fraction == pytest.approx(0.5, rel=1e-12)
+
+
+
+def test_summation_context_canonicalizes_integer_and_float_playback_levels():
+    integer_level = _contexts(playback_level_dbfs=-36)
+    float_level = _contexts(playback_level_dbfs=-36.0)
+    assert integer_level.playback_level_dbfs == -36.0
+    assert integer_level.fingerprint() == float_level.fingerprint()
