@@ -159,6 +159,31 @@ def optimize_system_alignment(
     ]
     if insufficient:
         raise ValueError("each emitter included in an overlap must have at least three usable bins")
+    pair_overlap = np.zeros((7, 7), dtype=np.int64)
+    for left in range(7):
+        for right in range(left + 1, 7):
+            count = int(np.count_nonzero(
+                usable & active_response[left] & active_response[right]
+            ))
+            pair_overlap[left, right] = count
+            pair_overlap[right, left] = count
+    connected = {A10D_REFERENCE_EMITTER_INDEX}
+    pending = [A10D_REFERENCE_EMITTER_INDEX]
+    while pending:
+        current = pending.pop()
+        for neighbor in range(7):
+            if pair_overlap[current, neighbor] >= 3 and neighbor not in connected:
+                connected.add(neighbor)
+                pending.append(neighbor)
+    disconnected = [
+        index for index, count in enumerate(emitter_overlap_counts)
+        if count > 0 and index not in connected
+    ]
+    if disconnected:
+        raise ValueError(
+            "every emitter with overlap data must be connected to the right CDT reference "
+            "through at least three common usable bins per link"
+        )
 
     f = f[usable]
     h = h[:, usable]
