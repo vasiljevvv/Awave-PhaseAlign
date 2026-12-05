@@ -926,7 +926,6 @@ def analyze_capture(
     peak_search_pre_s: float = 0.050,
     peak_search_post_s: float = 0.100,
     fft_length: int | None = None,
-    window_alpha: float = 0.10,
     band_guard_fraction: float = 0.02,
     min_broadband_snr_db: float = 20.0,
 ) -> CaptureAnalysis:
