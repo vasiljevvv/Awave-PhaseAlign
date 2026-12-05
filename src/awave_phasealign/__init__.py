@@ -8,7 +8,7 @@ from .optimizer import AlignmentResult, optimize_alignment
 from .signal_protocol import (
     CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, ProtocolConfig, ProtocolSignal, QualityReport,
     SweepDeconvolution, assess_capture_quality, build_inverse_sweep, build_protocol, deconvolve_log_sweep,
-    analyze_capture, compute_complex_frf, compute_complex_frf_from_sweep, detect_two_markers, estimate_clock_drift, estimate_sweep_start_sample, resample_to_playback_clock,
+    analyze_capture, compute_complex_frf, compute_complex_frf_from_sweep, detect_two_markers, estimate_clock_drift, estimate_sweep_start_sample, resample_to_playback_clock, resample_nominal_sample_rate,
 )
 from .workflow import MeasurementState, MeasurementWorkflow
 from .session import MeasurementSession, SessionRepeatabilityResult
@@ -33,7 +33,7 @@ __all__ = [
     "identify_two_input_fir", "optimize_alignment",
     "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
-    "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock",
+    "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock", "resample_nominal_sample_rate",
     "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "SessionRepeatabilityResult", "MeasurementSeries", "RepeatabilityReport", "SweepSnrReport",
     "assess_broadband_sweep_snr", "assess_ess_harmonic_levels", "assess_frequency_dependent_snr", "assess_ir_tail", "assess_repeatability", "IrTailReport", "FrequencyBandSnr", "FrequencyDependentSnrReport", "EssHarmonicLevel", "EssHarmonicReport",
     "LevelCalibrationConfig", "LevelCalibrationResult", "LevelProbeReport",
