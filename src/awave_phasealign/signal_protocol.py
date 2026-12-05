@@ -216,7 +216,7 @@ def _refine_marker_pair_separation(
     correlation = np.correlate(first, second, mode="full")
     center = segment_length - 1
     max_lag = min(128, max(16, marker_length // 10))
-    local = np.abs(correlation[center - max_lag:center + max_lag + 1])
+    local = correlation[center - max_lag:center + max_lag + 1]
     local_index = int(np.argmax(local))
     lag = float(local_index - max_lag)
     if 0 < local_index < len(local) - 1:
