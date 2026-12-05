@@ -316,7 +316,7 @@ def detect_two_markers(
     min_normalized_peak: float = 0.12,
     expected_first_marker_sample: int | None = None,
     first_marker_search_radius_samples: int = 24_000,
-    separation_tolerance_fraction: float = 0.03,
+    max_separation_error_ppm: float = 2_000.0,
 ) -> tuple[MarkerDetection, MarkerDetection]:
     """Detect two identical acoustic markers in a mono mic recording.
 
@@ -331,8 +331,9 @@ def detect_two_markers(
         raise ValueError("recording/template is too short")
     if not (0 < min_normalized_peak <= 1):
         raise ValueError("min_normalized_peak must be in (0, 1]")
-    if not (0 < separation_tolerance_fraction < 0.5):
-        raise ValueError("separation_tolerance_fraction must be in (0, 0.5)")
+    if (not np.isfinite(max_separation_error_ppm)
+            or not (0 < max_separation_error_ppm <= 100_000)):
+        raise ValueError("max_separation_error_ppm must be in (0, 100000]")
     if not isinstance(expected_separation_samples, (int, np.integer)) or expected_separation_samples <= len(template):
         raise ValueError("expected_separation_samples must be an integer longer than the marker")
     if not isinstance(first_marker_search_radius_samples, (int, np.integer)) or first_marker_search_radius_samples < 0:
@@ -374,7 +375,14 @@ def detect_two_markers(
     if first_peak < min_normalized_peak:
         raise ValueError(f"first marker not detected reliably ({first_peak:.3f})")
 
-    tolerance = max(3, int(expected_separation_samples * separation_tolerance_fraction))
+    # Marker separation is governed by the relative sample-clock error,
+    # not by a broad percentage of the multi-second protocol duration.
+    # A wide search can accept an unrelated marker-like transient when the
+    # actual second marker is missing. Keep only a small ppm-derived window.
+    tolerance = max(
+        3,
+        int(np.ceil(expected_separation_samples * max_separation_error_ppm * 1e-6)),
+    )
     lo = max(0, first_idx + expected_separation_samples - tolerance)
     hi = min(len(normalized), first_idx + expected_separation_samples + tolerance + 1)
     if lo >= hi:
@@ -969,6 +977,7 @@ def analyze_capture(
         expected_separation_samples=protocol.marker_separation_samples,
         expected_first_marker_sample=protocol.marker_1_sample,
         first_marker_search_radius_samples=first_marker_search_radius_samples,
+        max_separation_error_ppm=max_abs_drift_ppm,
     )
     clock = estimate_clock_drift(detections, protocol.marker_separation_samples)
     quality = assess_capture_quality(
