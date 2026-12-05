@@ -59,7 +59,7 @@ def execute_protocol_capture(
         raise RuntimeError("measurement session must be in PLAYBACK_CAPTURE")
     if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
         raise ValueError("context_fingerprint must be a non-empty string")
-    if context_fingerprint != session._context_fingerprint:
+    if context_fingerprint != session.context_fingerprint:
         raise ValueError("capture context does not match the measurement session")
     if session.selected_level_dbfs is None:
         raise RuntimeError("a successful fixed-level calibration is required")
