@@ -402,7 +402,7 @@ def test_frequency_dependent_snr_detects_stationary_colored_background():
         frequencies = np.fft.rfftfreq(length, d=1.0 / fs)
         spectrum /= np.sqrt(np.maximum(frequencies, 40.0))
         noise = np.fft.irfft(spectrum, n=length)
-        return noise * (0.025 / max(float(np.std(noise)), 1e-12))
+        return noise * (0.012 / max(float(np.std(noise)), 1e-12))
 
     recording[pre_start:pre_end] += colored_noise(pre_end - pre_start)
     recording[post_start:post_end] += colored_noise(post_end - post_start)
