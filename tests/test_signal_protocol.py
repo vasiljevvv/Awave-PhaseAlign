@@ -1240,7 +1240,7 @@ def test_marker_pair_clock_estimate_is_stable_with_shared_delayed_reflection_pat
     assert abs(estimate.drift_ppm) < 1.0
 
 
-def test_marker_pair_rejects_reference_path_change_larger_than_refinement_window():
+def test_marker_pair_path_delay_change_is_seen_as_clock_error_and_rejected_by_quality_gate():
     protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
     marker = protocol.stereo[
         protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
@@ -1252,11 +1252,20 @@ def test_marker_pair_rejects_reference_path_change_larger_than_refinement_window
     recording[first:first + len(marker)] = marker
     second = first + separation + path_change
     recording[second:second + len(marker)] = marker
-    with pytest.raises(ValueError, match="path changed|ambiguous"):
-        detect_two_markers(
-            recording, marker,
-            expected_separation_samples=separation,
-            expected_first_marker_sample=first,
-            first_marker_search_radius_samples=100,
-            max_separation_error_ppm=10_000,
-        )
+    # A pure acoustic-path latency change is indistinguishable from clock drift
+    # with only two identical markers. The conservative drift gate must reject
+    # the resulting apparent 4000 ppm error rather than claim to identify cause.
+    detected = detect_two_markers(
+        recording, marker,
+        expected_separation_samples=separation,
+        expected_first_marker_sample=first,
+        first_marker_search_radius_samples=100,
+        max_separation_error_ppm=10_000,
+    )
+    estimate = estimate_clock_drift(detected, separation)
+    assert estimate.drift_ppm == pytest.approx(path_change / separation * 1_000_000)
+    quality = assess_capture_quality(
+        recording, estimate, max_abs_drift_ppm=2_000
+    )
+    assert not quality.accepted
+    assert "clock drift" in quality.reasons[0]
