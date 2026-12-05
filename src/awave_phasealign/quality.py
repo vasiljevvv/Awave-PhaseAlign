@@ -530,28 +530,40 @@ def assess_frequency_dependent_snr(
         band_noise = float(np.mean(quiet_band_powers))
         noise_spread_db = None
         if len(usable_noise) >= 2:
-            # Compare equal-duration slices. Comparing whole pre/post windows
-            # would bias the result because their durations can differ greatly,
-            # and a single long periodogram has lower variance than a short one.
+            # Compare every equal-duration segment, not only the first slice.
+            # A transient or changing background late in a long post-gap must
+            # not be hidden by an otherwise quiet initial segment.
             stationarity_samples = min(len(quiet[index]) for index in usable_noise)
             stationarity_fft = 1 << (stationarity_samples - 1).bit_length()
+            stationarity_frequencies = np.fft.rfftfreq(
+                stationarity_fft, d=1.0 / fs
+            )
+            stationarity_mask = (
+                (stationarity_frequencies >= low)
+                & (stationarity_frequencies < high)
+            )
             stationarity_powers = []
             for index in usable_noise:
-                _, stationarity_psd = _one_sided_periodogram(
-                    quiet[index][:stationarity_samples], fs, stationarity_fft
-                )
-                stationarity_powers.append(float(
-                    np.sum(stationarity_psd[
-                        (np.fft.rfftfreq(stationarity_fft, d=1.0 / fs) >= low)
-                        & (np.fft.rfftfreq(stationarity_fft, d=1.0 / fs) < high)
-                    ]) * (fs / stationarity_fft)
-                ))
-            largest = max(stationarity_powers)
-            smallest = min(stationarity_powers)
-            if smallest <= 1e-30:
-                noise_spread_db = float('inf') if largest > 1e-30 else 0.0
+                segment = quiet[index]
+                segment_count = len(segment) // stationarity_samples
+                for segment_index in range(segment_count):
+                    begin = segment_index * stationarity_samples
+                    chunk = segment[begin:begin + stationarity_samples]
+                    _, stationarity_psd = _one_sided_periodogram(
+                        chunk, fs, stationarity_fft
+                    )
+                    stationarity_powers.append(float(
+                        np.sum(stationarity_psd[stationarity_mask])
+                        * (fs / stationarity_fft)
+                    ))
+            # Quantiles reduce sensitivity to one stochastic periodogram
+            # outlier while still detecting sustained changes across segments.
+            lower = float(np.percentile(stationarity_powers, 10))
+            upper = float(np.percentile(stationarity_powers, 90))
+            if lower <= 1e-30:
+                noise_spread_db = float('inf') if upper > 1e-30 else 0.0
             else:
-                noise_spread_db = float(10.0 * np.log10(largest / smallest))
+                noise_spread_db = float(10.0 * np.log10(upper / lower))
         net_signal = max(band_signal - band_noise, 0.0)
         if band_noise <= 1e-30:
             snr = float('inf') if band_signal > 1e-30 else float('-inf')
