@@ -102,3 +102,26 @@ def test_timing_marker_rejects_too_short_duration():
 def test_timing_marker_rejects_invalid_parameters(kwargs):
     with pytest.raises((ValueError, TypeError)):
         generate_timing_marker(**kwargs)
+
+
+
+@pytest.mark.parametrize("field,value", [
+    ("duration_s", True),
+    ("low_hz", "100"),
+    ("high_hz", False),
+    ("peak_level_dbfs", "-18"),
+    ("fade_duration_s", True),
+])
+def test_probe_rejects_non_numeric_or_boolean_fields(field, value):
+    values = {
+        "sample_rate": 48_000,
+        "duration_s": 1.0,
+        "low_hz": 100.0,
+        "high_hz": 1_000.0,
+        "peak_level_dbfs": -36.0,
+        "sweep": "log",
+        "fade_duration_s": 0.020,
+    }
+    values[field] = value
+    with pytest.raises(ValueError):
+        generate_probe(ProbeSpec(**values))
