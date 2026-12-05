@@ -511,3 +511,47 @@ def test_frequency_dependent_snr_detects_late_noise_change_inside_long_post_gap(
     assert report.bands[0].noise_spread_db is not None
     assert report.bands[0].noise_spread_db > 6.0
     assert report.bands[1].accepted
+
+
+
+def test_repeated_frf_gate_detects_narrowband_interference_present_only_during_one_sweep():
+    from awave_phasealign.signal_protocol import compute_complex_frf_from_sweep
+
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=1.0))
+    start = protocol.sweep_start_sample
+    sweep = protocol.stereo[start:start + protocol.sweep_length_samples, 0]
+    recordings = []
+    rng = np.random.default_rng(20261206)
+    for repeat in range(3):
+        recording = np.zeros(protocol.stereo.shape[0] + 2048, dtype=np.float64)
+        recording[start:start + len(sweep)] = sweep
+        # A narrowband external tone occurs during the second sweep only.
+        # It is absent from both quiet windows, so the quiet-window SNR gate
+        # cannot observe it directly.
+        if repeat == 1:
+            t = np.arange(len(sweep), dtype=np.float64) / protocol.sample_rate
+            recording[start:start + len(sweep)] += (
+                0.08 * np.sin(2.0 * np.pi * 150.0 * t + 0.37)
+            )
+        # Add tiny independent broadband noise so this is not a zero-noise
+        # idealization; it is deliberately far below the injected tone.
+        recording += rng.normal(0.0, 1e-6, len(recording))
+        recordings.append(compute_complex_frf_from_sweep(
+            recording,
+            sweep,
+            float(start),
+            sample_rate=protocol.sample_rate,
+            pre_s=0.075,
+            post_s=0.500,
+            sweep_start_hz=protocol.sweep_start_frequency_hz,
+            sweep_end_hz=protocol.sweep_end_frequency_hz,
+        ))
+
+    report = assess_repeatability(recordings)
+    assert not report.accepted
+    assert report.measurement_count == 3
+    assert (
+        report.phase_std_max_deg > 45.0
+        or report.magnitude_std_p95_db > 1.0
+    )
+    assert any("spread" in reason or "localized" in reason for reason in report.reasons)
