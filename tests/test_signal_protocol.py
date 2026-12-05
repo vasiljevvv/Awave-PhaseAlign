@@ -144,6 +144,37 @@ def test_complex_frf_restores_absolute_delay_phase():
     assert np.max(relative_error) < 0.02
 
 
+def test_full_band_sweep_frf_keeps_low_frequency_phase_stable():
+    sample_rate = 48_000
+    start_hz, end_hz = 20.0, 20_000.0
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=5.5,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    sweep_n = round(5.5 * sample_rate)
+    excitation = protocol.stereo[
+        protocol.sweep_start_sample:protocol.sweep_start_sample + sweep_n, 0
+    ]
+    system_ir = np.zeros(512)
+    system_ir[120] = 1.0
+    system_ir[300] = 0.3
+    recording = np.pad(np.convolve(excitation, system_ir), (500, 1000))
+    deconvolution = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz, sweep_start_sample=500,
+    )
+    frf = compute_complex_frf(deconvolution, sample_rate=sample_rate, fft_length=65_536)
+    frequencies = frf.frequencies_hz
+    expected = np.exp(-2j * np.pi * frequencies * 120 / sample_rate) * (
+        1.0 + 0.3 * np.exp(-2j * np.pi * frequencies * 180 / sample_rate)
+    )
+    valid = frf.valid_bins & (frequencies >= 25) & (frequencies <= 100)
+    relative_error = np.abs(frf.transfer[valid] - expected[valid]) / np.maximum(
+        np.abs(expected[valid]), 1e-12
+    )
+    assert np.max(relative_error) < 0.02
+
+
 def test_quality_gate_rejects_clipping_and_excess_drift():
     clock = estimate_clock_drift((
         type("M", (), {"sample_position": 0.0, "normalized_peak": 0.9})(),
