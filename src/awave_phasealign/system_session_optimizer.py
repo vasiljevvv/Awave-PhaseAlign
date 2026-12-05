@@ -1,7 +1,8 @@
-"""Build optimizer input only from accepted measurement sessions.
+"""Build phase-alignment input from accepted REW-baselined measurement sessions.
 
-The caller supplies crossover/passband masks explicitly. This module never
-infers driver bands from speaker names or measured response magnitude.
+No acoustic crossover descriptors or user-drawn passband masks are required.
+The optimizer uses only repeat-common valid FRF bins; measured magnitudes provide
+continuous contribution weighting, never hard crossover cutoffs.
 """
 from __future__ import annotations
 
@@ -14,17 +15,11 @@ from .global_optimizer import (
 )
 from .session import MeasurementSession
 from .workflow import MeasurementState
-from .crossover_config import (
-    EmitterAcousticCrossover, acoustic_crossover_fingerprint,
-    validate_system_acoustic_crossovers,
-)
 
 
 def optimize_measured_system(
     sessions: Sequence[MeasurementSession],
     *,
-    active_masks: np.ndarray,
-    acoustic_crossovers: Sequence[EmitterAcousticCrossover],
     delay_candidates_ms: np.ndarray,
     allow_polarity_inversion: bool = True,
     max_iterations: int = 20,
@@ -36,16 +31,17 @@ def optimize_measured_system(
     required repeat series and passed actual repeatability assessment, which
     places it in RECOMMENDATION state.
 
-    acoustic_crossovers is the mandatory user description of actual acoustic
-    HPF/LPF boundaries, not the A10D digital filter menu. The exact declaration
-    is fingerprinted and must match the fingerprint captured by every session.
-    A changed boundary invalidates old sessions. These descriptors do not prove
-    acoustic slope or define hard cutoffs: active_masks remain derived separately
-    from measured/validated acoustic evidence and are supplied here.
+    REW is responsible for the acoustic response, crossover and EQ baseline.
+    This optimizer does not accept or alter crossover/EQ settings. The caller
+    must attest one unchanged shared system baseline through each session's
+    system_context_fingerprint. That identity covers the REW/A10D response setup,
+    routing, vehicle, reference path and microphone position.
 
-    active_masks is a user/project-derived boolean array [7, frequency_bins]
-    describing selected crossover passbands. It is intersected with bins valid
-    in every accepted repeat for that emitter. No passband is guessed.
+    For each emitter, usable bins are the intersection of valid bins across all
+    accepted repeats. There are no nominal-frequency cutoffs or user-entered
+    passband masks. The downstream objective weights bins continuously by the
+    measured complex-FRF magnitudes, so weak out-of-band contributions naturally
+    carry less weight without inventing a hard boundary.
 
     The representative FRF is the complex arithmetic mean across accepted
     repeats, computed only on bins valid in every repeat. Coherence is not
@@ -53,8 +49,6 @@ def optimize_measured_system(
     """
     if not isinstance(sessions, Sequence) or isinstance(sessions, (str, bytes)):
         raise TypeError("sessions must be a sequence of seven MeasurementSession objects")
-    validated_crossovers = validate_system_acoustic_crossovers(acoustic_crossovers)
-    expected_acoustic_fingerprint = acoustic_crossover_fingerprint(validated_crossovers)
     if len(sessions) != 7:
         raise ValueError("exactly seven sessions are required in A10D physical output order")
     if any(not isinstance(session, MeasurementSession) for session in sessions):
@@ -77,8 +71,6 @@ def optimize_measured_system(
             "sessions must be bound to A10D output groups in exact order: "
             "(1,), (2,), (3,), (4,), (5,), (6,), (7, 8)"
         )
-    if tuple(item.channel_group for item in validated_crossovers) != actual_groups:
-        raise ValueError("acoustic crossover records do not match the physical channel groups of the sessions")
     for index, session in enumerate(sessions):
         if session.state is not MeasurementState.RECOMMENDATION:
             raise RuntimeError(
@@ -89,13 +81,6 @@ def optimize_measured_system(
             raise RuntimeError(f"session {index} does not contain a complete accepted repeat series")
         if not session.speaker_id.strip():
             raise ValueError(f"session {index} has an empty emitter identifier")
-
-    for index, session in enumerate(sessions):
-        if session.acoustic_crossover_fingerprint != expected_acoustic_fingerprint:
-            raise ValueError(
-                f"session {index} acoustic crossover fingerprint is missing or stale; "
-                "remeasure after changing acoustic HPF/LPF"
-            )
 
     first_grid = np.asarray(sessions[0].responses[0].frequencies_hz, dtype=np.float64)
     if first_grid.ndim != 1 or len(first_grid) < 3:
@@ -109,10 +94,6 @@ def optimize_measured_system(
                     f"session {index} repeat {repeat_index} uses an incompatible frequency grid"
                 )
 
-    raw_masks = np.asarray(active_masks)
-    if raw_masks.shape != (7, len(first_grid)) or raw_masks.dtype != np.bool_:
-        raise ValueError("active_masks must be a boolean array shaped [7, frequency_bins]")
-
     responses = np.zeros((7, len(first_grid)), dtype=np.complex128)
     usable_masks = np.zeros((7, len(first_grid)), dtype=np.bool_)
     for index, session in enumerate(sessions):
@@ -120,7 +101,9 @@ def optimize_measured_system(
         common_valid = np.logical_and.reduce([
             np.asarray(response.valid_bins, dtype=np.bool_) for response in repeats
         ])
-        selected = raw_masks[index] & common_valid
+        if common_valid.shape != first_grid.shape:
+            raise ValueError(f"session {index} contains an invalid valid_bins shape")
+        selected = common_valid
         if not np.any(selected):
             raise ValueError(
                 f"session {index} has no bins jointly valid across repeats inside its selected passband"
