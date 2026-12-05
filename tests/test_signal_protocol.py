@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from awave_phasealign.signal_protocol import (
     ProtocolConfig, build_protocol, detect_two_markers, estimate_clock_drift,
-    resample_to_playback_clock, assess_capture_quality,
+    resample_to_playback_clock, assess_capture_quality, deconvolve_log_sweep,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 
@@ -52,13 +52,58 @@ def test_marker_detection_and_clock_drift_estimation():
     assert abs(estimate.drift_ppm - 350) < 50
 
 
-def test_resampling_compensates_clock_scale():
-    x = np.sin(2 * np.pi * np.arange(10000) / 100)
+def test_windowed_sinc_resampling_compensates_clock_scale_and_preserves_phase():
+    sample_rate = 48_000
     ratio = 1.0008
-    stretched = np.interp(np.arange(int(len(x) * ratio)) / ratio, np.arange(len(x)), x)
-    corrected = resample_to_playback_clock(stretched, ratio)
-    assert len(corrected) == len(x)
-    assert np.sqrt(np.mean((corrected - x) ** 2)) < 0.002
+    source_n = 80_000
+    source_t = np.arange(source_n) / (ratio * sample_rate)
+    captured = np.sin(2 * np.pi * 10_000 * source_t)
+    corrected = resample_to_playback_clock(captured, ratio)
+    target_t = np.arange(len(corrected)) / sample_rate
+    expected = np.sin(2 * np.pi * 10_000 * target_t)
+    interior = slice(100, -100)
+    assert abs(len(corrected) - round(source_n / ratio)) <= 1
+    assert np.sqrt(np.mean((corrected[interior] - expected[interior]) ** 2)) < 1e-4
+
+
+def test_windowed_sinc_resampler_validates_parameters_and_identity_path():
+    x = np.random.default_rng(7).normal(size=1024)
+    assert np.array_equal(resample_to_playback_clock(x, 1.0), x)
+    with pytest.raises(ValueError):
+        resample_to_playback_clock(x, 1.0, half_length=4)
+    with pytest.raises(ValueError):
+        resample_to_playback_clock(x, 0.0)
+
+
+def test_log_sweep_deconvolution_recovers_known_linear_ir():
+    sample_rate = 48_000
+    duration = 1.5
+    start_hz, end_hz = 30.0, 18_000.0
+    config = ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=duration,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    )
+    protocol = build_protocol(config)
+    sweep_n = round(duration * sample_rate)
+    excitation = protocol.stereo[
+        protocol.sweep_start_sample:protocol.sweep_start_sample + sweep_n, 0
+    ]
+    system_ir = np.zeros(512)
+    system_ir[120] = 1.0
+    system_ir[300] = 0.3
+    recorded_sweep = np.convolve(excitation, system_ir)
+    recording = np.pad(recorded_sweep, (500, 1000))
+    result = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz,
+        sweep_start_sample=500 + protocol.sweep_start_sample,
+        ir_pre_s=0.002, ir_post_s=0.020,
+    )
+    assert result.detected_peak_sample == result.expected_linear_peak_sample + 120
+    peak_index = result.detected_peak_sample - result.ir_start_sample
+    assert abs(result.impulse_response[peak_index] - 1.0) < 0.01
+    reflection_index = peak_index + 180
+    assert abs(result.impulse_response[reflection_index] / result.impulse_response[peak_index] - 0.3) < 0.02
 
 
 def test_quality_gate_rejects_clipping_and_excess_drift():
