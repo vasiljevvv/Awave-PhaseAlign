@@ -1,9 +1,9 @@
-"Two-input / one-microphone acoustic path identification.
+"""Two-input / one-microphone acoustic path identification.
 
 The estimator solves a time-domain MIMO FIR least-squares problem:
  y[n] = sum h_ref[k] x_ref[n-k] + sum h_test[k] x_test[n-k] + noise[n].
 Inputs must share a sample timeline; asynchronous clock correction is separate.
-"
+"""
 from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
