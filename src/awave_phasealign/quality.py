@@ -290,3 +290,64 @@ class MeasurementSeries:
                 f"repeat series is incomplete: {len(self.responses)}/{self.required_repeats}"
             )
         return assess_repeatability(self.responses, **kwargs)
+
+
+
+@dataclass(frozen=True)
+class IrTailReport:
+    """Descriptive diagnostic for energy remaining at the end of the IR window.
+
+    This report deliberately has no pass/fail threshold: a suitable truncation
+    limit depends on the room, vehicle, driver band and intended analysis.
+    """
+    tail_duration_s: float
+    tail_energy_fraction: float
+    tail_peak_relative_db: float
+    post_peak_energy: float
+    post_peak_sample_count: int
+
+
+def assess_ir_tail(
+    deconvolution: SweepDeconvolution,
+    *,
+    tail_fraction: float = 0.10,
+) -> IrTailReport:
+    """Quantify late energy in the final fraction of the post-peak IR window.
+
+    The metric is a warning signal for possible response-window truncation,
+    not a reverberation-time estimate and not an automatic quality gate.
+    """
+    ir = np.asarray(deconvolution.impulse_response, dtype=np.float64)
+    if ir.ndim != 1 or len(ir) < 3 or not np.all(np.isfinite(ir)):
+        raise ValueError("impulse response must be a finite one-dimensional array")
+    if (not np.isfinite(deconvolution.detected_peak_sample)
+            or not np.isfinite(deconvolution.ir_start_sample)):
+        raise ValueError("IR time positions must be finite")
+    if not np.isfinite(deconvolution.sample_rate) or deconvolution.sample_rate <= 0:
+        raise ValueError("sample_rate must be positive")
+    if not np.isfinite(tail_fraction) or not (0 < tail_fraction <= 0.5):
+        raise ValueError("tail_fraction must be in (0, 0.5]")
+
+    peak_index = int(round(
+        deconvolution.detected_peak_sample - deconvolution.ir_start_sample
+    ))
+    if peak_index < 0 or peak_index >= len(ir) - 1:
+        raise ValueError("detected IR peak lies outside the usable IR window")
+    post_peak = ir[peak_index:]
+    energy = float(np.dot(post_peak, post_peak))
+    if not np.isfinite(energy) or energy <= 1e-30:
+        raise ValueError("post-peak IR has negligible energy")
+
+    tail_count = max(1, int(np.ceil(len(post_peak) * tail_fraction)))
+    tail = post_peak[-tail_count:]
+    tail_energy = float(np.dot(tail, tail))
+    peak_amplitude = float(np.max(np.abs(post_peak)))
+    tail_peak = float(np.max(np.abs(tail)))
+    relative = max(tail_peak / max(peak_amplitude, 1e-15), 1e-15)
+    return IrTailReport(
+        tail_duration_s=tail_count / float(deconvolution.sample_rate),
+        tail_energy_fraction=float(np.clip(tail_energy / energy, 0.0, 1.0)),
+        tail_peak_relative_db=float(20.0 * np.log10(relative)),
+        post_peak_energy=energy,
+        post_peak_sample_count=len(post_peak),
+    )
