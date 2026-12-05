@@ -445,10 +445,8 @@ def test_end_to_end_measurement_accepts_target_arriving_before_reference():
     )
     recorded = np.pad(recorded, (317, 2000))
     capture_positions = np.arange(int(len(recorded) * ratio), dtype=np.float64) / ratio
-    capture = np.interp(
-        capture_positions, np.arange(len(recorded), dtype=np.float64), recorded,
-        left=0.0, right=0.0,
-    )
+    padded_recording = np.pad(recorded, (32, 32))
+    capture = _sample_fractional_positions(padded_recording, capture_positions + 32)
     result = analyze_capture(capture, protocol)
     assert result.quality_report.accepted
     assert abs(result.clock_estimate.drift_ppm - 250.0) < 3.0
@@ -463,7 +461,11 @@ def test_end_to_end_measurement_accepts_target_arriving_before_reference():
     expected_frf = np.exp(-2j * np.pi * frequencies * expected_relative_delay)
     valid = result.frf.valid_bins & (frequencies >= 100) & (frequencies <= 15_000)
     phase_transfer_error = np.abs(result.frf.transfer[valid] - expected_frf[valid])
-    assert np.percentile(phase_transfer_error, 95) < 0.01
+    assert np.percentile(phase_transfer_error, 95) < 0.01, (
+        float(result.clock_estimate.drift_ppm),
+        float(np.percentile(phase_transfer_error, 95)),
+        float(frequencies[valid][int(np.argmax(phase_transfer_error))]),
+    )
 
 
 def test_complex_frf_survives_stronger_late_reflection_than_direct_path():
