@@ -181,3 +181,24 @@ def test_system_optimizer_rejects_reused_capture_context_for_two_emitters():
             sessions, active_masks=masks,
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
+
+
+def test_system_optimizer_rejects_sessions_passed_in_wrong_physical_channel_order():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    sessions[0], sessions[1] = sessions[1], sessions[0]
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+
+    with pytest.raises(ValueError, match="exact order"):
+        optimize_measured_system(
+            sessions, active_masks=masks,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
+def test_measurement_session_rejects_boolean_as_physical_channel_number():
+    with pytest.raises(ValueError, match="channel_group"):
+        MeasurementSession(
+            "invalid_channel", context_fingerprint="route-invalid",
+            channel_group=(True,),
+        )
