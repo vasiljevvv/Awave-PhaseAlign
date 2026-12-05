@@ -627,3 +627,57 @@ def test_full_sweep_frf_preserves_long_decaying_multipath_tail_inside_post_windo
     )
     assert np.count_nonzero(valid) > 1000
     assert np.percentile(relative_error, 95) < 0.02
+
+
+def test_extending_frf_post_window_reduces_bias_when_response_tail_exceeds_500ms():
+    sample_rate = 48_000
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate,
+        sweep_duration_s=1.5,
+        marker_gap_s=0.1,
+        marker_post_gap_s=0.75,
+        sweep_start_hz=30.0,
+        sweep_end_hz=18_000.0,
+    ))
+    rng = np.random.default_rng(650500)
+    direct_delay = round(0.008 * sample_rate)
+    tail_length = round(0.650 * sample_rate)
+    impulse = np.zeros(direct_delay + tail_length + 1, dtype=np.float64)
+    impulse[direct_delay] = 1.0
+    tail_time = np.arange(tail_length + 1) / sample_rate
+    tail = rng.normal(0.0, 1.0, tail_length + 1)
+    tail *= 0.08 * np.exp(-tail_time / 0.28)
+    impulse[direct_delay:] += tail
+
+    response = np.convolve(protocol.stereo[:, 0], impulse)
+    response = np.pad(response, (300, 2048))
+    excitation = protocol.stereo[
+        protocol.sweep_start_sample:
+        protocol.sweep_start_sample + protocol.sweep_length_samples, 0
+    ]
+    sweep_start = protocol.sweep_start_sample + 300
+    short = compute_complex_frf_from_sweep(
+        response, excitation, sweep_start,
+        sample_rate=sample_rate, pre_s=0.075, post_s=0.500,
+        sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+        fft_length=131_072,
+    )
+    extended = compute_complex_frf_from_sweep(
+        response, excitation, sweep_start,
+        sample_rate=sample_rate, pre_s=0.075, post_s=0.700,
+        sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+        fft_length=131_072,
+    )
+    expected = np.fft.rfft(impulse, n=131_072)
+    frequencies = short.frequencies_hz
+    valid = (
+        short.valid_bins & extended.valid_bins
+        & (frequencies >= 100.0) & (frequencies <= 15_000.0)
+        & (np.abs(expected) > 0.15)
+    )
+    short_error = np.abs(short.transfer[valid] - expected[valid]) / np.abs(expected[valid])
+    extended_error = (
+        np.abs(extended.transfer[valid] - expected[valid]) / np.abs(expected[valid])
+    )
+    assert np.percentile(short_error, 95) > 0.02
+    assert np.percentile(extended_error, 95) < np.percentile(short_error, 95) * 0.5
