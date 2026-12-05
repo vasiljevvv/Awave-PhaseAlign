@@ -908,6 +908,8 @@ class CaptureAnalysis:
     broadband_snr_report: SweepSnrReport | None = None
     ir_tail_report: IrTailReport | None = None
     frequency_snr_report: FrequencyDependentSnrReport | None = None
+    capture_sample_rate_hz: int | None = None
+    nominal_capture_to_playback_ratio: float = 1.0
 
     @property
     def capture_quality_ready(self) -> bool:
@@ -983,6 +985,7 @@ def analyze_capture(
     recording: np.ndarray,
     protocol: ProtocolSignal,
     *,
+    capture_sample_rate: int | None = None,
     first_marker_search_radius_samples: int = 24_000,
     max_abs_drift_ppm: float = 2_000.0,
     min_marker_peak: float = 0.20,
@@ -1003,8 +1006,11 @@ def analyze_capture(
     position inferred from the first acoustic reference marker. The deconvolved
     IR remains available as a diagnostic product.
 
-    Input is a mono microphone capture at the microphone's native sample clock.
-    The stereo playback protocol must be the exact signal used for playback.
+    Input is a mono microphone capture at its native sample rate. If that rate
+    differs from the playback protocol rate, a nominal-rate conversion is
+    performed first. The two acoustic markers then estimate only the residual
+    relative clock drift. The stereo playback protocol must be the exact signal
+    used for playback.
     A failed preliminary quality gate returns no FRF and no recommendation-ready
     result. Passing this gate does not imply adequate per-bin SNR or low distortion.
     """
@@ -1013,6 +1019,21 @@ def analyze_capture(
         raise ValueError("recording must be a non-empty finite mono signal")
     if protocol.sample_rate <= 0 or protocol.sweep_channel not in {"left", "right"}:
         raise ValueError("protocol metadata is invalid")
+    if capture_sample_rate is None:
+        capture_rate = int(protocol.sample_rate)
+    elif (isinstance(capture_sample_rate, bool)
+            or not isinstance(capture_sample_rate, (int, np.integer))
+            or capture_sample_rate < 8_000):
+        raise ValueError("capture_sample_rate must be an integer >= 8000 Hz")
+    else:
+        capture_rate = int(capture_sample_rate)
+    if protocol.sweep_end_frequency_hz >= capture_rate / 2:
+        raise ValueError("capture sample rate Nyquist frequency must exceed the protocol sweep upper frequency")
+    nominal_ratio = capture_rate / protocol.sample_rate
+    nominal_resampled = (
+        raw.copy() if capture_rate == protocol.sample_rate
+        else resample_to_playback_clock(raw, nominal_ratio)
+    )
     pre_gap_samples = protocol.sweep_start_sample - protocol.marker_1_sample - protocol.marker_length_samples
     required_pre_gap = int(round((ir_pre_s + 0.025) * protocol.sample_rate))
     required_post_gap = int(round((ir_post_s + 0.025) * protocol.sample_rate))
@@ -1026,7 +1047,7 @@ def analyze_capture(
     if len(marker_template) != protocol.marker_length_samples:
         raise ValueError("protocol does not contain a complete reference marker")
     detections = detect_two_markers(
-        raw,
+        nominal_resampled,
         marker_template,
         expected_separation_samples=protocol.marker_separation_samples,
         expected_first_marker_sample=protocol.marker_1_sample,
@@ -1042,10 +1063,14 @@ def analyze_capture(
         max_clipping_fraction=max_clipping_fraction,
     )
     if not quality.accepted:
-        return CaptureAnalysis(clock, quality, None, None, None, None)
+        return CaptureAnalysis(
+            clock, quality, None, None, None, None,
+            capture_sample_rate_hz=capture_rate,
+            nominal_capture_to_playback_ratio=nominal_ratio,
+        )
 
     corrected = resample_to_playback_clock(
-        raw, clock.capture_samples_per_playback_sample
+        nominal_resampled, clock.capture_samples_per_playback_sample
     )
     # Re-detect the first marker after clock correction. This removes the
     # matched-filter bias caused by correlating a playback-clock template
@@ -1112,4 +1137,5 @@ def analyze_capture(
     return CaptureAnalysis(
         clock, quality, corrected, sweep_start, deconvolution, frf,
         broadband_snr, ir_tail, frequency_snr,
+        capture_rate, nominal_ratio,
     )
