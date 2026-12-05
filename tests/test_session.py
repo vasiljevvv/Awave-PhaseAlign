@@ -219,3 +219,7 @@ def test_session_snapshots_frfs_and_exposes_only_read_only_arrays():
         stored.transfer[0] = 0.0
     with pytest.raises(ValueError):
         stored.frequencies_hz[0] = 0.0
+    with pytest.raises(ValueError):
+        stored.transfer.setflags(write=True)
+    with pytest.raises(ValueError):
+        stored.frequencies_hz.setflags(write=True)
