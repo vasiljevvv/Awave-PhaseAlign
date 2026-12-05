@@ -192,3 +192,19 @@ def test_optimizer_rejects_an_emitter_with_too_few_overlap_bins():
             frequencies, responses, active_masks=active,
             delay_candidates_ms=np.array([0.0]),
         )
+
+
+
+def test_optimizer_rejects_overlap_clusters_disconnected_from_reference():
+    frequencies = np.linspace(100.0, 1_000.0, 20)
+    responses = np.ones((7, len(frequencies)), dtype=np.complex128)
+    active = np.zeros(responses.shape, dtype=bool)
+    active[1, :10] = True
+    active[0, :10] = True
+    active[2, 10:] = True
+    active[3, 10:] = True
+    with pytest.raises(ValueError, match="connected to the right CDT reference"):
+        optimize_system_alignment(
+            frequencies, responses, active_masks=active,
+            delay_candidates_ms=np.array([0.0]),
+        )
