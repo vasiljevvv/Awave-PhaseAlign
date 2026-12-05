@@ -115,7 +115,7 @@ def test_marker_failure_blocks_all_sweep_probes_and_routing_prompts():
         marker_probe=lambda level: _report(level, stable=False),
         sweep_probe=lambda target, level: calls.append(target.emitter_id) or _report(level),
         confirm_marker_routing=lambda: True,
-        confirm_sweep_routing=lambda target: calls.append(("confirm", target.emitter_id) or True),
+        confirm_sweep_routing=lambda target: (calls.append(("confirm", target.emitter_id)) or True),
         marker_context_fingerprint="marker-context",
         emitters=[_target("cdt-left", (1,))],
     )
