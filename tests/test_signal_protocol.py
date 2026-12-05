@@ -957,6 +957,49 @@ def test_ess_harmonic_report_is_sensitive_to_added_capture_noise_but_not_a_gate(
     assert noisy_h2.peak_level_db > clean_h2.peak_level_db + 3.0
 
 
+def test_ess_harmonic_report_matches_finite_inverse_sweep_sidelobes_for_direct_path():
+    sample_rate = 48_000
+    start_hz, end_hz = 100.0, 8_000.0
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=2.5,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    start = protocol.sweep_start_sample
+    excitation = protocol.stereo[
+        start:start + protocol.sweep_length_samples, 0
+    ]
+    recording = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+    recording[start:start + len(excitation)] = 0.73 * excitation
+    deconvolution = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz,
+        sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+    )
+    report = assess_ess_harmonic_levels(
+        recording, protocol, float(start), deconvolution,
+        max_order=2, window_s=0.008,
+    )
+    h2 = next(item for item in report.harmonics if item.order == 2)
+
+    # In a linear direct path, pre-peak H2-window energy is the finite
+    # autocorrelation sidelobe of the exact excitation/inverse-filter pair.
+    reference = 0.73 * _fft_full_convolution(
+        excitation, deconvolution.inverse_filter
+    )
+    offset_s = (
+        protocol.sweep_length_samples / sample_rate
+        * np.log(2.0) / np.log(end_hz / start_hz)
+    )
+    center = deconvolution.detected_peak_sample - offset_s * sample_rate
+    half_window = round(0.008 * sample_rate / 2.0)
+    begin = int(np.floor(center)) - half_window - start
+    end = int(np.floor(center)) + half_window + 1 - start
+    expected_peak = np.max(np.abs(reference[begin:end]))
+    expected_ratio = expected_peak / abs(deconvolution.peak_value)
+    expected_db = 20.0 * np.log10(expected_ratio)
+    assert np.isclose(h2.peak_level_db, expected_db, atol=1e-8)
+
+
 def test_ess_harmonic_ratio_is_level_invariant_for_a_linear_direct_path():
     sample_rate = 48_000
     start_hz, end_hz = 100.0, 8_000.0
