@@ -287,7 +287,7 @@ def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
     raw = np.pad(raw, (250, 0))
     result = analyze_capture(
         raw, protocol, ir_pre_s=0.010, ir_post_s=0.050,
-        fft_length=16_384, window_alpha=0.0,
+        fft_length=131_072,
     )
     assert result.quality_report.accepted
     assert abs(result.clock_estimate.drift_ppm - 400) < 2, (
@@ -337,7 +337,7 @@ def test_capture_pipeline_blocks_recommendation_when_broadband_snr_is_low():
     raw = np.pad(raw, (250, 0))
     result = analyze_capture(
         raw, protocol, ir_pre_s=0.010, ir_post_s=0.050,
-        fft_length=16_384, window_alpha=0.0, min_broadband_snr_db=20.0,
+        fft_length=131_072, min_broadband_snr_db=20.0,
     )
     assert result.quality_report.accepted
     assert result.broadband_snr_report is not None
@@ -481,7 +481,7 @@ def test_complex_frf_survives_stronger_late_reflection_than_direct_path():
         + np.convolve(protocol.stereo[:, 0], target_ir)
     )
     recorded = np.pad(recorded, (211, 2000))
-    result = analyze_capture(recorded, protocol, window_alpha=0.0)
+    result = analyze_capture(recorded, protocol)
     assert result.frf is not None
     frequencies = result.frf.frequencies_hz
     # FRF time origin is the acoustic right-CDT marker (55 ms), not
