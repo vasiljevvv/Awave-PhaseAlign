@@ -86,10 +86,10 @@ def optimize_system_alignment(
         raise ValueError("frequency_hz must be positive and strictly increasing")
     if h_input.shape != (7, len(f)):
         raise ValueError("responses must have shape [7, len(frequency_hz)]")
-    if not np.all(np.isfinite(h_input[masks_input])):
-        raise ValueError("active complex FRF bins must be finite")
     if masks_input.shape != h_input.shape or masks_input.dtype != np.bool_:
         raise ValueError("active_masks must be a boolean array with the same shape as responses")
+    if not np.all(np.isfinite(h_input[masks_input])):
+        raise ValueError("active complex FRF bins must be finite")
     if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
         raise ValueError("max_iterations must be a positive integer")
     if not isinstance(allow_polarity_inversion, bool):
