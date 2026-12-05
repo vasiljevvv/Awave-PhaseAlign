@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .quality import FrequencyDependentSnrReport, IrTailReport, SweepSnrReport
 import numpy as np
+from .excitation import ProbeSpec, generate_probe, generate_timing_marker
 
 
 @dataclass(frozen=True)
@@ -163,11 +164,22 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     post_gap_n = round(config.marker_post_gap_s * sr)
     sweep_n = round(config.sweep_duration_s * sr)
     fade_n = round(config.fade_duration_s * sr)
-    marker = _chirp(config.marker_start_hz, config.marker_end_hz, marker_n, sr)
-    marker *= config.marker_level / max(float(np.max(np.abs(marker))), 1e-12)
-    sweep = _log_sweep(config.sweep_start_hz, config.sweep_end_hz, sweep_n, sr)
-    sweep = _fade(sweep, fade_n)
-    sweep *= config.sweep_level / max(float(np.max(np.abs(sweep))), 1e-12)
+    marker = generate_timing_marker(
+        sample_rate=sr,
+        duration_s=config.marker_duration_s,
+        low_hz=config.marker_start_hz,
+        high_hz=config.marker_end_hz,
+        peak_level_dbfs=20.0 * np.log10(config.marker_level),
+    ).samples
+    sweep = generate_probe(ProbeSpec(
+        sample_rate=sr,
+        duration_s=config.sweep_duration_s,
+        low_hz=config.sweep_start_hz,
+        high_hz=config.sweep_end_hz,
+        peak_level_dbfs=20.0 * np.log10(config.sweep_level),
+        sweep="log",
+        fade_duration_s=config.fade_duration_s,
+    )).samples
 
     marker_1 = round(config.pre_roll_s * sr)
     sweep_start = marker_1 + marker_n + pre_gap_n
