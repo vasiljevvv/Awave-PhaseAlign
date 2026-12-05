@@ -433,12 +433,11 @@ def deconvolve_log_sweep(
     ir_start = max(0, detected_peak - pre)
     ir_end = min(len(deconvolved), detected_peak + post)
     impulse = deconvolved[ir_start:ir_end].copy()
-    reference_start = max(0, expected_peak - pre)
-    reference_end = min(len(deconvolved), expected_peak + post)
-    reference_impulse = deconvolved[
-        expected_peak + (reference_start - expected_peak):
-        expected_peak + (reference_end - expected_peak)
-    ].copy()
+    reference_kernel = _fft_full_convolution(x, inverse)
+    reference_center = len(x) - 1
+    reference_start = max(0, reference_center - pre)
+    reference_end = min(len(reference_kernel), reference_center + post)
+    reference_impulse = reference_kernel[reference_start:reference_end].copy()
     if len(reference_impulse) != len(impulse):
         raise RuntimeError("measured and reference IR windows have different lengths")
     return SweepDeconvolution(
