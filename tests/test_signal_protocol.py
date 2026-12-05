@@ -255,10 +255,11 @@ def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
     target_ir = np.zeros(512)
     target_ir[240] = 1.0
     target_ir[420] = 0.25
-    playback_capture = (
-        np.convolve(protocol.stereo[:, 1], reference_ir)
-        + np.convolve(protocol.stereo[:, 0], target_ir)
-    )
+    reference_path = np.convolve(protocol.stereo[:, 1], reference_ir)
+    target_path = np.convolve(protocol.stereo[:, 0], target_ir)
+    playback_capture = np.zeros(max(len(reference_path), len(target_path)))
+    playback_capture[:len(reference_path)] += reference_path
+    playback_capture[:len(target_path)] += target_path
     playback_capture = np.pad(playback_capture, (0, 1000))
     ratio = 1.0004
     capture_positions = np.arange(int(len(playback_capture) * ratio)) / ratio
