@@ -164,6 +164,8 @@ class _PlaybackSession:
         with self._lock:
             if self._errors:
                 raise AudioBackendError("; ".join(self._errors))
+            if self._cursor < self._sample_count:
+                raise AudioBackendError("playback stopped before the complete signal was submitted")
 
     def stop(self) -> None:
         if self._stream.active:
@@ -185,6 +187,9 @@ class _PlaybackSession:
             return PlaybackDiagnostics(
                 output_underflows=self._underflows,
                 first_output_dac_time_s=self._first_dac_time,
+                frames_submitted=self._cursor,
+                total_frames=self._sample_count,
+                completed=self._cursor >= self._sample_count,
                 callback_errors=tuple(self._errors),
             )
 
