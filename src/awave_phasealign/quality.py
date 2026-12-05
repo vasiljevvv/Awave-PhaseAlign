@@ -107,8 +107,8 @@ def assess_ess_harmonic_levels(
         if begin < 0 or end > len(full_ir):
             reasons.append(f"order {order}: harmonic window is outside the captured convolution")
             continue
-        if begin <= marker_end_in_deconvolution + marker_guard:
-            reasons.append(f"order {order}: harmonic window is too close to the reference marker")
+        if end >= marker_end_in_deconvolution - marker_guard:
+            reasons.append(f"order {order}: harmonic window is too close to or after the reference marker")
             continue
         segment = full_ir[begin:end]
         peak_ratio = float(np.max(np.abs(segment)) / linear_peak)
