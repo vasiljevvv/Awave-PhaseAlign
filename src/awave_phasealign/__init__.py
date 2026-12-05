@@ -19,7 +19,8 @@ from .workflow import MeasurementState, MeasurementWorkflow
 from .session import MeasurementSession, SessionRepeatabilityResult
 from .system_session_optimizer import optimize_measured_system
 from .summation_context import (
-    SummationMeasurementContext, require_compatible_summation_contexts,
+    SummationMeasurementContext, frequency_grid_fingerprint,
+    require_compatible_summation_contexts,
 )
 from .summation_diagnostics import (
     A10D_SUMMATION_GROUPS, ComplexSummationDiagnostic, diagnose_complex_summation,
@@ -51,7 +52,7 @@ __all__ = [
     "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock", "resample_nominal_sample_rate",
     "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "SessionRepeatabilityResult", "optimize_measured_system",
     "A10D_SUMMATION_GROUPS", "ComplexSummationDiagnostic", "diagnose_complex_summation",
-    "SummationMeasurementContext", "require_compatible_summation_contexts",
+    "SummationMeasurementContext", "frequency_grid_fingerprint", "require_compatible_summation_contexts",
     "CapturePipelineError", "CapturePipelineResult", "execute_protocol_capture", "MeasurementSeries", "RepeatabilityReport", "SweepSnrReport",
     "assess_broadband_sweep_snr", "assess_ess_harmonic_levels", "assess_frequency_dependent_snr", "assess_ir_tail", "assess_repeatability", "IrTailReport", "FrequencyBandSnr", "FrequencyDependentSnrReport", "EssHarmonicLevel", "EssHarmonicReport",
     "LevelCalibrationConfig", "LevelCalibrationResult", "LevelProbeReport",
