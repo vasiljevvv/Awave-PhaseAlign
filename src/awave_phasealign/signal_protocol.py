@@ -952,13 +952,13 @@ class CaptureAnalysis:
 
         Failed frequency bands are excluded from FRF validity rather than
         invalidating the entire broadband capture. The broadband SNR remains
-        a separate whole-capture safety gate; repeatability and cross-emitter
-        overlap are assessed later.
+        a whole-sweep diagnostic only, because a band-limited driver naturally
+        has less broadband energy. Frequency-band SNR determines FRF validity;
+        repeatability and cross-emitter overlap are assessed later.
         """
         if not (
             self.quality_report.accepted
             and self.broadband_snr_report is not None
-            and self.broadband_snr_report.accepted
             and self.frf is not None
             and self.frequency_snr_report is not None
         ):
