@@ -39,6 +39,9 @@ class SummationMeasurementContext:
             if field.name == "playback_level_dbfs":
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value > 0:
                     raise ValueError("playback_level_dbfs must be a finite non-positive dBFS value")
+                # Canonicalize numerically equal inputs (e.g. -36 and -36.0)
+                # so equality and deterministic JSON fingerprints agree.
+                object.__setattr__(self, field.name, float(value))
             elif not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field.name} must be a non-empty stable fingerprint")
 
