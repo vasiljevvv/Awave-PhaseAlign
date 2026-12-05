@@ -46,12 +46,13 @@ def _analysis(frequencies, phase_deg=0.0, valid=None):
 def _accepted_session(
     speaker_id, frequencies, phase_deg=0.0, repeats=3, channel_group=None,
     phase_by_repeat=None, valid_by_repeat=None,
+    acoustic_crossover=AcousticCrossoverConfig(),
 ):
     session = MeasurementSession(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
         channel_group=channel_group,
-        acoustic_crossover=AcousticCrossoverConfig(),
+        acoustic_crossover=acoustic_crossover,
         required_repeats=repeats,
     )
     session.routing_prepared()
@@ -247,10 +248,10 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
 def test_system_optimizer_requires_explicit_acoustic_crossover_metadata():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
-    sessions[3] = MeasurementSession(
-        "missing_crossover", context_fingerprint="emitter-route-missing-crossover",
-        system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
+    sessions[3] = _accepted_session(
+        "missing_crossover", frequencies,
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[3],
+        acoustic_crossover=None,
     )
     with pytest.raises(ValueError, match="declare acoustic HPF/LPF metadata"):
         optimize_measured_system(
