@@ -257,6 +257,18 @@ def _refine_marker_pair_separation(
     return float(corrected_second), similarity
 
 
+def _refine_correlation_peak(values: np.ndarray, peak_index: int) -> float:
+    """Refine a matched-filter peak on a 1/32-sample windowed-sinc grid."""
+    grid_step = 1.0 / 32.0
+    grid = peak_index + np.arange(-16, 17, dtype=np.float64) * grid_step
+    sampled = _sample_fractional_positions(
+        np.asarray(values, dtype=np.float64), grid
+    )
+    best = int(np.argmax(sampled))
+    offset = _parabolic_offset(sampled, best) * grid_step
+    return float(grid[best] + offset)
+
+
 def detect_two_markers(
     recording: np.ndarray,
     marker_template: np.ndarray,
@@ -322,8 +334,8 @@ def detect_two_markers(
     if second_peak < min_normalized_peak:
         raise ValueError(f"second marker not detected reliably ({second_peak:.3f})")
 
-    p1 = first_idx + _parabolic_offset(normalized, first_idx)
-    p2 = second_idx + _parabolic_offset(normalized, second_idx)
+    p1 = _refine_correlation_peak(normalized, first_idx)
+    p2 = _refine_correlation_peak(normalized, second_idx)
     p2, _pair_similarity = _refine_marker_pair_separation(x, p1, p2, len(template))
     return MarkerDetection(float(p1), first_peak), MarkerDetection(float(p2), second_peak)
 
