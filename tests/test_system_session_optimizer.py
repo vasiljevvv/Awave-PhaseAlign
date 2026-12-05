@@ -64,12 +64,15 @@ def _summation_context(frequencies, **changes):
 def _accepted_session(
     speaker_id, frequencies, phase_deg=0.0, repeats=3, channel_group=None,
     phase_by_repeat=None, valid_by_repeat=None,
-    acoustic_crossover=AcousticCrossoverConfig(),
+    acoustic_crossover=AcousticCrossoverConfig(), summation_context=None,
 ):
     session = MeasurementSession(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
-        summation_context=_summation_context(frequencies),
+        summation_context=(
+            _summation_context(frequencies)
+            if summation_context is None else summation_context
+        ),
         channel_group=channel_group,
         acoustic_crossover=acoustic_crossover,
         required_repeats=repeats,
@@ -155,7 +158,7 @@ def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
         "subwoofer_7_8", other, channel_group=A10D_EMITTER_CHANNEL_GROUPS[6]
     )
 
-    with pytest.raises(ValueError, match="incompatible frequency grid"):
+    with pytest.raises(ValueError, match="summation measurement context; frequency_grid_fingerprint differs"):
         optimize_measured_system(
             sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
@@ -308,3 +311,28 @@ def test_acoustic_crossover_configuration_validates_and_fingerprints_off_state()
         )
     with pytest.raises(ValueError, match="positive"):
         AcousticFilter(0.0, "Butterworth", 24.0)
+
+
+
+@pytest.mark.parametrize("field,value", [
+    ("microphone_position_fingerprint", "mic-seat-moved-v1"),
+    ("reference_path_fingerprint", "different-reference-path-v1"),
+    ("timebase_reference_fingerprint", "different-timebase-method-v1"),
+    ("dsp_state_fingerprint", "different-dsp-state-v1"),
+    ("playback_level_reference_fingerprint", "different-level-reference-v1"),
+    ("playback_level_dbfs", -33.0),
+    ("signal_chain_fingerprint", "different-signal-chain-v1"),
+])
+def test_system_optimizer_rejects_each_changed_full_acquisition_invariant(field, value):
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    altered = _summation_context(frequencies, **{field: value})
+    sessions[5] = _accepted_session(
+        "changed_context", frequencies,
+        channel_group=A10D_EMITTER_CHANNEL_GROUPS[5],
+        summation_context=altered,
+    )
+    with pytest.raises(ValueError, match="summation measurement context"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
