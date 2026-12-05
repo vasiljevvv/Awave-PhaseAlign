@@ -5,6 +5,7 @@ from .audio_backend import AudioBackend, AudioBlock, AudioDevice, AudioFormat, C
 from .wasapi_backend import AudioBackendError, PortAudioWindowsBackend
 from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
 from .optimizer import AlignmentResult, optimize_alignment
+from .global_optimizer import EmitterAlignment, SystemAlignmentResult, optimize_system_alignment
 from .signal_protocol import (
     CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, ProtocolConfig, ProtocolSignal, QualityReport,
     SweepDeconvolution, assess_capture_quality, build_inverse_sweep, build_protocol, deconvolve_log_sweep,
@@ -30,7 +31,7 @@ __all__ = [
     "AudioBackend", "AudioBlock", "AudioDevice", "AudioFormat", "CaptureDiagnostics", "PlaybackDiagnostics",
     "AudioBackendError", "PortAudioWindowsBackend",
     "CaptureStreamMonitor", "StreamIntegrityReport", "StreamMonitorConfig",
-    "identify_two_input_fir", "optimize_alignment",
+    "identify_two_input_fir", "optimize_alignment", "EmitterAlignment", "SystemAlignmentResult", "optimize_system_alignment",
     "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
     "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock", "resample_nominal_sample_rate",
