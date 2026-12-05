@@ -10,6 +10,8 @@ import math
 
 import numpy as np
 
+from .acoustic_crossover import CrossoverTrendDiagnostic
+
 
 A10D_EMITTER_CHANNEL_GROUPS = (
     (1,), (2,), (3,), (4,), (5,), (6,), (7, 8),
@@ -47,6 +49,8 @@ class SystemAlignmentResult:
     phase_model_verified: bool
     coherence_was_supplied: bool
     optimization_method: str
+    acoustic_crossover_fingerprint: str | None = None
+    crossover_diagnostics: tuple[CrossoverTrendDiagnostic, ...] = ()
 
 
 def optimize_system_alignment(
