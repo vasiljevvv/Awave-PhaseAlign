@@ -105,6 +105,7 @@ A valid comparison requires all individual and group captures to share:
 
 - the same microphone position and orientation;
 - the same acoustic reference speaker and unchanged reference path;
+- the same timebase-reference method, marker definition, timing estimator and drift-correction configuration;
 - the same frequency grid and compatible time/phase reference;
 - unchanged DSP settings and processing state between the individual and
   group capture sets;
@@ -114,9 +115,12 @@ A valid comparison requires all individual and group captures to share:
 
 The software requires matching `SummationMeasurementContext` fingerprints
 for the individual-capture set and the group capture. The context records
-system identity, microphone position, reference path, DSP state, playback
-level reference and exact digital playback level in dBFS, signal chain and the
-hash of the exact ordered frequency grid. A matching bin count alone is not
+system identity, microphone position, reference path, a separate timebase-reference
+fingerprint, DSP state, playback level reference and exact digital playback level
+in dBFS, signal chain and the hash of the exact ordered frequency grid. The
+timebase fingerprint identifies the marker/timebase method and its estimator /
+drift-correction configuration; it is not interchangeable with the physical
+reference-path fingerprint. A matching bin count alone is not
 sufficient. Active-emitter routing is
 not required to be identical: it necessarily changes between an individual
 capture and a group capture and is instead checked against the accepted
