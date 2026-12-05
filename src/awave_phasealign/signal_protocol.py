@@ -953,15 +953,26 @@ class CaptureAnalysis:
                 or np.any(np.diff(frequencies) <= 0)):
             return False
         bands = self.frequency_snr_report.bands
-        if not bands:
+        min_band_snr = float(self.frequency_snr_report.min_snr_db)
+        if (not bands or not np.isfinite(min_band_snr)
+                or self.frequency_snr_report.reasons):
             return False
         previous_high = 0.0
         for band in bands:
             low = float(band.low_hz)
             high = float(band.high_hz)
+            snr = float(band.snr_db)
+            signal_power = float(band.signal_power)
+            noise_power = float(band.noise_power)
+            noise_spread = band.noise_spread_db
             if (not isinstance(band.accepted, bool) or not band.accepted
                     or not np.isfinite(low) or not np.isfinite(high)
-                    or low <= 0 or high <= low or low < previous_high):
+                    or low <= 0 or high <= low or low < previous_high
+                    or np.isnan(snr) or snr < min_band_snr
+                    or not np.isfinite(signal_power) or signal_power < 0
+                    or not np.isfinite(noise_power) or noise_power < 0
+                    or noise_spread is None or not np.isfinite(noise_spread)
+                    or noise_spread < 0 or band.reason is not None):
                 return False
             previous_high = high
         usable = (
