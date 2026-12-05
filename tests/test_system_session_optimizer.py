@@ -66,13 +66,15 @@ def _accepted_session(
     phase_by_repeat=None, valid_by_repeat=None,
     acoustic_crossover=AcousticCrossoverConfig(), summation_context=None,
 ):
+    shared_context = (
+        _summation_context(frequencies)
+        if summation_context is None else summation_context
+    )
+    level_dbfs = shared_context.playback_level_dbfs
     session = MeasurementSession(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
-        system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
-        summation_context=(
-            _summation_context(frequencies)
-            if summation_context is None else summation_context
-        ),
+        system_context_fingerprint=shared_context.system_context_fingerprint,
+        summation_context=shared_context,
         channel_group=channel_group,
         acoustic_crossover=acoustic_crossover,
         required_repeats=repeats,
@@ -80,12 +82,12 @@ def _accepted_session(
     session.routing_prepared()
     session.confirm_routing()
     probe = LevelProbeReport(
-        playback_level_dbfs=-36.0, captured_peak_dbfs=-18.0,
+        playback_level_dbfs=level_dbfs, captured_peak_dbfs=-18.0,
         signal_rms_dbfs=-24.0, noise_rms_dbfs=-60.0, snr_db=36.0,
         clipping_fraction=0.0, stable=True,
     )
     session.level_calibration_finished(LevelCalibrationResult(
-        accepted=True, selected_level_dbfs=-36.0, reports=(probe,),
+        accepted=True, selected_level_dbfs=level_dbfs, reports=(probe,),
         reasons=(), context_fingerprint=f"emitter-route-{speaker_id}",
     ))
     if phase_by_repeat is not None and len(phase_by_repeat) != repeats:
