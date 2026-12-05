@@ -6,6 +6,10 @@ The caller must arrange the documented manual routing before playback.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .quality import SweepSnrReport
 import numpy as np
 
 
@@ -778,6 +782,16 @@ class CaptureAnalysis:
     sweep_start_sample: float | None
     deconvolution: SweepDeconvolution | None
     frf: ComplexFrequencyResponse | None
+    broadband_snr_report: SweepSnrReport | None = None
+
+    @property
+    def recommendation_ready(self) -> bool:
+        return (
+            self.quality_report.accepted
+            and self.broadband_snr_report is not None
+            and self.broadband_snr_report.accepted
+            and self.frf is not None
+        )
 
 
 def analyze_capture(
@@ -793,6 +807,7 @@ def analyze_capture(
     fft_length: int | None = None,
     window_alpha: float = 0.10,
     band_guard_fraction: float = 0.02,
+    min_broadband_snr_db: float = 20.0,
 ) -> CaptureAnalysis:
     """Run marker detection, clock correction, sweep deconvolution and FRF.
 
@@ -870,4 +885,16 @@ def analyze_capture(
         window_alpha=window_alpha,
         band_guard_fraction=band_guard_fraction,
     )
-    return CaptureAnalysis(clock, quality, corrected, sweep_start, deconvolution, frf)
+    # Local import avoids a module cycle: quality.py consumes the protocol
+    # dataclasses but analyze_capture may use its diagnostic at runtime.
+    from .quality import assess_broadband_sweep_snr
+    broadband_snr = assess_broadband_sweep_snr(
+        corrected,
+        protocol,
+        sweep_start,
+        deconvolution,
+        min_snr_db=min_broadband_snr_db,
+    )
+    return CaptureAnalysis(
+        clock, quality, corrected, sweep_start, deconvolution, frf, broadband_snr
+    )
