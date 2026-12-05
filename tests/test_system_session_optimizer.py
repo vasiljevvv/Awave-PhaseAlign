@@ -240,7 +240,9 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
 
     expected_mean = np.mean(np.exp(1j * np.deg2rad([0.0, 2.0, 4.0])))
     assert result.acoustic_crossover_fingerprint is not None
-    assert result.crossover_diagnostics == ()
+    assert len(result.crossover_diagnostics) == 1
+    assert result.crossover_diagnostics[0].filter_kind == "HPF"
+    assert result.crossover_diagnostics[0].status == "no_directional_trend"
     assert np.count_nonzero(captured["active_masks"][0]) == len(frequencies) - 6
     np.testing.assert_allclose(
         captured["responses"][0, captured["active_masks"][0]],
