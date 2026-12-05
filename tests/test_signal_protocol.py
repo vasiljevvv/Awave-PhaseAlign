@@ -332,7 +332,6 @@ def test_capture_pipeline_blocks_recommendation_when_broadband_snr_is_low():
     playback_capture[:len(reference_path)] += reference_path
     playback_capture[:len(target_path)] += target_path
     playback_capture = np.pad(playback_capture, (0, 1000))
-    capture_positions = np.arange(len(playback_capture), dtype=np.float64)
     raw = playback_capture.copy()
     raw += np.random.default_rng(2026).normal(0.0, 0.005, len(raw))
     raw = np.pad(raw, (250, 0))
