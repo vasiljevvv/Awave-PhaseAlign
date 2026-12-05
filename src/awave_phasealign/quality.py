@@ -560,7 +560,9 @@ def assess_frequency_dependent_snr(
         reasons_for_band = []
         if snr < min_snr_db:
             reasons_for_band.append('frequency-band SNR is below the configured minimum')
-        if noise_spread_db is not None and noise_spread_db > max_noise_spread_db:
+        if noise_spread_db is None:
+            reasons_for_band.append('noise stationarity cannot be checked with fewer than two usable quiet windows')
+        elif noise_spread_db > max_noise_spread_db:
             reasons_for_band.append('pre/post quiet-window noise differs beyond the stationarity limit')
         accepted = not reasons_for_band
         reason = '; '.join(reasons_for_band) if reasons_for_band else None
