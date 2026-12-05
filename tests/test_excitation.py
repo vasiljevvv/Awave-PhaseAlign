@@ -48,7 +48,7 @@ def test_probe_spectral_energy_is_concentrated_inside_requested_band():
         low_hz=300.0, high_hz=6_000.0,
         peak_level_dbfs=-24.0, sweep="log", fade_duration_s=0.020,
     ))
-    spectrum = np.fft.rfft(probe.samples * np.hanning(len(probe.samples)))
+    spectrum = np.fft.rfft(probe.samples)
     frequencies = np.fft.rfftfreq(len(probe.samples), 1 / probe.sample_rate)
     power = np.square(np.abs(spectrum))
     total = float(np.sum(power))
@@ -91,3 +91,14 @@ def test_timing_marker_rejects_too_short_duration():
             sample_rate=48_000, duration_s=0.0001,
             low_hz=3_600.0, high_hz=5_000.0,
         )
+
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"sample_rate": True, "duration_s": 0.025, "low_hz": 3600.0, "high_hz": 5000.0},
+    {"sample_rate": 48_000, "duration_s": 0.025, "low_hz": 5000.0, "high_hz": 3600.0},
+    {"sample_rate": 48_000, "duration_s": float("nan"), "low_hz": 3600.0, "high_hz": 5000.0},
+])
+def test_timing_marker_rejects_invalid_parameters(kwargs):
+    with pytest.raises((ValueError, TypeError)):
+        generate_timing_marker(**kwargs)
