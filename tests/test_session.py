@@ -423,8 +423,6 @@ def test_context_bound_retry_requires_new_full_context():
         session.restart_after_retry(context_fingerprint="setup-v2")
     session.restart_after_retry(
         context_fingerprint="setup-v2",
-        system_context_fingerprint="system-v2",
-        summation_context=_summation_context(
-            frequencies,
-        ),
+        system_context_fingerprint="system-v1",
+        summation_context=_summation_context(frequencies),
     )
