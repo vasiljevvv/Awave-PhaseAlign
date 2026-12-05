@@ -1,8 +1,7 @@
 """Build phase-alignment input from accepted REW-baselined measurement sessions.
 
-No acoustic crossover descriptors or user-drawn passband masks are required.
-The optimizer uses only repeat-common valid FRF bins; measured magnitudes provide
-continuous contribution weighting, never hard crossover cutoffs.
+Every emitter must declare its acoustic crossover baseline. Measured FRFs,
+not nominal filter labels, remain authoritative for actual spectral overlap.
 """
 from __future__ import annotations
 
@@ -10,7 +9,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .acoustic_crossover import AcousticCrossoverConfig\nfrom .global_optimizer import (
+from .acoustic_crossover import AcousticCrossoverConfig
+from .global_optimizer import (
     A10D_EMITTER_CHANNEL_GROUPS, SystemAlignmentResult, optimize_system_alignment,
 )
 from .session import MeasurementSession
@@ -82,7 +82,15 @@ def optimize_measured_system(
         if not session.speaker_id.strip():
             raise ValueError(f"session {index} has an empty emitter identifier")
 
-    missing_crossover = [index for index, session in enumerate(sessions)\n                         if not isinstance(session.acoustic_crossover, AcousticCrossoverConfig)]\n    if missing_crossover:\n        raise ValueError(\n            "every emitter must declare acoustic HPF/LPF metadata (use None explicitly for OFF); " +\n            f"missing session indices: {missing_crossover}"\n        )\n\n    first_grid = np.asarray(sessions[0].responses[0].frequencies_hz, dtype=np.float64)
+    missing_crossover = [index for index, session in enumerate(sessions)
+                         if not isinstance(session.acoustic_crossover, AcousticCrossoverConfig)]
+    if missing_crossover:
+        raise ValueError(
+            "every emitter must declare acoustic HPF/LPF metadata (use None explicitly for OFF); " +
+            f"missing session indices: {missing_crossover}"
+        )
+
+    first_grid = np.asarray(sessions[0].responses[0].frequencies_hz, dtype=np.float64)
     if first_grid.ndim != 1 or len(first_grid) < 3:
         raise ValueError("measurement sessions must share a frequency grid with at least three bins")
     for index, session in enumerate(sessions[1:], start=1):
