@@ -303,6 +303,8 @@ def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
     assert result.broadband_snr_report.accepted
     assert result.ir_tail_report is not None
     assert 0.0 <= result.ir_tail_report.tail_energy_fraction <= 1.0
+    assert result.frequency_snr_report is not None
+    assert result.frequency_snr_report.accepted
     assert result.recommendation_ready
     measured_relative_delay = (
         result.deconvolution.detected_peak_sample
