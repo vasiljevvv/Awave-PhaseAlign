@@ -942,6 +942,13 @@ def analyze_capture(
         raise ValueError("recording must be a non-empty finite mono signal")
     if protocol.sample_rate <= 0 or protocol.sweep_channel not in {"left", "right"}:
         raise ValueError("protocol metadata is invalid")
+    pre_gap_samples = protocol.sweep_start_sample - protocol.marker_1_sample - protocol.marker_length_samples
+    required_pre_gap = int(round((ir_pre_s + 0.025) * protocol.sample_rate))
+    required_post_gap = int(round((ir_post_s + 0.025) * protocol.sample_rate))
+    if pre_gap_samples < required_pre_gap:
+        raise ValueError("pre-marker gap is too short for the requested FRF pre-window")
+    if protocol.marker_post_gap_samples < required_post_gap:
+        raise ValueError("post-marker gap is too short for the requested FRF response window")
     marker_start = protocol.marker_1_sample
     marker_end = marker_start + protocol.marker_length_samples
     marker_template = protocol.stereo[marker_start:marker_end, 1]
