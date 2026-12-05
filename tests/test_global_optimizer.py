@@ -208,3 +208,118 @@ def test_optimizer_rejects_overlap_clusters_disconnected_from_reference():
             frequencies, responses, active_masks=active,
             delay_candidates_ms=np.array([0.0]),
         )
+
+
+
+def test_two_emitter_search_matches_exhaustive_delay_and_phase_grid_with_multipath():
+    frequencies = np.linspace(180.0, 1_800.0, 37)
+    # Independent multi-path complex responses; only the left CDT and fixed
+    # right CDT overlap, making the coordinate step an exhaustive 2-emitter solve.
+    reference = (
+        1.0 * np.exp(-2j * np.pi * frequencies * 0.0017)
+        + 0.31 * np.exp(-2j * np.pi * frequencies * 0.0043)
+        + 0.12 * np.exp(-2j * np.pi * frequencies * 0.0071)
+    )
+    target = (
+        0.83 * np.exp(-2j * np.pi * frequencies * 0.0022)
+        + 0.27 * np.exp(-2j * np.pi * frequencies * 0.0058)
+        + 0.09 * np.exp(-2j * np.pi * frequencies * 0.0094)
+    )
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = reference
+    responses[0] = target
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1], :] = True
+    delay_grid = np.array([-2.0, -1.0, 0.0, 1.0, 2.0])
+
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=delay_grid,
+    )
+
+    denominator = np.square(np.abs(reference) + np.abs(target))
+    exhaustive_scores = []
+    exhaustive_states = []
+    for delay_ms in delay_grid:
+        delayed = target * np.exp(-2j * np.pi * frequencies * delay_ms / 1000.0)
+        for phase_deg in range(0, 360, 6):
+            summed = reference + delayed * np.exp(1j * np.deg2rad(phase_deg))
+            score = np.mean(np.square(np.abs(summed)) / denominator)
+            exhaustive_scores.append(score)
+            exhaustive_states.append((delay_ms, phase_deg))
+    best_index = int(np.argmax(exhaustive_scores))
+
+    assert result.score == pytest.approx(exhaustive_scores[best_index], abs=1e-12)
+    target_result = result.emitters[0]
+    net_phase = (
+        target_result.phase_rotation_deg
+        + (180 if target_result.polarity_inverted else 0)
+    ) % 360
+    assert target_result.relative_delay_ms == pytest.approx(
+        exhaustive_states[best_index][0], abs=1e-12
+    )
+    assert net_phase == exhaustive_states[best_index][1]
+
+
+def test_multireflection_seven_emitter_search_is_deterministic_and_never_regresses():
+    rng = np.random.default_rng(20261205)
+    frequencies = np.linspace(90.0, 2_400.0, 83)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    active = np.ones(responses.shape, dtype=bool)
+    for emitter in range(7):
+        path_count = 4
+        delays_s = rng.uniform(0.0, 0.012, size=path_count)
+        gains = rng.uniform(0.08, 1.0, size=path_count)
+        phases = rng.uniform(-np.pi, np.pi, size=path_count)
+        responses[emitter] = sum(
+            gain * np.exp(1j * phase)
+            * np.exp(-2j * np.pi * frequencies * delay)
+            for gain, phase, delay in zip(gains, phases, delays_s)
+        )
+
+    delay_grid = np.arange(-6.0, 6.01, 0.5)
+    first = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=delay_grid, max_iterations=30,
+    )
+    second = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=delay_grid, max_iterations=30,
+    )
+    baseline = np.square(np.abs(np.sum(responses, axis=0))) / np.square(
+        np.sum(np.abs(responses), axis=0)
+    )
+
+    assert first.score >= float(np.mean(baseline)) - 1e-12
+    assert first.score == pytest.approx(second.score, abs=1e-14)
+    assert first.iterations == second.iterations
+    assert first.evaluated_candidates == second.evaluated_candidates
+    assert [
+        (item.relative_delay_ms, item.phase_rotation_deg, item.polarity_inverted)
+        for item in first.emitters
+    ] == [
+        (item.relative_delay_ms, item.phase_rotation_deg, item.polarity_inverted)
+        for item in second.emitters
+    ]
+    actual_delays = np.array([item.delay_ms for item in first.emitters])
+    assert np.min(actual_delays) >= -1e-12
+    assert np.max(actual_delays) <= 15.0 + 1e-12
+
+
+def test_optimizer_can_reach_exact_fifteen_millisecond_relative_delay_boundary():
+    frequencies = np.linspace(100.0, 900.0, 41)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = 1.0
+    responses[0] = np.exp(2j * np.pi * frequencies * 0.015)
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1], :] = True
+
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0, 15.0]),
+    )
+
+    assert result.emitters[0].relative_delay_ms == pytest.approx(15.0)
+    assert result.emitters[0].delay_ms == pytest.approx(15.0)
+    assert result.common_delay_offset_ms == pytest.approx(0.0)
+    assert result.score > 0.999999999
