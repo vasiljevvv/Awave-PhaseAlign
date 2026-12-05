@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .quality import IrTailReport, SweepSnrReport
+    from .quality import FrequencyDependentSnrReport, IrTailReport, SweepSnrReport
 import numpy as np
 
 
@@ -924,6 +924,7 @@ class CaptureAnalysis:
     frf: ComplexFrequencyResponse | None
     broadband_snr_report: SweepSnrReport | None = None
     ir_tail_report: IrTailReport | None = None
+    frequency_snr_report: FrequencyDependentSnrReport | None = None
 
     @property
     def recommendation_ready(self) -> bool:
@@ -932,6 +933,8 @@ class CaptureAnalysis:
             and self.broadband_snr_report is not None
             and self.broadband_snr_report.accepted
             and self.frf is not None
+            and self.frequency_snr_report is not None
+            and self.frequency_snr_report.accepted
         )
 
 
@@ -950,6 +953,7 @@ def analyze_capture(
     fft_length: int | None = None,
     band_guard_fraction: float = 0.02,
     min_broadband_snr_db: float = 20.0,
+    min_frequency_band_snr_db: float = 15.0,
 ) -> CaptureAnalysis:
     """Run marker detection, clock correction, sweep deconvolution and FRF.
 
@@ -1049,7 +1053,7 @@ def analyze_capture(
     )
     # Local import avoids a module cycle: quality.py consumes the protocol
     # dataclasses but analyze_capture may use its diagnostic at runtime.
-    from .quality import assess_broadband_sweep_snr, assess_ir_tail
+    from .quality import (\n        assess_broadband_sweep_snr, assess_frequency_dependent_snr, assess_ir_tail,\n    )
     broadband_snr = assess_broadband_sweep_snr(
         corrected,
         protocol,
@@ -1058,6 +1062,5 @@ def analyze_capture(
         min_snr_db=min_broadband_snr_db,
     )
     ir_tail = assess_ir_tail(deconvolution)
-    return CaptureAnalysis(
-        clock, quality, corrected, sweep_start, deconvolution, frf, broadband_snr, ir_tail
-    )
+    frequency_snr = assess_frequency_dependent_snr(\n        corrected, protocol, sweep_start, deconvolution,\n        min_snr_db=min_frequency_band_snr_db,\n    )
+    return CaptureAnalysis(\n        clock, quality, corrected, sweep_start, deconvolution, frf,\n        broadband_snr, ir_tail, frequency_snr,\n    )
