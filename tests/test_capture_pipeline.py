@@ -398,3 +398,142 @@ def test_pipeline_does_not_commit_capture_when_stream_cleanup_fails(monkeypatch)
     assert error.value.integrity.accepted
     assert session.state is MeasurementState.RETRY
     assert session.responses == ()
+
+
+
+def test_pipeline_runs_real_analyzer_on_synthetic_reference_and_target_paths():
+    """Exercise orchestration and the unmocked FRF analyzer in one capture."""
+    sample_rate = 48_000
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate,
+        sweep_duration_s=1.0,
+        sweep_start_hz=100.0,
+        sweep_end_hz=18_000.0,
+        marker_gap_s=0.1,
+        marker_post_gap_s=0.75,
+        sweep_level=10 ** (-36.0 / 20.0),
+    ))
+
+    # The reference marker and target sweep travel through separate known
+    # linear paths. Their relative direct-arrival delay is 140 samples.
+    reference_ir = np.zeros(180)
+    reference_ir[100] = 0.8
+    target_ir = np.zeros(512)
+    target_ir[240] = 1.0
+    target_ir[420] = 0.25
+    reference_path = np.convolve(protocol.stereo[:, 1], reference_ir)
+    target_path = np.convolve(protocol.stereo[:, 0], target_ir)
+    mixed = np.zeros(max(len(reference_path), len(target_path)))
+    mixed[:len(reference_path)] += reference_path
+    mixed[:len(target_path)] += target_path
+
+    expected_frames = len(protocol.stereo) + round(0.150 * sample_rate)
+    recording = np.zeros(expected_frames, dtype=np.float32)
+    recording[:len(mixed)] = mixed.astype(np.float32)
+
+    events = []
+
+    class SyntheticCapture:
+        def __init__(self):
+            self.cursor = 0
+            self.started = False
+
+        def start(self):
+            self.started = True
+            events.append("capture.start")
+
+        def read(self, timeout=None):
+            assert self.started
+            end = min(self.cursor + 1024, len(recording))
+            if end <= self.cursor:
+                raise TimeoutError("capture exhausted")
+            start = self.cursor
+            self.cursor = end
+            return AudioBlock(
+                recording[start:end].reshape(-1, 1).copy(),
+                adc_time_s=start / sample_rate,
+                callback_time_s=5.0 + start / sample_rate,
+                input_overflow=False,
+                status_text="",
+            )
+
+        def stop(self):
+            events.append("capture.stop")
+
+        def close(self):
+            events.append("capture.close")
+
+        @property
+        def diagnostics(self):
+            return CaptureDiagnostics(0, 0, ())
+
+    class SyntheticPlayback:
+        def start(self):
+            events.append("playback.start")
+
+        def wait(self, timeout=None):
+            events.append("playback.wait")
+
+        def stop(self):
+            pass
+
+        def close(self):
+            events.append("playback.close")
+
+        @property
+        def diagnostics(self):
+            return PlaybackDiagnostics(
+                0, 1.0, len(protocol.stereo), len(protocol.stereo), True, (),
+            )
+
+    class SyntheticBackend:
+        def __init__(self):
+            self.capture = SyntheticCapture()
+
+        def open_input(self, device, audio_format, *, queue_blocks=256):
+            events.append("capture.open")
+            return self.capture
+
+        def open_output(self, device, audio_format, samples):
+            events.append("playback.open")
+            assert np.array_equal(samples, protocol.stereo.astype(np.float32))
+            return SyntheticPlayback()
+
+    backend = SyntheticBackend()
+    session = make_ready_session()
+    result = execute_protocol_capture(
+        backend,
+        input_device=AudioDevice(0, 0, "synthetic USB mic", "WASAPI", 1, 0, sample_rate, True, False),
+        output_device=AudioDevice(1, 0, "synthetic stereo out", "WASAPI", 0, 2, sample_rate, False, True),
+        input_format=AudioFormat(sample_rate, 1),
+        output_format=AudioFormat(sample_rate, 2),
+        protocol=protocol,
+        session=session,
+        context_fingerprint="ctx",
+    )
+
+    analysis = result.analysis
+    assert result.integrity.accepted
+    assert analysis.capture_quality_ready
+    assert analysis.frf is not None
+    assert analysis.deconvolution is not None
+    assert session.completed_repeats == 1
+    assert session.responses == (analysis.frf,)
+    assert session.state is MeasurementState.REPEAT_MEASUREMENT
+    assert abs(
+        analysis.deconvolution.detected_peak_sample
+        - analysis.deconvolution.expected_linear_peak_sample - 140
+    ) < 0.05
+
+    frequencies = analysis.frf.frequencies_hz
+    expected = np.exp(-2j * np.pi * frequencies * 140 / sample_rate) * (
+        1.0 + 0.25 * np.exp(-2j * np.pi * frequencies * 180 / sample_rate)
+    )
+    valid = analysis.frf.valid_bins & (frequencies > 300) & (frequencies < 14_000)
+    relative_error = np.abs(analysis.frf.transfer[valid] - expected[valid]) / np.maximum(
+        np.abs(expected[valid]), 1e-12
+    )
+    assert np.max(relative_error) < 0.04
+    assert events.index("capture.open") < events.index("playback.open")
+    assert events.index("capture.start") < events.index("playback.start")
+    assert events.index("playback.close") < events.index("capture.close")
