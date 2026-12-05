@@ -202,12 +202,22 @@ class MeasurementSession:
     def verification_result(self, passed: bool) -> None:
         self._workflow.verification_result(passed)
 
-    def restart_after_retry(self, *, context_fingerprint: str) -> None:
-        """Start a new series after invalidating the previous setup and context."""
+    def restart_after_retry(
+        self, *, context_fingerprint: str,
+        system_context_fingerprint: str | None = None,
+    ) -> None:
+        """Start a new series; shared context must be re-attested explicitly."""
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
+        if (system_context_fingerprint is not None
+                and (not isinstance(system_context_fingerprint, str)
+                     or not system_context_fingerprint.strip())):
+            raise ValueError("system_context_fingerprint must be a non-empty string when supplied")
         self._workflow.restart_after_retry()
         self._context_fingerprint = context_fingerprint
+        # A retry may follow a changed mic position, reference path or DSP state.
+        # Clear the shared fingerprint unless the caller explicitly re-attests it.
+        self._system_context_fingerprint = system_context_fingerprint
         self._series = MeasurementSeries(
             self._workflow.speaker_id,
             required_repeats=self._workflow.required_repeats,
