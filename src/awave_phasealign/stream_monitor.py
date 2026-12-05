@@ -29,12 +29,15 @@ class StreamMonitorConfig:
                     or self.expected_frames < 1):
                 raise ValueError("expected_frames must be a positive integer or None")
         numeric = (
-            self.max_timestamp_error_samples,
-            self.clipping_threshold,
-            self.max_clipping_fraction,
+            ("max_timestamp_error_samples", self.max_timestamp_error_samples),
+            ("clipping_threshold", self.clipping_threshold),
+            ("max_clipping_fraction", self.max_clipping_fraction),
         )
-        if not all(math.isfinite(float(value)) for value in numeric):
-            raise ValueError("stream monitor thresholds must be finite")
+        for name, value in numeric:
+            if (isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))):
+                raise ValueError(f"{name} must be a finite real number")
         if self.max_timestamp_error_samples < 0:
             raise ValueError("max_timestamp_error_samples must be non-negative")
         if not (0 < self.clipping_threshold <= 1):
@@ -131,7 +134,9 @@ class CaptureStreamMonitor:
                     self._reasons.append("ADC timestamp discontinuity or missing capture frames")
             if self._previous_callback is not None and self._previous_frames is not None:
                 callback_gap = callback_time - self._previous_callback
-                if callback_gap > 0:
+                if callback_gap <= 0:
+                    self._reasons.append("callback timestamps are not strictly increasing")
+                else:
                     self._max_callback_gap = max(self._max_callback_gap, callback_gap)
                     if (self.config.max_callback_gap_s is not None
                             and callback_gap > self.config.max_callback_gap_s):
