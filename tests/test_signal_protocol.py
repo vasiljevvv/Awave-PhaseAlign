@@ -1363,3 +1363,44 @@ def test_capture_sample_rate_argument_rejects_non_integer_or_out_of_range(captur
     ))
     with pytest.raises(ValueError, match="capture_sample_rate"):
         analyze_capture(np.zeros(10_000), protocol, capture_sample_rate=capture_rate)
+
+
+
+@pytest.mark.parametrize("capture_rate,playback_rate", [
+    (44_100, 48_000),
+    (48_000, 44_100),
+    (96_000, 48_000),
+    (192_000, 48_000),
+])
+def test_nominal_sample_rate_conversion_preserves_20khz_passband(capture_rate, playback_rate):
+    frequency = 20_000.0
+    sample_count = capture_rate
+    source_time = np.arange(sample_count, dtype=np.float64) / capture_rate
+    source = np.sin(2.0 * np.pi * frequency * source_time)
+    converted = resample_nominal_sample_rate(
+        source, capture_rate, playback_rate,
+    )
+    output_time = np.arange(len(converted), dtype=np.float64) / playback_rate
+    expected = np.sin(2.0 * np.pi * frequency * output_time)
+    interior = slice(500, -500)
+    amplitude = np.sqrt(2.0 * np.mean(np.square(converted[interior])))
+    amplitude_error_db = 20.0 * np.log10(amplitude)
+    assert abs(amplitude_error_db) < 0.01
+    assert np.sqrt(np.mean(np.square(converted[interior] - expected[interior]))) < 0.001
+
+
+def test_nominal_sample_rate_converter_rejects_extreme_rate_ratio():
+    with pytest.raises(ValueError, match="ratio"):
+        resample_nominal_sample_rate(np.zeros(100), 192_000, 8_000)
+
+
+def test_capture_sample_rate_requires_filter_passband_margin_below_nyquist():
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=48_000,
+        sweep_duration_s=1.0,
+        sweep_start_hz=100.0,
+        sweep_end_hz=20_000.0,
+        marker_gap_s=0.1,
+    ))
+    with pytest.raises(ValueError, match="94%"):
+        analyze_capture(np.zeros(10_000), protocol, capture_sample_rate=42_000)
