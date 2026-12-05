@@ -61,6 +61,35 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
     assert result.optimization_method == "coordinate_descent_local_candidate"
 
 
+
+def test_optimizer_soft_weights_measured_overlap_without_nominal_crossover_cutoffs():
+    frequencies = np.linspace(100.0, 1_000.0, 40)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = 1.0  # fixed right-CDT reference
+    target = np.ones(len(frequencies), dtype=np.complex128)
+    target[:20] *= 1e-3  # weak measured contribution in the lower half
+    target[20:] *= -1.0  # strong contribution is 180 degrees out of phase
+    responses[0] = target
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1], :] = True
+
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+    )
+
+    target_result = result.emitters[0]
+    net_phase = (
+        target_result.phase_rotation_deg
+        + (180 if target_result.polarity_inverted else 0)
+    ) % 360
+    # The strong measured overlap dominates the phase decision. All valid
+    # bins remain available; the weak region is down-weighted, not hard-cut.
+    assert result.overlap_bin_count == len(frequencies)
+    assert net_phase == 180
+
+
+
 def test_optimizer_uses_only_bins_with_two_or_more_active_emitters():
     frequencies = np.linspace(100.0, 2_500.0, 25)
     responses = np.ones((7, len(frequencies)), dtype=np.complex128)
