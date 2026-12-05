@@ -39,7 +39,7 @@ class AudioFormat:
     dtype: str = "float32"
     exclusive: bool = False
 
-    def validate(self, *, max_channels: int) -> None:
+    def validate(self, *, max_channels: int, allow_integer: bool = True) -> None:
         if isinstance(self.sample_rate, bool) or not isinstance(self.sample_rate, int):
             raise ValueError("sample_rate must be an integer")
         if self.sample_rate < 8_000:
@@ -48,8 +48,10 @@ class AudioFormat:
             raise ValueError("channels must be an integer")
         if not (1 <= self.channels <= max_channels):
             raise ValueError("requested channel count is not available on this endpoint")
-        if self.dtype != "float32":
-            raise ValueError("the measurement backend currently uses float32 stream samples")
+        if self.dtype not in {"float32", "int16", "int32"}:
+            raise ValueError("stream dtype must be float32, int16, or int32")
+        if not allow_integer and self.dtype != "float32":
+            raise ValueError("playback currently requires float32 stream samples")
         if not isinstance(self.exclusive, bool):
             raise ValueError("exclusive must be bool")
 
