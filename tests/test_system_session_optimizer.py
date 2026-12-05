@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, AcousticFilter
-from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
+from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS, SystemAlignmentResult
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
@@ -225,7 +225,13 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
         captured["frequency_hz"] = frequency_hz.copy()
         captured["responses"] = responses.copy()
         captured["active_masks"] = active_masks.copy()
-        return "captured"
+        return SystemAlignmentResult(
+            emitters=(), score=0.0, iterations=0, converged=False,
+            evaluated_candidates=0, overlap_bin_count=3,
+            common_delay_offset_ms=0.0, reference_channel_group=(2,),
+            phase_model="test", phase_model_verified=False,
+            coherence_was_supplied=False, optimization_method="test",
+        )
 
     monkeypatch.setattr(integration, "optimize_system_alignment", fake_optimizer)
     result = integration.optimize_measured_system(
@@ -233,7 +239,8 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
     )
 
     expected_mean = np.mean(np.exp(1j * np.deg2rad([0.0, 2.0, 4.0])))
-    assert result == "captured"
+    assert result.acoustic_crossover_fingerprint is not None
+    assert result.crossover_diagnostics == ()
     assert np.count_nonzero(captured["active_masks"][0]) == len(frequencies) - 6
     np.testing.assert_allclose(
         captured["responses"][0, captured["active_masks"][0]],
