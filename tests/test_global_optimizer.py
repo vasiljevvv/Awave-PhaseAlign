@@ -36,6 +36,7 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
     assert not result.emitters[1].optimized
     assert all(not item.is_reference for index, item in enumerate(result.emitters) if index != 1)
     assert all(item.overlap_bin_count == 100 for item in result.emitters)
+    assert all(item.reference_overlap_strength == pytest.approx(1.0) for item in result.emitters)
     assert np.allclose(
         [item.relative_delay_ms for item in result.emitters],
         expected_delays,
@@ -427,3 +428,43 @@ def test_optimizer_can_reach_exact_fifteen_millisecond_relative_delay_boundary()
     assert result.emitters[0].delay_ms == pytest.approx(15.0)
     assert result.common_delay_offset_ms == pytest.approx(0.0)
     assert result.score > 0.999999999
+
+
+
+def test_reference_overlap_strength_exposes_weak_tail_only_connections():
+    frequencies = np.linspace(100.0, 1_000.0, 80)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = 1.0
+    # The emitter is marked valid across the sweep, but its entire measured
+    # contribution is only a tiny residual tail relative to the reference.
+    responses[0] = 1e-5 * np.exp(0.2j * np.arange(len(frequencies)))
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1], :] = True
+
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+    )
+
+    item = result.emitters[0]
+    assert item.optimized  # topologically connected; not a confidence claim
+    assert item.overlap_bin_count == len(frequencies)
+    assert item.reference_overlap_strength == pytest.approx(2e-5, rel=1e-9)
+    assert result.emitters[1].reference_overlap_strength == 1.0
+
+
+def test_reference_overlap_strength_is_bounded_and_level_sensitive():
+    frequencies = np.linspace(100.0, 1_000.0, 60)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = 2.0
+    responses[0] = 2.0 * np.exp(0.3j * np.arange(len(frequencies)))
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1], :] = True
+
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+    )
+
+    assert 0.0 <= result.emitters[0].reference_overlap_strength <= 1.0
+    assert result.emitters[0].reference_overlap_strength == pytest.approx(1.0)
