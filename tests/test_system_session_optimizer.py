@@ -6,6 +6,7 @@ from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS, Syste
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
+from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from awave_phasealign.signal_protocol import (
     CaptureAnalysis, ComplexFrequencyResponse, QualityReport,
 )
@@ -43,6 +44,23 @@ def _analysis(frequencies, phase_deg=0.0, valid=None):
     )
 
 
+
+def _summation_context(frequencies, **changes):
+    values = dict(
+        system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
+        microphone_position_fingerprint="mic-seat-fixed-v1",
+        reference_path_fingerprint="right-cdt-reference-v1",
+        timebase_reference_fingerprint="dual-marker-drift-corrected-v1",
+        dsp_state_fingerprint="dsp-state-after-manual-entry-v1",
+        playback_level_reference_fingerprint="fixed-level-calibration-v1",
+        playback_level_dbfs=-36.0,
+        signal_chain_fingerprint="usb-mic-and-playback-chain-v1",
+        frequency_grid_fingerprint=frequency_grid_fingerprint(frequencies),
+    )
+    values.update(changes)
+    return SummationMeasurementContext(**values)
+
+
 def _accepted_session(
     speaker_id, frequencies, phase_deg=0.0, repeats=3, channel_group=None,
     phase_by_repeat=None, valid_by_repeat=None,
@@ -51,6 +69,7 @@ def _accepted_session(
     session = MeasurementSession(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
+        summation_context=_summation_context(frequencies),
         channel_group=channel_group,
         acoustic_crossover=acoustic_crossover,
         required_repeats=repeats,
@@ -117,6 +136,7 @@ def test_system_optimizer_rejects_session_before_repeatability_gate():
     incomplete = MeasurementSession(
         "not_ready", context_fingerprint="emitter-route-not_ready",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
+        summation_context=_summation_context(frequencies),
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[4],
     )
     sessions[4] = incomplete
@@ -147,6 +167,7 @@ def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts
     other = MeasurementSession(
         "different_vehicle_context", context_fingerprint="different-route",
         system_context_fingerprint="different-mic-position-or-dsp-state",
+        summation_context=_summation_context(frequencies, system_context_fingerprint="different-mic-position-or-dsp-state"),
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[3],
     )
     sessions[3] = other
@@ -194,6 +215,8 @@ def test_system_optimizer_rejects_missing_shared_system_context():
     sessions = _seven_sessions(frequencies)
     sessions[2] = MeasurementSession(
         "missing_system_context", context_fingerprint="emitter-route-missing",
+        system_context_fingerprint=None,
+        summation_context=_summation_context(frequencies),
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[2],
     )
 
