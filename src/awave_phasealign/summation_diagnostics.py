@@ -155,8 +155,12 @@ def diagnose_complex_summation(
     # magnitudes. Taking abs(complex) first can overflow for finite components
     # near float64's maximum, even though component-wise scaling is safe.
     component_scale = np.maximum(np.abs(selected.real), np.abs(selected.imag))
-    scale = np.max(component_scale, axis=0)
-    nonzero = scale > 0.0
+    individual_scale = np.max(component_scale, axis=0)
+    measured_component_scale = np.maximum(np.abs(measured.real), np.abs(measured.imag))
+    # Include the measured group response in the scale so a gross mismatch
+    # cannot overflow during measured/scale normalization.
+    scale = np.maximum(individual_scale, measured_component_scale)
+    nonzero = individual_scale > 0.0
     if not np.any(nonzero):
         return ComplexSummationDiagnostic(
             indices, 0, None, None, None, None, None, None, None, None,
