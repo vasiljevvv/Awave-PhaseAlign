@@ -63,19 +63,21 @@ def optimize_system_alignment(
 
     responses and active_masks have shape [7, frequency_bins], in the physical
     A10D order: outputs 1, 2, 3, 4, 5, 6, then linked 7-8.
-    The active masks must come from the project's chosen crossovers and FRF
-    validity masks; this function does not invent driver passbands.
+    Here active_masks mean measurement-validity masks only. They must not be
+    interpreted as crossover/passband definitions. REW crossover/EQ settings
+    remain fixed outside this optimizer.
 
     Delay candidates are relative to the right CDT ES-02A reference (output 2).
     The caller supplies the search grid; no undocumented A10D delay increment
     is assumed. The common offset then converts relative delays to legal
     non-negative A10D values in [0, 15] ms.
 
-    The objective is coherence-weighted phase-summation efficiency over bins
-    where at least two measured emitters overlap:
+    The objective is measured-magnitude-weighted phase-summation efficiency over
+    bins where at least two measured emitters overlap. If measured coherence is
+    explicitly supplied it also weights reliability; no coherence is fabricated:
         |sum(H_i)|^2 / (sum(|H_i|))^2
-    It does not optimize tonal balance, EQ, or loudness. Phase Rotation is
-    provisionally modeled as a constant phase offset across frequency. The
+    It does not optimize tonal balance, EQ, crossover shape, or loudness.
+    Phase Rotation is provisionally modeled as a constant phase offset across frequency. The
     coordinate-descent search returns a local candidate, not a proven global
     optimum. If coherence is omitted, all accepted bins receive uniform
     coherence weighting.
