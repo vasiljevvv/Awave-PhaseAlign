@@ -143,7 +143,6 @@ def test_pipeline_starts_capture_before_playback_and_scales_native_capture_frame
     backend = FakeBackend(capture_rate=48_000)
     backend.protocol = protocol
     session = make_ready_session()
-    session.start_repeat_measurement() if session.state is MeasurementState.REPEAT_MEASUREMENT else None
     # The first capture is already enabled after calibration.
     with pytest.raises(CapturePipelineError, match="integrity checks rejected"):
         execute_protocol_capture(
