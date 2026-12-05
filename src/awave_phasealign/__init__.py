@@ -6,7 +6,10 @@ from .wasapi_backend import AudioBackendError, PortAudioWindowsBackend
 from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
 from .optimizer import AlignmentResult, optimize_alignment
 from .global_optimizer import EmitterAlignment, SystemAlignmentResult, optimize_system_alignment
-from .crossover_config import (\n    AcousticCrossoverBranch, EmitterAcousticCrossover,\n    acoustic_crossover_fingerprint, validate_system_acoustic_crossovers,\n)
+from .crossover_config import (
+    AcousticCrossoverBranch, EmitterAcousticCrossover,
+    acoustic_crossover_fingerprint, validate_system_acoustic_crossovers,
+)
 from .signal_protocol import (
     CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, ProtocolConfig, ProtocolSignal, QualityReport,
     SweepDeconvolution, assess_capture_quality, build_inverse_sweep, build_protocol, deconvolve_log_sweep,
