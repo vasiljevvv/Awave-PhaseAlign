@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from collections.abc import Sequence
 import numpy as np
 
-from .signal_protocol import ComplexFrequencyResponse
+from .signal_protocol import ComplexFrequencyResponse, ProtocolSignal, SweepDeconvolution
 
 
 @dataclass(frozen=True)
@@ -156,9 +156,9 @@ class SweepSnrReport:
 
 def assess_broadband_sweep_snr(
     recording: np.ndarray,
-    protocol,
+    protocol: ProtocolSignal,
     sweep_start_sample: float,
-    deconvolution,
+    deconvolution: SweepDeconvolution,
     *,
     min_snr_db: float = 20.0,
     guard_s: float = 0.025,
