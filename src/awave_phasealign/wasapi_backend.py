@@ -258,7 +258,15 @@ class PortAudioWindowsBackend:
             raise AudioBackendError("audio endpoint disappeared; refresh device list") from exc
         if (str(info["name"]) != device.name
                 or str(host["name"]) != device.host_api
-                or int(info["hostapi"]) != device.host_api_index):
+                or int(info["hostapi"]) != device.host_api_index
+                or int(info["max_input_channels"]) != device.max_input_channels
+                or int(info["max_output_channels"]) != device.max_output_channels
+                or not math.isclose(
+                    float(info["default_samplerate"]),
+                    device.default_sample_rate,
+                    rel_tol=0.0,
+                    abs_tol=0.1,
+                )):
             raise AudioBackendError("audio endpoint enumeration changed; refresh device list")
         return info
 
