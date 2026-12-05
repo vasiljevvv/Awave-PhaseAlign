@@ -597,3 +597,58 @@ def test_alternating_sweep_polarity_exposes_repeatable_coherent_tone():
         coded_report.phase_std_max_deg > 45.0
         or coded_report.magnitude_std_p95_db > 1.0
     )
+
+
+def test_colored_in_sweep_tone_reduces_phase_repeatability_and_is_seen_by_band_snr():
+    from awave_phasealign.signal_protocol import compute_complex_frf_from_sweep
+    from awave_phasealign.quality import assess_frequency_dependent_snr
+
+    protocol = build_protocol(ProtocolConfig(
+        sweep_duration_s=1.5, marker_gap_s=0.1, marker_post_gap_s=0.75,
+        sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+    ))
+    fs = protocol.sample_rate
+    sweep_start = protocol.sweep_start_sample
+    sweep = protocol.stereo[
+        sweep_start:sweep_start + protocol.sweep_length_samples, 0
+    ]
+    impulse = np.zeros(int(0.012 * fs) + 1, dtype=np.float64)
+    impulse[-1] = 0.7
+    clean_output = np.convolve(protocol.stereo[:, 0], impulse)
+    pad = int(0.1 * fs)
+    clean_output = np.pad(clean_output, (pad, 4096))
+    sweep_start_capture = sweep_start + pad
+    deconvolution = _dummy_deconvolution(protocol, delay_samples=len(impulse) - 1)
+    rng = np.random.default_rng(20261206)
+    responses = []
+    low_band_reports = []
+
+    for _ in range(8):
+        capture = clean_output.copy()
+        phase = rng.uniform(-np.pi, np.pi)
+        time = np.arange(len(capture), dtype=np.float64) / fs
+        # A narrowband additive component present during the sweep as well as
+        # the quiet gaps. Its random phase changes between repeated captures.
+        capture += 0.12 * np.sin(2.0 * np.pi * 150.0 * time + phase)
+        report = assess_frequency_dependent_snr(
+            capture, protocol, sweep_start_capture, deconvolution,
+            bands_hz=((100.0, 200.0), (1000.0, 2000.0)),
+            min_snr_db=15.0,
+        )
+        low_band_reports.append(report.bands[0])
+        frf = compute_complex_frf_from_sweep(
+            capture, sweep, sweep_start_capture,
+            sample_rate=fs, pre_s=0.075, post_s=0.500,
+            sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+            fft_length=131_072,
+        )
+        responses.append(frf)
+
+    repeatability = assess_repeatability(
+        responses, band_hz=(130.0, 170.0),
+        min_relative_magnitude_db=-60.0,
+    )
+    assert all(not band.accepted for band in low_band_reports)
+    assert all("SNR" in band.reason or "signal" in band.reason for band in low_band_reports)
+    assert not repeatability.accepted
+    assert repeatability.phase_std_p95_deg > 15.0
