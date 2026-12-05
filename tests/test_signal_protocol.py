@@ -493,4 +493,12 @@ def test_complex_frf_survives_stronger_late_reflection_than_direct_path():
     valid = result.frf.valid_bins & (frequencies >= 100) & (frequencies <= 15_000)
     useful = valid & (np.abs(expected) > 0.1)
     relative_error = np.abs(result.frf.transfer[useful] - expected[useful]) / np.abs(expected[useful])
-    assert np.max(relative_error) < 0.03
+    worst = int(np.argmax(relative_error))
+    useful_frequencies = frequencies[useful]
+    assert np.max(relative_error) < 0.03, (
+        float(useful_frequencies[worst]),
+        float(relative_error[worst]),
+        float(result.deconvolution.detected_peak_sample - result.deconvolution.expected_linear_peak_sample),
+        complex(result.frf.transfer[useful][worst]),
+        complex(expected[useful][worst]),
+    )
