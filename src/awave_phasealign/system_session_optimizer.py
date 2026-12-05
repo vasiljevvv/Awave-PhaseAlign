@@ -74,12 +74,6 @@ def optimize_measured_system(
     actual_groups = tuple(session.channel_group for session in sessions)
     if tuple(item.channel_group for item in validated_crossovers) != actual_groups:
         raise ValueError("crossover records do not match the physical channel groups of the sessions")
-    for index, session in enumerate(sessions):
-        if session.acoustic_crossover_fingerprint != expected_acoustic_fingerprint:
-            raise ValueError(
-                f"session {index} acoustic crossover fingerprint is missing or stale; "
-                "remeasure after changing acoustic HPF/LPF"
-            )
     if actual_groups != A10D_EMITTER_CHANNEL_GROUPS:
         raise ValueError(
             "sessions must be bound to A10D output groups in exact order: "
@@ -95,6 +89,13 @@ def optimize_measured_system(
             raise RuntimeError(f"session {index} does not contain a complete accepted repeat series")
         if not session.speaker_id.strip():
             raise ValueError(f"session {index} has an empty emitter identifier")
+
+    for index, session in enumerate(sessions):
+        if session.acoustic_crossover_fingerprint != expected_acoustic_fingerprint:
+            raise ValueError(
+                f"session {index} acoustic crossover fingerprint is missing or stale; "
+                "remeasure after changing acoustic HPF/LPF"
+            )
 
     first_grid = np.asarray(sessions[0].responses[0].frequencies_hz, dtype=np.float64)
     if first_grid.ndim != 1 or len(first_grid) < 3:
