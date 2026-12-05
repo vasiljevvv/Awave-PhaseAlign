@@ -3,7 +3,7 @@ import pytest
 from awave_phasealign.signal_protocol import (
     ProtocolConfig, build_protocol, detect_two_markers, estimate_clock_drift,
     resample_to_playback_clock, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
-    estimate_sweep_start_sample, MarkerDetection,
+    estimate_sweep_start_sample, MarkerDetection, _sample_fractional_positions,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 
@@ -169,10 +169,15 @@ def test_fractional_delay_is_preserved_in_complex_frf():
     tap_index = np.arange(512, dtype=np.float64)
     system_ir = np.sinc(tap_index - fractional_delay) * np.kaiser(512, 8.6)
     system_ir /= np.sum(system_ir)
-    recording = np.pad(np.convolve(excitation, system_ir), (500, 1000))
+    integer_start_recording = np.pad(np.convolve(excitation, system_ir), (500, 1000))
+    start_offset = 0.375
+    recording = _sample_fractional_positions(
+        integer_start_recording,
+        np.arange(len(integer_start_recording), dtype=np.float64) - start_offset,
+    )
     deconvolution = deconvolve_log_sweep(
         recording, excitation, sample_rate=sample_rate,
-        start_hz=start_hz, end_hz=end_hz, sweep_start_sample=500,
+        start_hz=start_hz, end_hz=end_hz, sweep_start_sample=500 + start_offset,
         ir_post_s=0.100,
     )
     measured_delay = deconvolution.detected_peak_sample - deconvolution.expected_linear_peak_sample
