@@ -42,6 +42,7 @@ class MeasurementSession:
         self._series = MeasurementSeries(
             speaker_id, required_repeats=required_repeats
         )
+        self._level_calibration: LevelCalibrationResult | None = None
 
     @property
     def state(self) -> MeasurementState:
@@ -51,6 +52,18 @@ class MeasurementSession:
     def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
         """Read-only snapshot of accepted FRFs; callers cannot mutate the series."""
         return tuple(self._series.responses)
+
+    @property
+    def level_calibration(self) -> LevelCalibrationResult | None:
+        """The exact fixed-level calibration result used by this session."""
+        return self._level_calibration
+
+    @property
+    def selected_level_dbfs(self) -> float | None:
+        """Selected digital peak level, available only after accepted calibration."""
+        if self._level_calibration is None or not self._level_calibration.accepted:
+            return None
+        return self._level_calibration.selected_level_dbfs
 
     @property
     def remaining_repeats(self) -> int:
@@ -88,6 +101,7 @@ class MeasurementSession:
             ):
                 raise ValueError("selected level does not match the final calibration probe")
         self._workflow.level_calibration_finished(result.accepted)
+        self._level_calibration = result
 
     def start_repeat_measurement(self) -> None:
         self._workflow.start_repeat_measurement()
@@ -153,3 +167,4 @@ class MeasurementSession:
             self._workflow.speaker_id,
             required_repeats=self._workflow.required_repeats,
         )
+        self._level_calibration = None
