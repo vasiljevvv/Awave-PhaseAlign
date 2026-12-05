@@ -330,3 +330,26 @@ def test_session_exposes_exact_fixed_level_calibration_and_clears_it_on_retry():
     session.restart_after_retry(context_fingerprint="setup-v2")
     assert session.level_calibration is None
     assert session.selected_level_dbfs is None
+
+
+def test_retry_clears_shared_system_context_until_explicitly_reattested():
+    session = MeasurementSession(
+        "front_left", context_fingerprint="route-v1",
+        system_context_fingerprint="system-v1",
+    )
+    session.routing_prepared()
+    session.confirm_routing()
+    session.level_calibration_finished(_level_result("route-v1"))
+    session.record_capture_failure("synthetic capture failure")
+    session.restart_after_retry(context_fingerprint="route-v2")
+    assert session.system_context_fingerprint is None
+
+    session.routing_prepared()
+    session.confirm_routing()
+    session.level_calibration_finished(_level_result("route-v2"))
+    session.record_capture_failure("second synthetic capture failure")
+    session.restart_after_retry(
+        context_fingerprint="route-v3",
+        system_context_fingerprint="system-v3",
+    )
+    assert session.system_context_fingerprint == "system-v3"
