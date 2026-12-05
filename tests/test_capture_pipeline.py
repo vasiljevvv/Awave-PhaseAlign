@@ -1,3 +1,5 @@
+"""Tests for capture orchestration and fail-closed behavior."""
+
 import numpy as np
 import pytest
 
