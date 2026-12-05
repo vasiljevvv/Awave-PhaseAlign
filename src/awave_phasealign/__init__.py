@@ -11,6 +11,10 @@ from .quality import (
     MeasurementSeries, RepeatabilityReport, SweepSnrReport,
     assess_broadband_sweep_snr, assess_repeatability,
 )
+from .level_calibration import (
+    LevelCalibrationConfig, LevelCalibrationResult, LevelProbeReport,
+    calibrate_playback_level, calibration_is_reusable,
+)
 
 __all__ = [
     "AlignmentResult", "MimoFirResult", "fir_frequency_response",
@@ -20,6 +24,8 @@ __all__ = [
     "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock",
     "MeasurementState", "MeasurementWorkflow", "MeasurementSeries", "RepeatabilityReport", "SweepSnrReport",
     "assess_broadband_sweep_snr", "assess_repeatability",
+    "LevelCalibrationConfig", "LevelCalibrationResult", "LevelProbeReport",
+    "calibrate_playback_level", "calibration_is_reusable",
 ]
 
 from .allpass import AllPassAlignmentResult, AllPassSetting, allpass_response, optimize_allpass_alignment
