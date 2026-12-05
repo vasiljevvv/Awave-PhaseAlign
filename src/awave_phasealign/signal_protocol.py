@@ -58,6 +58,7 @@ class ProtocolSignal:
     sweep_start_sample: int
     marker_2_sample: int
     marker_length_samples: int
+    sweep_channel: str
 
     @property
     def marker_separation_samples(self) -> int:
@@ -168,7 +169,7 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     stereo[sweep_start:sweep_start + sweep_n, sweep_idx] = sweep
     if not np.all(np.isfinite(stereo)) or np.max(np.abs(stereo)) >= 1.0:
         raise RuntimeError("generated playback signal is invalid or clips")
-    return ProtocolSignal(stereo, sr, marker_1, sweep_start, marker_2, marker_n)
+    return ProtocolSignal(stereo, sr, marker_1, sweep_start, marker_2, marker_n, sweep_channel)
 
 
 def _fft_valid_correlation(signal: np.ndarray, template: np.ndarray) -> np.ndarray:
