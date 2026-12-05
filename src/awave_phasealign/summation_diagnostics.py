@@ -39,11 +39,15 @@ class ComplexSummationDiagnostic:
     weighted_median_measured_cancellation_ratio: float | None
     weighted_median_overlap_balance: float | None
     status: str
+    common_frequency_bin_count: int = 0
+    unweighted_rms_complex_residual_fraction: float | None = None
 
 
 def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float | None:
     values = np.asarray(values, dtype=np.float64)
     weights = np.asarray(weights, dtype=np.float64)
+    if values.shape != weights.shape:
+        raise ValueError("weighted median values and weights must have identical shapes")
     usable = np.isfinite(values) & np.isfinite(weights) & (weights > 0.0)
     if not np.any(usable):
         return None
@@ -52,6 +56,9 @@ def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float | None:
     order = np.argsort(selected_values, kind="stable")
     selected_values = selected_values[order]
     selected_weights = selected_weights[order]
+    # Weights are bounded in this module, but normalization also makes this
+    # helper safe for callers with very large finite weights.
+    selected_weights = selected_weights / np.max(selected_weights)
     midpoint = 0.5 * float(np.sum(selected_weights))
     index = int(np.searchsorted(np.cumsum(selected_weights), midpoint, side="left"))
     return float(selected_values[min(index, len(selected_values) - 1)])
@@ -74,14 +81,15 @@ def diagnose_complex_summation(
     and unchanged routing/DSP state.
 
     Only bins valid in every selected individual FRF and in the combined
-    capture are considered. Bins are weighted by measured contribution balance:
-    equal contributors receive full weight; bins dominated by one emitter
-    approach zero weight. This is derived from the measured FRFs, not from
-    nominal crossover frequencies. No pass/fail threshold is imposed.
+    capture are considered. The unweighted RMS residual covers every such bin.
+    Overlap-weighted metrics use measured contribution balance: equal
+    contributors receive full weight; bins dominated by one emitter approach
+    zero weight. This weighting is descriptive, not a crossover-frequency
+    boost or optimizer objective weight. No pass/fail threshold is imposed.
 
     A high residual can indicate non-linear behavior, changed routing/level,
-    measurement instability, or a mismatch in reference/time alignment. The
-    diagnostic alone cannot identify the cause.
+    measurement instability, or a mismatch in reference/time alignment.
+    The diagnostic alone cannot identify the cause.
     """
     f = np.asarray(frequency_hz, dtype=np.float64)
     responses = np.asarray(individual_responses, dtype=np.complex128)
@@ -126,28 +134,37 @@ def diagnose_complex_summation(
     selected = selected[:, common]
     measured = combined[common]
     frequencies = f[common]
+    common_count = int(len(frequencies))
+
+    # Scale each bin by its strongest individual contribution before summing.
+    # This avoids overflow in |Hi| sums while preserving all relative metrics.
     magnitudes = np.abs(selected)
-    magnitude_sum = np.sum(magnitudes, axis=0)
-    numerical_floor = np.finfo(np.float64).tiny
-    nonzero = magnitude_sum > numerical_floor
+    scale = np.max(magnitudes, axis=0)
+    nonzero = scale > 0.0
     if not np.any(nonzero):
         return ComplexSummationDiagnostic(
             indices, 0, None, None, None, None, None, None, None, None,
             "insufficient_common_overlap_data",
+            common_frequency_bin_count=common_count,
+            unweighted_rms_complex_residual_fraction=None,
         )
 
     selected = selected[:, nonzero]
     measured = measured[nonzero]
     frequencies = frequencies[nonzero]
-    magnitudes = magnitudes[:, nonzero]
-    magnitude_sum = magnitude_sum[nonzero]
-    predicted = np.sum(selected, axis=0)
+    scale = scale[nonzero]
+    scaled_selected = selected / scale[np.newaxis, :]
+    scaled_measured = measured / scale
+    scaled_magnitudes = np.abs(scaled_selected)
+    magnitude_sum = np.sum(scaled_magnitudes, axis=0)
+    predicted = np.sum(scaled_selected, axis=0)
+
+    residual_fraction = np.abs(scaled_measured - predicted) / magnitude_sum
+    unweighted_rms = float(np.sqrt(np.mean(residual_fraction**2)))
 
     # Normalize contribution balance to [0, 1] for any group size >= 2.
-    # This is a descriptive weighting of actual measured overlap, not a
-    # crossover-frequency boost or an optimizer objective weight.
     balance = (
-        1.0 - np.max(magnitudes, axis=0) / magnitude_sum
+        1.0 - np.max(scaled_magnitudes, axis=0) / magnitude_sum
     ) / (1.0 - 1.0 / len(indices))
     balance = np.clip(balance, 0.0, 1.0)
     overlapping = balance > 0.0
@@ -155,19 +172,24 @@ def diagnose_complex_summation(
         return ComplexSummationDiagnostic(
             indices, 0, None, None, None, None, None, None, None, None,
             "insufficient_common_overlap_data",
+            common_frequency_bin_count=common_count,
+            unweighted_rms_complex_residual_fraction=unweighted_rms,
         )
 
     frequencies = frequencies[overlapping]
-    measured = measured[overlapping]
+    scaled_measured = scaled_measured[overlapping]
     predicted = predicted[overlapping]
     magnitude_sum = magnitude_sum[overlapping]
     balance = balance[overlapping]
     predicted_magnitude = np.abs(predicted)
-    measured_magnitude = np.abs(measured)
+    measured_magnitude = np.abs(scaled_measured)
 
-    residual_fraction = np.abs(measured - predicted) / magnitude_sum
-    weight_sum = float(np.sum(balance))
-    weighted_rms = float(np.sqrt(np.sum(balance * residual_fraction**2) / weight_sum))
+    weight_scale = np.max(balance)
+    normalized_weights = balance / weight_scale
+    weighted_rms = float(np.sqrt(
+        np.sum(normalized_weights * residual_fraction[overlapping]**2)
+        / np.sum(normalized_weights)
+    ))
 
     db_floor = np.finfo(np.float64).tiny
     magnitude_error_db = 20.0 * (
@@ -178,7 +200,9 @@ def diagnose_complex_summation(
     measured_cancellation = measured_magnitude / magnitude_sum
     phase_floor = np.finfo(np.float64).eps * magnitude_sum
     phase_valid = (predicted_magnitude > phase_floor) & (measured_magnitude > phase_floor)
-    phase_error = np.rad2deg(np.angle(measured[phase_valid] * np.conj(predicted[phase_valid])))
+    phase_error = np.rad2deg(
+        np.angle(scaled_measured[phase_valid] * np.conj(predicted[phase_valid]))
+    )
 
     return ComplexSummationDiagnostic(
         emitter_indices=indices,
@@ -198,4 +222,6 @@ def diagnose_complex_summation(
         ),
         weighted_median_overlap_balance=_weighted_median(balance, balance),
         status="available",
+        common_frequency_bin_count=common_count,
+        unweighted_rms_complex_residual_fraction=unweighted_rms,
     )
