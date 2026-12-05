@@ -387,7 +387,7 @@ def deconvolve_log_sweep(
     start_hz: float,
     end_hz: float,
     sweep_start_sample: int,
-    ir_pre_s: float = 0.005,
+    ir_pre_s: float = 0.075,
     ir_post_s: float = 0.500,
     peak_search_pre_s: float = 0.002,
     peak_search_post_s: float = 0.100,
