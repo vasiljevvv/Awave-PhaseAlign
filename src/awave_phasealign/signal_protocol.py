@@ -707,3 +707,98 @@ def assess_capture_quality(
         marker_2_peak=clock.marker_2.normalized_peak,
         drift_ppm=clock.drift_ppm,
     )
+
+
+@dataclass(frozen=True)
+class CaptureAnalysis:
+    """End-to-end analysis result; FRF fields are absent when the gate rejects."""
+    clock_estimate: ClockEstimate
+    quality_report: QualityReport
+    corrected_recording: np.ndarray | None
+    sweep_start_sample: float | None
+    deconvolution: SweepDeconvolution | None
+    frf: ComplexFrequencyResponse | None
+
+
+def analyze_capture(
+    recording: np.ndarray,
+    protocol: ProtocolSignal,
+    *,
+    first_marker_search_radius_samples: int = 24_000,
+    max_abs_drift_ppm: float = 2_000.0,
+    min_marker_peak: float = 0.20,
+    max_clipping_fraction: float = 1e-4,
+    ir_pre_s: float = 0.075,
+    ir_post_s: float = 0.500,
+    fft_length: int | None = None,
+    window_alpha: float = 0.10,
+    band_guard_fraction: float = 0.02,
+) -> CaptureAnalysis:
+    """Run marker detection, clock correction, sweep deconvolution and FRF.
+
+    Input is a mono microphone capture at the microphone's native sample clock.
+    The stereo playback protocol must be the exact signal used for playback.
+    A failed preliminary quality gate returns no FRF and no recommendation-ready
+    result. Passing this gate does not imply adequate sweep SNR or low distortion.
+    """
+    raw = np.asarray(recording, dtype=np.float64)
+    if raw.ndim != 1 or len(raw) == 0 or not np.all(np.isfinite(raw)):
+        raise ValueError("recording must be a non-empty finite mono signal")
+    if protocol.sample_rate <= 0 or protocol.sweep_channel not in {"left", "right"}:
+        raise ValueError("protocol metadata is invalid")
+    marker_start = protocol.marker_1_sample
+    marker_end = marker_start + protocol.marker_length_samples
+    marker_template = protocol.stereo[marker_start:marker_end, 1]
+    if len(marker_template) != protocol.marker_length_samples:
+        raise ValueError("protocol does not contain a complete reference marker")
+    detections = detect_two_markers(
+        raw,
+        marker_template,
+        expected_separation_samples=protocol.marker_separation_samples,
+        expected_first_marker_sample=protocol.marker_1_sample,
+        first_marker_search_radius_samples=first_marker_search_radius_samples,
+    )
+    clock = estimate_clock_drift(detections, protocol.marker_separation_samples)
+    quality = assess_capture_quality(
+        raw,
+        clock,
+        max_abs_drift_ppm=max_abs_drift_ppm,
+        min_marker_peak=min_marker_peak,
+        max_clipping_fraction=max_clipping_fraction,
+    )
+    if not quality.accepted:
+        return CaptureAnalysis(clock, quality, None, None, None, None)
+
+    corrected = resample_to_playback_clock(
+        raw, clock.capture_samples_per_playback_sample
+    )
+    sweep_start = estimate_sweep_start_sample(
+        detections[0], protocol,
+        clock_ratio=clock.capture_samples_per_playback_sample,
+    )
+    sweep_length = round(protocol.sweep_duration_s * protocol.sample_rate)
+    sweep_channel_index = 0 if protocol.sweep_channel == "left" else 1
+    excitation = protocol.stereo[
+        protocol.sweep_start_sample:protocol.sweep_start_sample + sweep_length,
+        sweep_channel_index,
+    ]
+    if len(excitation) != sweep_length or not np.any(excitation):
+        raise ValueError("protocol does not contain the complete selected sweep")
+    deconvolution = deconvolve_log_sweep(
+        corrected,
+        excitation,
+        sample_rate=protocol.sample_rate,
+        start_hz=protocol.sweep_start_hz,
+        end_hz=protocol.sweep_end_hz,
+        sweep_start_sample=sweep_start,
+        ir_pre_s=ir_pre_s,
+        ir_post_s=ir_post_s,
+    )
+    frf = compute_complex_frf(
+        deconvolution,
+        sample_rate=protocol.sample_rate,
+        fft_length=fft_length,
+        window_alpha=window_alpha,
+        band_guard_fraction=band_guard_fraction,
+    )
+    return CaptureAnalysis(clock, quality, corrected, sweep_start, deconvolution, frf)
