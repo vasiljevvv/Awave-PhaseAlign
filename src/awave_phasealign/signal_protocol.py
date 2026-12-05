@@ -927,7 +927,12 @@ class CaptureAnalysis:
     frequency_snr_report: FrequencyDependentSnrReport | None = None
 
     @property
-    def recommendation_ready(self) -> bool:
+    def capture_quality_ready(self) -> bool:
+        """Whether this single capture passed its available quality gates.
+
+        This is not series-level recommendation eligibility: repeatability
+        must still pass in MeasurementWorkflow before a recommendation.
+        """
         return (
             self.quality_report.accepted
             and self.broadband_snr_report is not None
@@ -936,6 +941,11 @@ class CaptureAnalysis:
             and self.frequency_snr_report is not None
             and self.frequency_snr_report.accepted
         )
+
+    @property
+    def recommendation_ready(self) -> bool:
+        """Compatibility alias for capture_quality_ready, not series readiness."""
+        return self.capture_quality_ready
 
 
 def analyze_capture(
