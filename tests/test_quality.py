@@ -356,7 +356,7 @@ def test_frequency_dependent_snr_rejects_nonstationary_pre_post_noise():
     assert not report.bands[0].accepted
     assert report.bands[0].noise_spread_db is not None
     assert report.bands[0].noise_spread_db > 6.0
-    assert "non-stationary" in report.bands[0].reason
+    assert "stationarity limit" in report.bands[0].reason
     assert report.bands[1].accepted
 
 
