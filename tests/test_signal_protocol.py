@@ -100,7 +100,7 @@ def test_log_sweep_deconvolution_recovers_known_linear_ir():
         ir_pre_s=0.010, ir_post_s=0.050,
     )
     assert abs(result.detected_peak_sample - (result.expected_linear_peak_sample + 120)) < 0.001
-    peak_index = result.detected_peak_sample - result.ir_start_sample
+    peak_index = round(result.detected_peak_sample - result.ir_start_sample)
     assert abs(result.impulse_response[peak_index] - 1.0) < 0.01
     reflection_index = peak_index + 180
     assert abs(result.impulse_response[reflection_index] / result.impulse_response[peak_index] - 0.3) < 0.02
