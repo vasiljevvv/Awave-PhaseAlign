@@ -70,6 +70,8 @@ class ProtocolSignal:
     sweep_length_samples: int
     sweep_start_frequency_hz: float
     sweep_end_frequency_hz: float
+    marker_start_frequency_hz: float = 3_600.0
+    marker_end_frequency_hz: float = 5_000.0
 
     @property
     def marker_separation_samples(self) -> int:
@@ -166,6 +168,7 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     return ProtocolSignal(
         stereo, sr, marker_1, sweep_start, marker_2, marker_n, post_gap_n,
         sweep_channel, sweep_n, config.sweep_start_hz, config.sweep_end_hz,
+        config.marker_start_hz, config.marker_end_hz,
     )
 
 
@@ -1027,8 +1030,9 @@ def analyze_capture(
         raise ValueError("capture_sample_rate must be an integer >= 8000 Hz")
     else:
         capture_rate = int(capture_sample_rate)
-    if protocol.sweep_end_frequency_hz >= capture_rate / 2:
-        raise ValueError("capture sample rate Nyquist frequency must exceed the protocol sweep upper frequency")
+    capture_nyquist = capture_rate / 2
+    if max(protocol.sweep_end_frequency_hz, protocol.marker_end_frequency_hz) >= capture_nyquist:
+        raise ValueError("capture sample rate Nyquist frequency must exceed both protocol sweep and timing-marker bands")
     nominal_ratio = capture_rate / protocol.sample_rate
     nominal_resampled = (
         raw.copy() if capture_rate == protocol.sample_rate
