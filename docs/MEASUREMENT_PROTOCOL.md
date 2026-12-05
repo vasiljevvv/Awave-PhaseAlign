@@ -106,13 +106,23 @@ A valid comparison requires all individual and group captures to share:
 - the same microphone position and orientation;
 - the same acoustic reference speaker and unchanged reference path;
 - the same frequency grid and compatible time/phase reference;
-- unchanged DSP settings and signal routing between the individual and group
-  capture sets;
-- consistent playback-level definition and no hidden AGC or gain changes.
+- unchanged DSP settings and processing state between the individual and
+  group capture sets;
+- a consistent playback-level reference, signal-chain calibration and no
+  hidden AGC or gain changes;
+- an exact frequency-grid identity, not merely an equal number of bins.
 
-If any of these conditions is not established, the residual is not a valid
-test of acoustic linear summation. A large residual is diagnostic evidence,
-not an automatic verdict of a faulty speaker or DSP.
+The software requires matching `SummationMeasurementContext` fingerprints
+for the individual-capture set and the group capture. The context records
+system identity, microphone position, reference path, DSP state, playback
+level reference, signal chain and frequency grid. Active-emitter routing is
+not required to be identical: it necessarily changes between an individual
+capture and a group capture and is instead checked against the accepted
+routing protocol.
+
+If any invariant is not established, the comparison is rejected before
+calculating residuals. A large residual from a compatible capture set is
+diagnostic evidence, not an automatic verdict of a faulty speaker or DSP.
 
 The report distinguishes two views:
 
