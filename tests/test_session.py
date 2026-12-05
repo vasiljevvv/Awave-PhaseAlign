@@ -61,7 +61,10 @@ def _analysis(*, phase_deg=0.0, ready=True, frequencies=None):
 
 
 def _ready_session(required_repeats=3):
-    session = MeasurementSession("front_left", required_repeats=required_repeats)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        required_repeats=required_repeats,
+    )
     session.routing_prepared()
     session.confirm_routing()
     session.level_calibration_finished(True)
@@ -73,7 +76,7 @@ def test_session_uses_capture_gates_then_actual_repeatability_before_recommendat
     for index in range(3):
         if index:
             session.start_repeat_measurement()
-        assert session.record_capture(_analysis())
+        assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
         assert session.completed_repeats == index + 1
 
     assert session.state is MeasurementState.REPEATABILITY_CHECK
@@ -91,7 +94,7 @@ def test_session_uses_capture_gates_then_actual_repeatability_before_recommendat
 
 def test_session_rejects_bad_single_capture_without_adding_it_to_series():
     session = _ready_session()
-    assert not session.record_capture(_analysis(ready=False))
+    assert not session.record_capture(_analysis(ready=False), context_fingerprint="setup-v1")
     assert session.state is MeasurementState.RETRY
     assert session.series.responses == []
     assert session.completed_repeats == 0
@@ -99,9 +102,9 @@ def test_session_rejects_bad_single_capture_without_adding_it_to_series():
 
 def test_session_failed_repeatability_blocks_recommendation_and_retry_resets_series():
     session = _ready_session(required_repeats=2)
-    assert session.record_capture(_analysis())
+    assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
     session.start_repeat_measurement()
-    assert session.record_capture(_analysis(phase_deg=90.0))
+    assert session.record_capture(_analysis(phase_deg=90.0), context_fingerprint="setup-v1")
     assert session.state is MeasurementState.REPEATABILITY_CHECK
 
     result = session.assess_series()
@@ -109,7 +112,7 @@ def test_session_failed_repeatability_blocks_recommendation_and_retry_resets_ser
     assert result.report is not None
     assert session.state is MeasurementState.RETRY
 
-    session.restart_after_retry()
+    session.restart_after_retry(context_fingerprint="setup-v2")
     assert session.state is MeasurementState.PREPARE_ROUTING
     assert session.series.responses == []
     assert session.completed_repeats == 0
@@ -117,11 +120,12 @@ def test_session_failed_repeatability_blocks_recommendation_and_retry_resets_ser
 
 def test_session_frequency_grid_mismatch_does_not_consume_repeat_or_advance_state():
     session = _ready_session(required_repeats=2)
-    assert session.record_capture(_analysis())
+    assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
     session.start_repeat_measurement()
     with pytest.raises(ValueError, match="frequency grid"):
         session.record_capture(
-            _analysis(frequencies=np.linspace(101.0, 1001.0, 32))
+            _analysis(frequencies=np.linspace(101.0, 1001.0, 32)),
+            context_fingerprint="setup-v1",
         )
     assert session.state is MeasurementState.PLAYBACK_CAPTURE
     assert session.completed_repeats == 1
@@ -129,11 +133,28 @@ def test_session_frequency_grid_mismatch_does_not_consume_repeat_or_advance_stat
 
 
 def test_session_cannot_accept_capture_outside_playback_state():
-    session = MeasurementSession("front_left")
+    session = MeasurementSession("front_left", context_fingerprint="setup-v1")
     with pytest.raises(RuntimeError, match="PLAYBACK_CAPTURE"):
-        session.record_capture(_analysis())
+        session.record_capture(_analysis(), context_fingerprint="setup-v1")
 
 
 def test_measurement_series_rejects_boolean_repeat_count():
     with pytest.raises(ValueError, match="required_repeats"):
         MeasurementSeries("front_left", required_repeats=True)
+
+
+
+def test_session_rejects_context_change_between_repeats_without_consuming_capture():
+    session = _ready_session(required_repeats=2)
+    assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
+    session.start_repeat_measurement()
+    with pytest.raises(ValueError, match="context changed"):
+        session.record_capture(_analysis(), context_fingerprint="setup-v2")
+    assert session.state is MeasurementState.PLAYBACK_CAPTURE
+    assert session.completed_repeats == 1
+    assert len(session.series.responses) == 1
+
+
+def test_session_requires_nonempty_measurement_context_fingerprint():
+    with pytest.raises(ValueError, match="context_fingerprint"):
+        MeasurementSession("front_left", context_fingerprint=" ")
