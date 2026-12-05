@@ -80,3 +80,17 @@ def test_acoustic_configuration_fingerprint_is_deterministic_and_sensitive_to_ch
         AcousticCrossoverBranch(False),
     )
     assert acoustic_crossover_fingerprint(first) != acoustic_crossover_fingerprint(second)
+
+
+def test_fingerprint_normalizes_equivalent_integer_and_float_frequencies():
+    integer_config = _system()
+    float_config = _system()
+    integer_config[0] = EmitterAcousticCrossover(
+        (1,), AcousticCrossoverBranch(True, 400, "unknown", None),
+        AcousticCrossoverBranch(False),
+    )
+    float_config[0] = EmitterAcousticCrossover(
+        (1,), AcousticCrossoverBranch(True, 400.0, "unknown", None),
+        AcousticCrossoverBranch(False),
+    )
+    assert acoustic_crossover_fingerprint(integer_config) == acoustic_crossover_fingerprint(float_config)
