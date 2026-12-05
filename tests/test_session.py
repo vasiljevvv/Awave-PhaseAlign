@@ -15,24 +15,29 @@ from awave_phasealign.signal_protocol import (
 from awave_phasealign.workflow import MeasurementState
 
 
-def _frf(*, phase_deg=0.0, frequencies=None):
+def _frf(*, phase_deg=0.0, frequencies=None, valid_count=None):
     f = (
         np.linspace(100.0, 1000.0, 32)
         if frequencies is None else np.asarray(frequencies, dtype=np.float64)
     )
     transfer = np.exp(1j * np.deg2rad(phase_deg)) * np.ones(len(f), dtype=np.complex128)
+    valid = np.ones(len(f), dtype=bool)
+    if valid_count is not None:
+        valid[valid_count:] = False
     return ComplexFrequencyResponse(
         frequencies_hz=f,
         transfer=transfer,
         magnitude_db=np.zeros(len(f)),
         phase_deg=np.full(len(f), phase_deg),
         time_origin_samples=0.0,
-        valid_bins=np.ones(len(f), dtype=bool),
+        valid_bins=valid,
     )
 
 
-def _analysis(*, phase_deg=0.0, ready=True, frequencies=None):
-    frf = _frf(phase_deg=phase_deg, frequencies=frequencies) if ready else None
+def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_count=None):
+    frf = _frf(
+        phase_deg=phase_deg, frequencies=frequencies, valid_count=valid_count
+    ) if ready else None
     quality = QualityReport(
         accepted=ready, reasons=() if ready else ("capture quality rejected",),
         clipping_fraction=0.0, marker_1_peak=0.9, marker_2_peak=0.9,
@@ -158,3 +163,20 @@ def test_session_rejects_context_change_between_repeats_without_consuming_captur
 def test_session_requires_nonempty_measurement_context_fingerprint():
     with pytest.raises(ValueError, match="context_fingerprint"):
         MeasurementSession("front_left", context_fingerprint=" ")
+
+
+
+def test_session_fails_closed_when_series_repeatability_is_not_assessable():
+    session = _ready_session(required_repeats=2)
+    assert session.record_capture(
+        _analysis(valid_count=2), context_fingerprint="setup-v1"
+    )
+    session.start_repeat_measurement()
+    assert session.record_capture(
+        _analysis(valid_count=2), context_fingerprint="setup-v1"
+    )
+    result = session.assess_series()
+    assert not result.accepted
+    assert result.report is None
+    assert "fewer than three usable FRF bins" in result.reasons[0]
+    assert session.state is MeasurementState.RETRY
