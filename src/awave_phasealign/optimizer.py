@@ -1,8 +1,11 @@
-"""Joint relative delay / A10D phase-rotation search on measured complex FRFs.
+"""Joint relative delay / polarity / A10D phase-rotation search on complex FRFs.
 
-This module does not acquire audio and does not model the undocumented internal
-implementation of the A10D phase-rotation control. It searches an ideal constant
-phase offset plus a true time delay, using already separated complex responses.
+The polarity switch and Phase Rotation are separate DSP controls. Under the
+current ideal constant-phase model their effects are mathematically degenerate
+in pairs separated by 180 degrees. The optimizer searches the 60 unique net
+phase states, then encodes each result canonically: use polarity inversion
+when that allows a smaller Phase Rotation angle. This is a mathematical
+convention, not a claim about undocumented DSP internals.
 """
 from __future__ import annotations
 
@@ -38,19 +41,28 @@ def optimize_alignment(
     delay_max_ms: float = 10.0,
     delay_step_ms: float = 0.05,
     phase_step_deg: int = 6,
-    allow_polarity_inversion: bool = False,
+    allow_polarity_inversion: bool = True,
 ) -> AlignmentResult:
-    """Find the best joint delay and phase rotation for two complex responses.
+    """Find joint delay, polarity and A10D Phase Rotation settings.
 
-    Positive ``delay_ms`` means delaying ``target`` relative to ``reference``.
-    The returned phase is always one of 0, 6, ..., 354 degrees. 360 degrees is
-    represented as 0 degrees. Polarity is not searched by default because a
-    180-degree constant rotation is mathematically degenerate with inversion;
-    enable it only for workflows that explicitly need a separate polarity label.
+    Positive delay_ms means delaying target relative to reference.
+    A10D Phase Rotation has 60 unique settings: 0, 6, ..., 354 degrees;
+    the displayed 360-degree endpoint is equivalent to 0 degrees.
 
-    ``coherence`` is a per-bin [0, 1] reliability weight, not a substitute for
-    a proper measurement-quality gate. Frequencies outside ``band_hz`` are
-    ignored. Responses must already be complex, calibrated, time-consistent FRFs.
+    Polarity inversion is a separate hardware control. With an ideal
+    frequency-independent phase rotation, inversion plus angle p is exactly
+    equivalent to no inversion plus angle (p + 180) modulo 360. To avoid
+    duplicate candidates, only the 60 unique net phase states are searched.
+    The returned state uses inversion for net phases >= 180 degrees and
+    subtracts 180 degrees from Phase Rotation. Set allow_polarity_inversion
+    false to prohibit use of the polarity switch.
+
+    This equivalence must not be interpreted as proof that the DSP firmware
+    implements both controls identically. Hardware transfer characteristics
+    remain unverified.
+
+    Coherence is a [0, 1] per-bin reliability weight, not a measurement-quality
+    gate. Inputs must be calibrated, time-consistent complex FRFs.
     """
     f = _as_1d("frequency_hz", frequency_hz).astype(float)
     ref = _as_1d("reference", reference).astype(complex)
@@ -64,10 +76,12 @@ def optimize_alignment(
     lo, hi = band_hz
     if not (0 < lo < hi):
         raise ValueError("band_hz must satisfy 0 < low < high")
-    if delay_step_ms <= 0 or delay_min_ms > delay_max_ms:
+    if (not np.isfinite(delay_min_ms) or not np.isfinite(delay_max_ms)
+            or not np.isfinite(delay_step_ms) or delay_step_ms <= 0
+            or delay_min_ms > delay_max_ms):
         raise ValueError("invalid delay search range or step")
     if phase_step_deg != 6:
-        raise ValueError("Awave A10D phase search is fixed at 6-degree increments")
+        raise ValueError("Awave A10D Phase Rotation is fixed at 6-degree increments")
 
     mask = (f >= lo) & (f <= hi) & (np.abs(ref) > 0) & (np.abs(tgt) > 0)
     if coherence is None:
@@ -85,26 +99,30 @@ def optimize_alignment(
     f, ref, tgt, coh = f[mask], ref[mask], tgt[mask], coh[mask]
     amp_ref, amp_tgt = np.abs(ref), np.abs(tgt)
     weights = coh * np.sqrt(amp_ref * amp_tgt)
-    weights /= np.sum(weights)
-    delay_values = np.arange(delay_min_ms, delay_max_ms + delay_step_ms * 0.5, delay_step_ms)
-    phase_values = np.arange(0, 360, phase_step_deg, dtype=int)
-    polarities = (False, True) if allow_polarity_inversion else (False,)
+    weight_sum = float(np.sum(weights))
+    if not np.isfinite(weight_sum) or weight_sum <= 0:
+        raise ValueError("usable frequency bins have zero total weight")
+    weights /= weight_sum
 
+    delay_values = np.arange(
+        delay_min_ms, delay_max_ms + delay_step_ms * 0.5, delay_step_ms
+    )
+    net_phase_values = np.arange(0, 360, 6, dtype=int)
     best = (-np.inf, 0.0, 0, False)
     tiny = np.finfo(float).tiny
+    denominator = (amp_ref + amp_tgt) ** 2
+
     for delay_ms in delay_values:
         time_factor = np.exp(-2j * np.pi * f * (delay_ms / 1000.0))
-        for phase_deg in phase_values:
-            phase_factor = np.exp(1j * np.deg2rad(phase_deg))
-            for inverted in polarities:
-                polarity_factor = -1.0 if inverted else 1.0
-                aligned = tgt * time_factor * phase_factor * polarity_factor
-                numerator = np.abs(ref + aligned) ** 2
-                denominator = (amp_ref + amp_tgt) ** 2
-                efficiency = numerator / np.maximum(denominator, tiny)
-                score = float(np.sum(weights * efficiency))
-                if score > best[0]:
-                    best = (score, float(delay_ms), int(phase_deg), inverted)
+        delayed = tgt * time_factor
+        for net_phase_deg in net_phase_values:
+            inverted = bool(allow_polarity_inversion and net_phase_deg >= 180)
+            phase_deg = int(net_phase_deg - 180 if inverted else net_phase_deg)
+            aligned = delayed * np.exp(1j * np.deg2rad(net_phase_deg))
+            efficiency = np.abs(ref + aligned) ** 2 / np.maximum(denominator, tiny)
+            score = float(np.sum(weights * efficiency))
+            if score > best[0]:
+                best = (score, float(delay_ms), phase_deg, inverted)
 
     score, delay_ms, phase_deg, inverted = best
     confidence = "high" if score >= 0.90 else "moderate" if score >= 0.75 else "low"
@@ -114,5 +132,5 @@ def optimize_alignment(
         polarity_inverted=inverted,
         score=score,
         confidence=confidence,
-        evaluated_candidates=len(delay_values) * len(phase_values) * len(polarities),
+        evaluated_candidates=len(delay_values) * len(net_phase_values),
     )
