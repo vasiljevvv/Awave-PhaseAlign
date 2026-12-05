@@ -9,6 +9,7 @@ from .global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from .level_calibration import LevelCalibrationResult
 from .quality import MeasurementSeries, RepeatabilityReport
 from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse
+from .summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from .workflow import MeasurementState, MeasurementWorkflow
 
 
@@ -37,6 +38,7 @@ class MeasurementSession:
         system_context_fingerprint: str | None = None,
         channel_group: tuple[int, ...] | None = None,
         acoustic_crossover: AcousticCrossoverConfig | None = None,
+        summation_context: SummationMeasurementContext | None = None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
@@ -53,6 +55,12 @@ class MeasurementSession:
                 )
         if acoustic_crossover is not None and not isinstance(acoustic_crossover, AcousticCrossoverConfig):
             raise TypeError("acoustic_crossover must be an AcousticCrossoverConfig when supplied")
+        if summation_context is not None and not isinstance(summation_context, SummationMeasurementContext):
+            raise TypeError("summation_context must be a SummationMeasurementContext when supplied")
+        if (summation_context is not None and system_context_fingerprint is not None
+                and summation_context.system_context_fingerprint != system_context_fingerprint):
+            raise ValueError("summation context system fingerprint does not match system_context_fingerprint")
+        self._summation_context = summation_context
         self._acoustic_crossover = acoustic_crossover
         self._context_fingerprint = context_fingerprint
         self._system_context_fingerprint = system_context_fingerprint
@@ -64,6 +72,11 @@ class MeasurementSession:
             speaker_id, required_repeats=required_repeats
         )
         self._level_calibration: LevelCalibrationResult | None = None
+
+    @property
+    def summation_context(self) -> SummationMeasurementContext | None:
+        """Immutable shared acquisition context used for system/summation validation."""
+        return self._summation_context
 
     @property
     def acoustic_crossover(self) -> AcousticCrossoverConfig | None:
@@ -139,6 +152,12 @@ class MeasurementSession:
         if result.context_fingerprint != self._context_fingerprint:
             raise ValueError("level calibration context does not match the measurement session")
         if result.accepted:
+            if self._summation_context is not None and not math.isclose(
+                result.selected_level_dbfs if result.selected_level_dbfs is not None else float("nan"),
+                self._summation_context.playback_level_dbfs,
+                rel_tol=0.0, abs_tol=1e-6,
+            ):
+                raise ValueError("level calibration playback level does not match summation context playback_level_dbfs")
             if (result.selected_level_dbfs is None
                     or not math.isfinite(result.selected_level_dbfs)
                     or result.selected_level_dbfs > 0):
@@ -177,6 +196,10 @@ class MeasurementSession:
         if ready:
             if not isinstance(analysis.frf, ComplexFrequencyResponse):
                 raise ValueError("a ready capture must contain a valid complex FRF")
+            if self._summation_context is not None:
+                actual_grid_fingerprint = frequency_grid_fingerprint(analysis.frf.frequencies_hz)
+                if actual_grid_fingerprint != self._summation_context.frequency_grid_fingerprint:
+                    raise ValueError("capture frequency grid does not match summation context frequency_grid_fingerprint")
             if len(self._series.responses) != self._workflow.completed_repeats:
                 raise RuntimeError("capture series and workflow repeat counters diverged")
             # Add first: if the frequency grid is incompatible, leave the
@@ -222,6 +245,7 @@ class MeasurementSession:
     def restart_after_retry(
         self, *, context_fingerprint: str,
         system_context_fingerprint: str | None = None,
+        summation_context: SummationMeasurementContext | None = None,
     ) -> None:
         """Start a new series; shared context must be re-attested explicitly."""
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
@@ -230,8 +254,16 @@ class MeasurementSession:
                 and (not isinstance(system_context_fingerprint, str)
                      or not system_context_fingerprint.strip())):
             raise ValueError("system_context_fingerprint must be a non-empty string when supplied")
+        if summation_context is not None and not isinstance(summation_context, SummationMeasurementContext):
+            raise TypeError("summation_context must be a SummationMeasurementContext when supplied")
+        if (summation_context is not None and system_context_fingerprint is not None
+                and summation_context.system_context_fingerprint != system_context_fingerprint):
+            raise ValueError("summation context system fingerprint does not match system_context_fingerprint")
+        if self._summation_context is not None and summation_context is None:
+            raise ValueError("a new summation_context is required when restarting a context-bound session")
         self._workflow.restart_after_retry()
         self._context_fingerprint = context_fingerprint
+        self._summation_context = summation_context
         # A retry may follow a changed mic position, reference path or DSP state.
         # Clear the shared fingerprint unless the caller explicitly re-attests it.
         self._system_context_fingerprint = system_context_fingerprint
