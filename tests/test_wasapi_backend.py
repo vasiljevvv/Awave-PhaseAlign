@@ -195,7 +195,12 @@ def test_audio_format_rejects_invalid_channel_count_and_dtype():
     with pytest.raises(ValueError):
         AudioFormat(48_000, 3).validate(max_channels=2)
     with pytest.raises(ValueError):
-        AudioFormat(48_000, 1, dtype="int16").validate(max_channels=2)
+        AudioFormat(48_000, 1, dtype="int8").validate(max_channels=2)
+    AudioFormat(48_000, 1, dtype="int16").validate(max_channels=2)
+    with pytest.raises(ValueError):
+        AudioFormat(48_000, 1, dtype="int16").validate(
+            max_channels=2, allow_integer=False,
+        )
 
 
 
@@ -251,4 +256,40 @@ def test_playback_callback_aborts_and_records_frame_count_mismatch():
             SimpleNamespace(output_underflow=False),
         )
     assert session.diagnostics.callback_errors
+    session.close()
+
+
+
+def test_pcm16_input_is_normalized_to_float32_without_losing_sign_or_scale():
+    backend, fake = _backend()
+    mic = backend.list_devices()[0]
+    formats = backend.probe_input_formats(mic, sample_rates=(48_000,))
+    assert AudioFormat(48_000, 1, "int16", False) in formats
+    session = backend.open_input(mic, AudioFormat(48_000, 1, "int16"))
+    session.start()
+    data = np.array([[16_384], [-32_768]], dtype=np.int16)
+    fake.last_input_stream.callback(
+        data, 2,
+        SimpleNamespace(inputBufferAdcTime=3.0, currentTime=3.1),
+        SimpleNamespace(input_overflow=False),
+    )
+    block = session.read(timeout=0.1)
+    assert block.samples.dtype == np.float32
+    assert np.allclose(block.samples[:, 0], np.array([0.5, -1.0], dtype=np.float32))
+    session.close()
+
+
+def test_pcm32_input_is_normalized_to_float32():
+    backend, fake = _backend()
+    mic = backend.list_devices()[0]
+    session = backend.open_input(mic, AudioFormat(48_000, 1, "int32"))
+    session.start()
+    data = np.array([[1_073_741_824], [-2_147_483_648]], dtype=np.int32)
+    fake.last_input_stream.callback(
+        data, 2,
+        SimpleNamespace(inputBufferAdcTime=4.0, currentTime=4.1),
+        SimpleNamespace(input_overflow=False),
+    )
+    block = session.read(timeout=0.1)
+    assert np.allclose(block.samples[:, 0], np.array([0.5, -1.0], dtype=np.float32))
     session.close()
