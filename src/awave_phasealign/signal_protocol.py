@@ -308,9 +308,20 @@ def detect_two_markers(
 
     corr = _fft_valid_correlation(x, template)
     energy = np.concatenate(([0.0], np.cumsum(x * x)))
-    local_energy = energy[len(template):] - energy[:-len(template)]
-    denom = np.sqrt(np.maximum(local_energy * template_energy, 1e-24))
-    normalized = np.clip(np.abs(corr) / denom, 0.0, 1.0)
+    local_energy = np.maximum(energy[len(template):] - energy[:-len(template)], 0.0)
+    # Do not let FFT round-off in silent windows become a unit-normalized
+    # correlation peak. A local window must contain a meaningful fraction of
+    # the strongest window energy before its normalized score is considered.
+    maximum_window_energy = float(np.max(local_energy))
+    energy_floor = max(maximum_window_energy * 1e-8, 1e-20)
+    active_windows = local_energy > energy_floor
+    normalized = np.zeros_like(corr, dtype=np.float64)
+    normalized[active_windows] = np.clip(
+        np.abs(corr[active_windows])
+        / np.sqrt(local_energy[active_windows] * template_energy),
+        0.0,
+        1.0,
+    )
 
     if expected_first_marker_sample is None:
         search_lo, search_hi = 0, len(normalized)
