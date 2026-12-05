@@ -15,6 +15,7 @@ def _contexts(**changes):
         system_context_fingerprint="system-v1",
         microphone_position_fingerprint="mic-seat-fixed-v1",
         reference_path_fingerprint="right-cdt-reference-v1",
+        timebase_reference_fingerprint="dual-marker-drift-corrected-v1",
         dsp_state_fingerprint="dsp-state-after-manual-entry-v1",
         playback_level_reference_fingerprint="fixed-level-calibration-v1",
         playback_level_dbfs=-36.0,
@@ -218,6 +219,7 @@ def test_summation_rejects_changed_dsp_or_playback_context():
         ("dsp_state_fingerprint", "dsp-state-changed-v1"),
         ("playback_level_reference_fingerprint", "level-changed-v1"),
         ("reference_path_fingerprint", "reference-path-changed-v1"),
+        ("timebase_reference_fingerprint", "different-marker-or-clock-correction-v1"),
         ("playback_level_dbfs", -33.0),
     ):
         with pytest.raises(ValueError, match=field):
