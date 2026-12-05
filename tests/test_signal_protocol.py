@@ -53,7 +53,7 @@ def test_marker_pair_refinement_does_not_subtract_fractional_offset_twice():
     padded = np.pad(marker, (100, 100))
     for position in (1000.25, 5000.65):
         segment_start = int(np.floor(position)) - 50
-        segment_indices = np.arange(segment_start, segment_start + len(padded) + 100)
+        segment_indices = np.arange(segment_start, segment_start + len(marker) + 100)
         segment = _sample_fractional_positions(
             padded, segment_indices.astype(np.float64) - position + 100
         )
