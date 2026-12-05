@@ -107,12 +107,13 @@ def execute_protocol_capture(
         max_timestamp_error_samples=2.0,
         max_clipping_fraction=0.0,
     ))
-    capture = backend.open_input(input_device, input_format)
+    capture = None
     playback = None
     blocks: list[np.ndarray] = []
     captured_frames = 0
     started = time.monotonic()
     try:
+        capture = backend.open_input(input_device, input_format)
         capture.start()
         playback = backend.open_output(output_device, output_format, signal)
         playback.start()
@@ -181,7 +182,8 @@ def execute_protocol_capture(
                 playback.close()
             except Exception:
                 pass
-        try:
-            capture.close()
-        except Exception:
-            pass
+        if capture is not None:
+            try:
+                capture.close()
+            except Exception:
+                pass
