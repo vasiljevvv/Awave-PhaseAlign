@@ -24,6 +24,7 @@ A10D_PHASE_STATES_DEG.setflags(write=False)
 class EmitterAlignment:
     channel_group: tuple[int, ...]
     overlap_bin_count: int
+    is_reference: bool
     optimized: bool
     relative_delay_ms: float
     delay_ms: float
@@ -261,6 +262,7 @@ def optimize_system_alignment(
         settings.append(EmitterAlignment(
             channel_group=channel_group,
             overlap_bin_count=overlap_count,
+            is_reference=(index == A10D_REFERENCE_EMITTER_INDEX),
             optimized=(
                 index != A10D_REFERENCE_EMITTER_INDEX and overlap_count >= 3
             ),
