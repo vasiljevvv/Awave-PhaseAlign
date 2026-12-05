@@ -2,9 +2,6 @@ import numpy as np
 import pytest
 
 from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
-from awave_phasealign.crossover_config import (
-    AcousticCrossoverBranch, EmitterAcousticCrossover, acoustic_crossover_fingerprint,
-)
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import MeasurementSession
@@ -13,17 +10,6 @@ from awave_phasealign.signal_protocol import (
 )
 from awave_phasealign.system_session_optimizer import optimize_measured_system
 from awave_phasealign.workflow import MeasurementState
-
-
-def _acoustic_crossovers():
-    return [
-        EmitterAcousticCrossover(
-            channel_group=group,
-            hpf=AcousticCrossoverBranch(False),
-            lpf=AcousticCrossoverBranch(False),
-        )
-        for group in A10D_EMITTER_CHANNEL_GROUPS
-    ]
 
 
 def _analysis(frequencies, phase_deg=0.0, valid=None):
@@ -64,7 +50,6 @@ def _accepted_session(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
         channel_group=channel_group,
-        acoustic_crossover_fingerprint=acoustic_crossover_fingerprint(_acoustic_crossovers()),
         required_repeats=repeats,
     )
     session.routing_prepared()
@@ -110,11 +95,9 @@ def _seven_sessions(frequencies):
 def test_system_optimizer_consumes_only_repeatability_accepted_sessions():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
-    masks = np.ones((7, len(frequencies)), dtype=bool)
 
     result = optimize_measured_system(
-        sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-        delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
     )
 
     assert len(result.emitters) == 7
@@ -134,27 +117,26 @@ def test_system_optimizer_rejects_session_before_repeatability_gate():
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[4],
     )
     sessions[4] = incomplete
-    masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(RuntimeError, match="has not passed repeatability"):
         optimize_measured_system(
-            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
 def test_system_optimizer_intersects_passbands_with_validity_of_every_repeat():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
-    masks = np.ones((7, len(frequencies)), dtype=bool)
-    # This mask deliberately leaves only two bins for emitter 0.
-    masks[0] = False
-    masks[0, :2] = True
+    invalid = np.zeros(len(frequencies), dtype=bool)
+    invalid[:2] = True
+    sessions[0] = _accepted_session(
+        "emitter_0", frequencies, channel_group=A10D_EMITTER_CHANNEL_GROUPS[0],
+        valid_by_repeat=(invalid, invalid, invalid),
+    )
 
     with pytest.raises(ValueError, match="at least three usable bins"):
         optimize_measured_system(
-            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -165,12 +147,10 @@ def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
     sessions[6] = _accepted_session(
         "subwoofer_7_8", other, channel_group=A10D_EMITTER_CHANNEL_GROUPS[6]
     )
-    masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(ValueError, match="incompatible frequency grid"):
         optimize_measured_system(
-            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -183,12 +163,10 @@ def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[3],
     )
     sessions[3] = other
-    masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
         optimize_measured_system(
-            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -198,12 +176,10 @@ def test_system_optimizer_rejects_reused_capture_context_for_two_emitters():
     sessions[6] = _accepted_session(
         "emitter_0", frequencies, channel_group=A10D_EMITTER_CHANNEL_GROUPS[6]
     )
-    masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(ValueError, match="distinct capture context fingerprint"):
         optimize_measured_system(
-            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -211,12 +187,10 @@ def test_system_optimizer_rejects_sessions_passed_in_wrong_physical_channel_orde
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
     sessions[0], sessions[1] = sessions[1], sessions[0]
-    masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(ValueError, match="exact order"):
         optimize_measured_system(
-            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -235,12 +209,10 @@ def test_system_optimizer_rejects_missing_shared_system_context():
         "missing_system_context", context_fingerprint="emitter-route-missing",
         channel_group=A10D_EMITTER_CHANNEL_GROUPS[2],
     )
-    masks = np.ones((7, len(frequencies)), dtype=bool)
 
     with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
         optimize_measured_system(
-            sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions,     delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
 
 
@@ -269,10 +241,8 @@ def test_system_optimizer_averages_repeats_and_intersects_every_validity_mask(mo
         return "captured"
 
     monkeypatch.setattr(integration, "optimize_system_alignment", fake_optimizer)
-    masks = np.ones((7, len(frequencies)), dtype=bool)
     result = integration.optimize_measured_system(
-        sessions, active_masks=masks, acoustic_crossovers=_acoustic_crossovers(),
-        delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
     )
 
     expected_mean = np.mean(np.exp(1j * np.deg2rad([0.0, 2.0, 4.0])))
@@ -285,19 +255,3 @@ def test_system_optimizer_averages_repeats_and_intersects_every_validity_mask(mo
     assert np.all(captured["responses"][0, ~captured["active_masks"][0]] == 0.0)
 
 
-def test_system_optimizer_rejects_stale_measurements_after_acoustic_crossover_change():
-    frequencies = np.linspace(100.0, 1000.0, 32)
-    sessions = _seven_sessions(frequencies)
-    changed = _acoustic_crossovers()
-    changed[0] = EmitterAcousticCrossover(
-        channel_group=A10D_EMITTER_CHANNEL_GROUPS[0],
-        hpf=AcousticCrossoverBranch(True, 400.0, "unknown", None),
-        lpf=AcousticCrossoverBranch(False),
-    )
-    masks = np.ones((7, len(frequencies)), dtype=bool)
-
-    with pytest.raises(ValueError, match="fingerprint is missing or stale"):
-        optimize_measured_system(
-            sessions, active_masks=masks, acoustic_crossovers=changed,
-            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
-        )
