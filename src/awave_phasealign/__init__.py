@@ -1,6 +1,8 @@
 """Awave PhaseAlign research prototype."""
 from .identification import MimoFirResult, fir_frequency_response, identify_two_input_fir
 from .excitation import GeneratedProbe, ProbeSpec, generate_probe, generate_timing_marker
+from .audio_backend import AudioBlock, AudioDevice, AudioFormat, CaptureDiagnostics, PlaybackDiagnostics
+from .wasapi_backend import AudioBackendError, PortAudioWindowsBackend
 from .optimizer import AlignmentResult, optimize_alignment
 from .signal_protocol import (
     CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, ProtocolConfig, ProtocolSignal, QualityReport,
@@ -24,6 +26,8 @@ from .system_level_calibration import (
 __all__ = [
     "AlignmentResult", "MimoFirResult", "fir_frequency_response",
     "GeneratedProbe", "ProbeSpec", "generate_probe", "generate_timing_marker",
+    "AudioBlock", "AudioDevice", "AudioFormat", "CaptureDiagnostics", "PlaybackDiagnostics",
+    "AudioBackendError", "PortAudioWindowsBackend",
     "identify_two_input_fir", "optimize_alignment",
     "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
