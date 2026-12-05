@@ -19,6 +19,7 @@ class ProtocolConfig:
     pre_roll_s: float = 0.250
     marker_duration_s: float = 0.025
     marker_gap_s: float = 0.250
+    marker_post_gap_s: float = 0.750
     sweep_duration_s: float = 5.500
     sweep_start_hz: float = 20.0
     sweep_end_hz: float = 20_000.0
@@ -32,7 +33,7 @@ class ProtocolConfig:
         if not isinstance(self.sample_rate, (int, np.integer)) or self.sample_rate < 8_000:
             raise ValueError("sample_rate must be an integer of at least 8000 Hz")
         numeric = (self.pre_roll_s, self.marker_duration_s, self.marker_gap_s,
-                   self.sweep_duration_s, self.sweep_start_hz, self.sweep_end_hz,
+                   self.marker_post_gap_s, self.sweep_duration_s, self.sweep_start_hz, self.sweep_end_hz,
                    self.marker_start_hz, self.marker_end_hz, self.marker_level,
                    self.sweep_level, self.fade_duration_s)
         if not all(np.isfinite(value) for value in numeric):
@@ -41,8 +42,9 @@ class ProtocolConfig:
             raise ValueError("pre_roll_s must be in [0.05, 2.0]")
         if not (0.015 <= self.marker_duration_s <= 0.5):
             raise ValueError("marker_duration_s must be in [0.015, 0.5]")
-        if self.marker_gap_s < 0.05 or self.sweep_duration_s <= 0.1:
-            raise ValueError("marker gap or sweep duration is too short")
+        if (self.marker_gap_s < 0.05 or self.marker_post_gap_s < 0.05
+                or self.sweep_duration_s <= 0.1):
+            raise ValueError("marker gaps or sweep duration are too short")
         nyquist = self.sample_rate / 2
         if not (0 < self.marker_start_hz < self.marker_end_hz < nyquist):
             raise ValueError("marker band must be positive and below Nyquist")
@@ -62,6 +64,7 @@ class ProtocolSignal:
     sweep_start_sample: int
     marker_2_sample: int
     marker_length_samples: int
+    marker_post_gap_samples: int
     sweep_channel: str
     sweep_length_samples: int
     sweep_start_frequency_hz: float
@@ -156,7 +159,8 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
         raise ValueError("sweep_channel must be 'left' or 'right'")
     sr = config.sample_rate
     marker_n = round(config.marker_duration_s * sr)
-    gap_n = round(config.marker_gap_s * sr)
+    pre_gap_n = round(config.marker_gap_s * sr)
+    post_gap_n = round(config.marker_post_gap_s * sr)
     sweep_n = round(config.sweep_duration_s * sr)
     fade_n = round(config.fade_duration_s * sr)
     marker = _chirp(config.marker_start_hz, config.marker_end_hz, marker_n, sr)
@@ -166,8 +170,8 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     sweep *= config.sweep_level / max(float(np.max(np.abs(sweep))), 1e-12)
 
     marker_1 = round(config.pre_roll_s * sr)
-    sweep_start = marker_1 + marker_n + gap_n
-    marker_2 = sweep_start + sweep_n + gap_n
+    sweep_start = marker_1 + marker_n + pre_gap_n
+    marker_2 = sweep_start + sweep_n + post_gap_n
     total = marker_2 + marker_n
     stereo = np.zeros((total, 2), dtype=np.float64)
     stereo[marker_1:marker_1 + marker_n, 1] = marker
@@ -177,8 +181,8 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     if not np.all(np.isfinite(stereo)) or np.max(np.abs(stereo)) >= 1.0:
         raise RuntimeError("generated playback signal is invalid or clips")
     return ProtocolSignal(
-        stereo, sr, marker_1, sweep_start, marker_2, marker_n, sweep_channel,
-        sweep_n, config.sweep_start_hz, config.sweep_end_hz,
+        stereo, sr, marker_1, sweep_start, marker_2, marker_n, post_gap_n,
+        sweep_channel, sweep_n, config.sweep_start_hz, config.sweep_end_hz,
     )
 
 
@@ -737,6 +741,117 @@ def compute_complex_frf(
     )
 
 
+
+def compute_complex_frf_from_sweep(
+    recording: np.ndarray,
+    excitation: np.ndarray,
+    sweep_start_sample: float,
+    *,
+    sample_rate: int,
+    pre_s: float = 0.075,
+    post_s: float = 0.500,
+    fft_length: int | None = None,
+    band_guard_fraction: float = 0.02,
+    input_spectrum_floor_db: float = -80.0,
+) -> ComplexFrequencyResponse:
+    """Estimate complex FRF from the complete captured sweep response.
+
+    The known playback sweep is placed on the same fractional sample origin as
+    the capture segment. The output segment must include the complete acoustic
+    response before and after the sweep. The ratio Y(f)/X(f) then preserves
+    phase relative to the first acoustic timing marker without centering on an
+    impulse peak or dividing two truncated inverse-sweep kernels.
+
+    The pre/post windows must exclude the reference markers. The protocol's
+    post-marker gap is therefore deliberately longer than the response window.
+    """
+    y = np.asarray(recording, dtype=np.float64)
+    x = np.asarray(excitation, dtype=np.float64)
+    if y.ndim != 1 or x.ndim != 1 or len(y) < 2 or len(x) < 32:
+        raise ValueError("recording and excitation must be one-dimensional signals")
+    if not np.all(np.isfinite(y)) or not np.all(np.isfinite(x)):
+        raise ValueError("recording and excitation must be finite")
+    if not isinstance(sample_rate, (int, np.integer)) or sample_rate <= 0:
+        raise ValueError("sample_rate must be a positive integer")
+    if not np.isfinite(sweep_start_sample):
+        raise ValueError("sweep_start_sample must be finite")
+    if (not np.isfinite(pre_s) or pre_s < 0
+            or not np.isfinite(post_s) or post_s <= 0):
+        raise ValueError("pre_s must be non-negative and post_s must be positive")
+    if (not np.isfinite(band_guard_fraction)
+            or not 0 <= band_guard_fraction < 0.25):
+        raise ValueError("band_guard_fraction must be in [0, 0.25)")
+    if not np.isfinite(input_spectrum_floor_db) or input_spectrum_floor_db >= 0:
+        raise ValueError("input_spectrum_floor_db must be finite and negative")
+    if not np.any(x):
+        raise ValueError("excitation must contain non-zero samples")
+
+    pre = int(round(pre_s * sample_rate))
+    post = int(round(post_s * sample_rate))
+    segment_start = int(np.floor(sweep_start_sample)) - pre
+    segment_length = pre + len(x) + post
+    segment_end = segment_start + segment_length
+    if segment_start < 0 or segment_end > len(y):
+        raise ValueError("recording does not contain the complete pre/sweep/post analysis window")
+    measured = y[segment_start:segment_end]
+
+    # Reconstruct the exact fractional placement of the playback sweep. Zero
+    # padding is explicit so interpolation near sweep boundaries is unbiased.
+    half_length = 32
+    padded_excitation = np.pad(x, (half_length, half_length))
+    relative_positions = (
+        np.arange(segment_length, dtype=np.float64)
+        - (sweep_start_sample - segment_start)
+    )
+    inside_support = (
+        (relative_positions > -half_length)
+        & (relative_positions < len(x) + half_length)
+    )
+    reference = np.zeros(segment_length, dtype=np.float64)
+    reference[inside_support] = _sample_fractional_positions(
+        padded_excitation,
+        relative_positions[inside_support] + half_length,
+        half_length=half_length,
+    )
+
+    if fft_length is None:
+        fft_length = 1 << (segment_length - 1).bit_length()
+    if not isinstance(fft_length, (int, np.integer)) or fft_length < segment_length:
+        raise ValueError("fft_length must be an integer no shorter than the analysis window")
+
+    frequencies = np.fft.rfftfreq(fft_length, d=1.0 / sample_rate)
+    input_spectrum = np.fft.rfft(reference, n=fft_length)
+    output_spectrum = np.fft.rfft(measured, n=fft_length)
+    input_magnitude = np.abs(input_spectrum)
+    maximum_input = float(np.max(input_magnitude))
+    if maximum_input <= 1e-15:
+        raise ValueError("playback sweep has negligible spectral energy")
+    input_floor = max(
+        maximum_input * 10.0 ** (input_spectrum_floor_db / 20.0), 1e-14
+    )
+    valid = (
+        (frequencies >= 0.0)
+        & (frequencies <= sample_rate / 2)
+        & (frequencies >= 0.0)
+        & (input_magnitude >= input_floor)
+    )
+    if not np.any(valid):
+        raise ValueError("no frequency bins have sufficient playback excitation")
+    transfer = np.full(len(frequencies), np.nan + 1j * np.nan, dtype=np.complex128)
+    transfer[valid] = output_spectrum[valid] / input_spectrum[valid]
+    magnitude_db = np.full(len(frequencies), np.nan, dtype=np.float64)
+    phase_deg = np.full(len(frequencies), np.nan, dtype=np.float64)
+    magnitude_db[valid] = 20.0 * np.log10(np.maximum(np.abs(transfer[valid]), 1e-15))
+    phase_deg[valid] = np.rad2deg(np.unwrap(np.angle(transfer[valid])))
+    return ComplexFrequencyResponse(
+        frequencies_hz=frequencies,
+        transfer=transfer,
+        magnitude_db=magnitude_db,
+        phase_deg=phase_deg,
+        time_origin_samples=0.0,
+        valid_bins=valid,
+    )
+
 def assess_capture_quality(
     recording: np.ndarray,
     clock: ClockEstimate,
@@ -882,11 +997,14 @@ def analyze_capture(
         peak_search_pre_s=peak_search_pre_s,
         peak_search_post_s=peak_search_post_s,
     )
-    frf = compute_complex_frf(
-        deconvolution,
+    frf = compute_complex_frf_from_sweep(
+        corrected,
+        excitation,
+        sweep_start,
         sample_rate=protocol.sample_rate,
+        pre_s=ir_pre_s,
+        post_s=ir_post_s,
         fft_length=fft_length,
-        window_alpha=window_alpha,
         band_guard_fraction=band_guard_fraction,
     )
     # Local import avoids a module cycle: quality.py consumes the protocol
