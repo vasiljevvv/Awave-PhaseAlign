@@ -45,9 +45,11 @@ class StreamMonitorConfig:
         if not (0 <= self.max_clipping_fraction <= 1):
             raise ValueError("max_clipping_fraction must be in [0, 1]")
         if self.max_callback_gap_s is not None:
-            if (not math.isfinite(float(self.max_callback_gap_s))
+            if (isinstance(self.max_callback_gap_s, bool)
+                    or not isinstance(self.max_callback_gap_s, (int, float))
+                    or not math.isfinite(float(self.max_callback_gap_s))
                     or self.max_callback_gap_s <= 0):
-                raise ValueError("max_callback_gap_s must be positive or None")
+                raise ValueError("max_callback_gap_s must be a positive real number or None")
 
 
 @dataclass(frozen=True)
