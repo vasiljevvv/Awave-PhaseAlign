@@ -202,3 +202,25 @@ def test_measurement_session_rejects_boolean_as_physical_channel_number():
             "invalid_channel", context_fingerprint="route-invalid",
             channel_group=(True,),
         )
+
+
+def test_system_optimizer_rejects_missing_shared_system_context():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    sessions[2] = _accepted_session(
+        "missing_system_context", frequencies,
+        channel_group=A10D_EMITTER_CHANNEL_GROUPS[2],
+    )
+    # Rebuild this session without the shared fingerprint while preserving its
+    # completed accepted measurement data through the public constructor path.
+    sessions[2] = MeasurementSession(
+        "missing_system_context", context_fingerprint="emitter-route-missing",
+        channel_group=A10D_EMITTER_CHANNEL_GROUPS[2],
+    )
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+
+    with pytest.raises(ValueError, match="same non-empty system_context_fingerprint"):
+        optimize_measured_system(
+            sessions, active_masks=masks,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
