@@ -121,7 +121,7 @@ def test_system_optimizer_intersects_passbands_with_validity_of_every_repeat():
     masks[0] = False
     masks[0, :2] = True
 
-    with pytest.raises(ValueError, match="fewer than three usable frequency bins"):
+    with pytest.raises(ValueError, match="at least three usable bins"):
         optimize_measured_system(
             sessions, active_masks=masks,
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
