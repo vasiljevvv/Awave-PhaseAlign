@@ -78,7 +78,7 @@ def test_timing_marker_uses_requested_band_and_peak_level():
     ProbeSpec(48_000, 0.0, 100.0, 1_000.0),
     ProbeSpec(48_000, 1.0, 100.0, 1_000.0, peak_level_dbfs=1.0),
     ProbeSpec(48_000, 1.0, 100.0, 1_000.0, sweep="quadratic"),
-    ProbeSpec(48_000, 1.0, 100.0, 1_000.0, fade_duration_s=0.5),
+    ProbeSpec(48_000, 1.0, 100.0, 1_000.0, fade_duration_s=0.6),
 ])
 def test_probe_rejects_invalid_specifications(spec):
     with pytest.raises(ValueError):
