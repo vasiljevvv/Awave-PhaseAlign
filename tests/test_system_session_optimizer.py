@@ -42,7 +42,10 @@ def _analysis(frequencies, phase_deg=0.0, valid=None):
     )
 
 
-def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3, channel_group=None):
+def _accepted_session(
+    speaker_id, frequencies, phase_deg=0.0, repeats=3, channel_group=None,
+    phase_by_repeat=None, valid_by_repeat=None,
+):
     session = MeasurementSession(
         speaker_id, context_fingerprint=f"emitter-route-{speaker_id}",
         system_context_fingerprint="shared-vehicle-mic-reference-dsp-v1",
@@ -60,11 +63,17 @@ def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3, channel
         accepted=True, selected_level_dbfs=-36.0, reports=(probe,),
         reasons=(), context_fingerprint=f"emitter-route-{speaker_id}",
     ))
+    if phase_by_repeat is not None and len(phase_by_repeat) != repeats:
+        raise ValueError("phase_by_repeat length must match repeats")
+    if valid_by_repeat is not None and len(valid_by_repeat) != repeats:
+        raise ValueError("valid_by_repeat length must match repeats")
     for index in range(repeats):
         if index:
             session.start_repeat_measurement()
+        current_phase = phase_deg if phase_by_repeat is None else phase_by_repeat[index]
+        current_valid = None if valid_by_repeat is None else valid_by_repeat[index]
         assert session.record_capture(
-            _analysis(frequencies, phase_deg),
+            _analysis(frequencies, current_phase, valid=current_valid),
             context_fingerprint=f"emitter-route-{speaker_id}",
         )
     result = session.assess_series()
@@ -218,3 +227,44 @@ def test_system_optimizer_rejects_missing_shared_system_context():
             sessions, active_masks=masks,
             delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
+
+
+def test_system_optimizer_averages_repeats_and_intersects_every_validity_mask(monkeypatch):
+    import awave_phasealign.system_session_optimizer as integration
+
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    valid = np.ones(len(frequencies), dtype=bool)
+    valid[5:11] = False
+    sessions[0] = _accepted_session(
+        "emitter_0", frequencies,
+        channel_group=A10D_EMITTER_CHANNEL_GROUPS[0],
+        phase_by_repeat=(0.0, 2.0, 4.0),
+        valid_by_repeat=(valid, np.ones(len(frequencies), dtype=bool),
+                         np.ones(len(frequencies), dtype=bool)),
+    )
+    captured = {}
+
+    def fake_optimizer(frequency_hz, responses, *, active_masks,
+                       delay_candidates_ms, allow_polarity_inversion=True,
+                       max_iterations=20):
+        captured["frequency_hz"] = frequency_hz.copy()
+        captured["responses"] = responses.copy()
+        captured["active_masks"] = active_masks.copy()
+        return "captured"
+
+    monkeypatch.setattr(integration, "optimize_system_alignment", fake_optimizer)
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+    result = integration.optimize_measured_system(
+        sessions, active_masks=masks,
+        delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+    )
+
+    expected_mean = np.mean(np.exp(1j * np.deg2rad([0.0, 2.0, 4.0])))
+    assert result == "captured"
+    assert np.count_nonzero(captured["active_masks"][0]) == len(frequencies) - 6
+    np.testing.assert_allclose(
+        captured["responses"][0, captured["active_masks"][0]],
+        expected_mean, rtol=0.0, atol=1e-12,
+    )
+    assert np.all(captured["responses"][0, ~captured["active_masks"][0]] == 0.0)
