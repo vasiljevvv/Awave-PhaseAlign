@@ -307,7 +307,8 @@ def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
     assert 0.0 <= result.ir_tail_report.tail_energy_fraction <= 1.0
     assert result.frequency_snr_report is not None
     assert result.frequency_snr_report.accepted
-    assert result.recommendation_ready
+    assert result.capture_quality_ready
+    assert result.recommendation_ready  # compatibility alias; series gate is separate
     measured_relative_delay = (
         result.deconvolution.detected_peak_sample
         - result.deconvolution.expected_linear_peak_sample
