@@ -750,6 +750,8 @@ def compute_complex_frf_from_sweep(
     sample_rate: int,
     pre_s: float = 0.075,
     post_s: float = 0.500,
+    sweep_start_hz: float,
+    sweep_end_hz: float,
     fft_length: int | None = None,
     band_guard_fraction: float = 0.02,
     input_spectrum_floor_db: float = -80.0,
@@ -781,6 +783,9 @@ def compute_complex_frf_from_sweep(
     if (not np.isfinite(band_guard_fraction)
             or not 0 <= band_guard_fraction < 0.25):
         raise ValueError("band_guard_fraction must be in [0, 0.25)")
+    if (not np.isfinite(sweep_start_hz) or not np.isfinite(sweep_end_hz)
+            or not 0 < sweep_start_hz < sweep_end_hz < sample_rate / 2):
+        raise ValueError("sweep frequency limits must be ordered and below Nyquist")
     if not np.isfinite(input_spectrum_floor_db) or input_spectrum_floor_db >= 0:
         raise ValueError("input_spectrum_floor_db must be finite and negative")
     if not np.any(x):
@@ -830,9 +835,8 @@ def compute_complex_frf_from_sweep(
         maximum_input * 10.0 ** (input_spectrum_floor_db / 20.0), 1e-14
     )
     valid = (
-        (frequencies >= 0.0)
-        & (frequencies <= sample_rate / 2)
-        & (frequencies >= 0.0)
+        (frequencies >= sweep_start_hz * (1.0 + band_guard_fraction))
+        & (frequencies <= sweep_end_hz * (1.0 - band_guard_fraction))
         & (input_magnitude >= input_floor)
     )
     if not np.any(valid):
@@ -1004,6 +1008,8 @@ def analyze_capture(
         sample_rate=protocol.sample_rate,
         pre_s=ir_pre_s,
         post_s=ir_post_s,
+        sweep_start_hz=protocol.sweep_start_frequency_hz,
+        sweep_end_hz=protocol.sweep_end_frequency_hz,
         fft_length=fft_length,
         band_guard_fraction=band_guard_fraction,
     )
