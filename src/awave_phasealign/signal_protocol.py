@@ -86,6 +86,7 @@ class MarkerDetection:
 
 @dataclass(frozen=True)
 class ClockEstimate:
+    """Residual capture/playback clock ratio after nominal sample-rate conversion."""
     capture_samples_per_playback_sample: float
     drift_ppm: float
     marker_1: MarkerDetection
@@ -901,7 +902,7 @@ def assess_capture_quality(
 
 @dataclass(frozen=True)
 class CaptureAnalysis:
-    """End-to-end analysis result; FRF fields are absent when the gate rejects."""
+    """End-to-end result; sample-rate metadata separates nominal SRC from residual drift."""
     clock_estimate: ClockEstimate
     quality_report: QualityReport
     corrected_recording: np.ndarray | None
