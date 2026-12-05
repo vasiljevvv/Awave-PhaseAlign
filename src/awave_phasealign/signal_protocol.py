@@ -491,6 +491,37 @@ def resample_to_playback_clock(
     return result
 
 
+def resample_nominal_sample_rate(
+    recording: np.ndarray,
+    capture_sample_rate: int,
+    playback_sample_rate: int,
+) -> np.ndarray:
+    """Convert native capture rate to protocol rate before clock-drift analysis.
+
+    Uses a longer window for large downsampling ratios and a full-Nyquist
+    Kaiser-windowed sinc cutoff. The caller must keep the requested sweep and
+    marker bands inside the usable capture passband.
+    """
+    for name, value in (
+        ("capture_sample_rate", capture_sample_rate),
+        ("playback_sample_rate", playback_sample_rate),
+    ):
+        if (isinstance(value, bool) or not isinstance(value, (int, np.integer))
+                or value < 8_000):
+            raise ValueError(f"{name} must be an integer >= 8000 Hz")
+    ratio = float(capture_sample_rate) / float(playback_sample_rate)
+    scale = max(ratio, 1.0 / ratio)
+    if scale > 16.0:
+        raise ValueError("nominal sample-rate ratio exceeds the supported conversion range")
+    half_length = min(256, max(32, int(np.ceil(16.0 * scale))))
+    return resample_to_playback_clock(
+        recording,
+        ratio,
+        half_length=half_length,
+        cutoff_guard=1.0,
+    )
+
+
 def build_inverse_sweep(
     excitation: np.ndarray,
     *,
@@ -1032,12 +1063,17 @@ def analyze_capture(
     else:
         capture_rate = int(capture_sample_rate)
     capture_nyquist = capture_rate / 2
-    if max(protocol.sweep_end_frequency_hz, protocol.marker_end_frequency_hz) >= capture_nyquist:
-        raise ValueError("capture sample rate Nyquist frequency must exceed both protocol sweep and timing-marker bands")
+    required_capture_band_hz = max(
+        protocol.sweep_end_frequency_hz, protocol.marker_end_frequency_hz,
+    )
+    if required_capture_band_hz >= capture_nyquist * 0.94:
+        raise ValueError(
+            "protocol sweep and timing-marker bands must remain below 94% "
+            "of the native capture Nyquist frequency"
+        )
     nominal_ratio = capture_rate / protocol.sample_rate
-    nominal_resampled = (
-        raw.copy() if capture_rate == protocol.sample_rate
-        else resample_to_playback_clock(raw, nominal_ratio)
+    nominal_resampled = resample_nominal_sample_rate(
+        raw, capture_rate, protocol.sample_rate,
     )
     pre_gap_samples = protocol.sweep_start_sample - protocol.marker_1_sample - protocol.marker_length_samples
     required_pre_gap = int(round((ir_pre_s + 0.025) * protocol.sample_rate))
