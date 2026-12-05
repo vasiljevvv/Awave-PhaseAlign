@@ -144,3 +144,20 @@ def test_monitor_cannot_be_reused_after_finalization():
 def test_monitor_rejects_invalid_configuration(kwargs):
     with pytest.raises(ValueError):
         CaptureStreamMonitor(StreamMonitorConfig(**kwargs))
+
+
+
+def test_rejects_playback_without_a_valid_dac_timestamp():
+    monitor = CaptureStreamMonitor(StreamMonitorConfig(sample_rate=48_000))
+    monitor.add_block(_block(1.0, 2.0))
+    playback = PlaybackDiagnostics(
+        output_underflows=0,
+        first_output_dac_time_s=None,
+        frames_submitted=4,
+        total_frames=4,
+        completed=True,
+        callback_errors=(),
+    )
+    report = monitor.finalize(_capture(), playback)
+    assert not report.accepted
+    assert any("DAC timestamp" in reason for reason in report.reasons)
