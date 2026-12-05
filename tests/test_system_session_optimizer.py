@@ -1,0 +1,140 @@
+import numpy as np
+import pytest
+
+from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
+from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
+from awave_phasealign.session import MeasurementSession
+from awave_phasealign.signal_protocol import (
+    CaptureAnalysis, ComplexFrequencyResponse, QualityReport,
+)
+from awave_phasealign.system_session_optimizer import optimize_measured_system
+from awave_phasealign.workflow import MeasurementState
+
+
+def _analysis(frequencies, phase_deg=0.0, valid=None):
+    f = np.asarray(frequencies, dtype=np.float64)
+    valid_bins = np.ones(len(f), dtype=bool) if valid is None else np.asarray(valid, dtype=bool)
+    transfer = np.exp(1j * np.deg2rad(phase_deg)) * np.ones(len(f), dtype=np.complex128)
+    transfer = transfer.copy()
+    transfer[~valid_bins] = np.nan + 1j * np.nan
+    frf = ComplexFrequencyResponse(
+        frequencies_hz=f.copy(), transfer=transfer,
+        magnitude_db=np.where(valid_bins, 0.0, np.nan),
+        phase_deg=np.where(valid_bins, phase_deg, np.nan),
+        time_origin_samples=0.0, valid_bins=valid_bins.copy(),
+    )
+    band = FrequencyBandSnr(
+        float(f[0]), float(f[-1] + 1.0), 30.0, 1.0, 0.001,
+        True, None, 0.0,
+    )
+    return CaptureAnalysis(
+        clock_estimate=None,
+        quality_report=QualityReport(True, (), 0.0, 0.9, 0.9, 0.0),
+        corrected_recording=None, sweep_start_sample=None,
+        deconvolution=None, frf=frf,
+        broadband_snr_report=SweepSnrReport(
+            30.0, 0.1, 0.001, 1000, 500, True, (),
+        ),
+        frequency_snr_report=FrequencyDependentSnrReport(
+            (band,), True, 15.0, (),
+        ),
+    )
+
+
+def _accepted_session(speaker_id, frequencies, phase_deg=0.0, repeats=3):
+    session = MeasurementSession(
+        speaker_id, context_fingerprint="same-project-context",
+        required_repeats=repeats,
+    )
+    session.routing_prepared()
+    session.confirm_routing()
+    probe = LevelProbeReport(
+        playback_level_dbfs=-36.0, captured_peak_dbfs=-18.0,
+        signal_rms_dbfs=-24.0, noise_rms_dbfs=-60.0, snr_db=36.0,
+        clipping_fraction=0.0, stable=True,
+    )
+    session.level_calibration_finished(LevelCalibrationResult(
+        accepted=True, selected_level_dbfs=-36.0, reports=(probe,),
+        reasons=(), context_fingerprint="same-project-context",
+    ))
+    for index in range(repeats):
+        if index:
+            session.start_repeat_measurement()
+        assert session.record_capture(
+            _analysis(frequencies, phase_deg),
+            context_fingerprint="same-project-context",
+        )
+    result = session.assess_series()
+    assert result.accepted
+    assert session.state is MeasurementState.RECOMMENDATION
+    return session
+
+
+def _seven_sessions(frequencies):
+    return [
+        _accepted_session(f"emitter_{index}", frequencies, phase_deg=index * 3)
+        for index in range(7)
+    ]
+
+
+def test_system_optimizer_consumes_only_repeatability_accepted_sessions():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+
+    result = optimize_measured_system(
+        sessions, active_masks=masks,
+        delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+    )
+
+    assert len(result.emitters) == 7
+    assert result.emitters[1].is_reference
+    assert result.reference_channel_group == (2,)
+    assert all(item.optimized for index, item in enumerate(result.emitters) if index != 1)
+    assert result.phase_model_verified is False
+    assert result.coherence_was_supplied is False
+
+
+def test_system_optimizer_rejects_session_before_repeatability_gate():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    incomplete = MeasurementSession(
+        "not_ready", context_fingerprint="same-project-context"
+    )
+    sessions[4] = incomplete
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+
+    with pytest.raises(RuntimeError, match="has not passed repeatability"):
+        optimize_measured_system(
+            sessions, active_masks=masks,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
+def test_system_optimizer_intersects_passbands_with_validity_of_every_repeat():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+    # This mask deliberately leaves only two bins for emitter 0.
+    masks[0] = False
+    masks[0, :2] = True
+
+    with pytest.raises(ValueError, match="fewer than three usable frequency bins"):
+        optimize_measured_system(
+            sessions, active_masks=masks,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
+def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    other = np.linspace(101.0, 1001.0, 32)
+    sessions[6] = _accepted_session("subwoofer_7_8", other)
+    masks = np.ones((7, len(frequencies)), dtype=bool)
+
+    with pytest.raises(ValueError, match="incompatible frequency grid"):
+        optimize_measured_system(
+            sessions, active_masks=masks,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
