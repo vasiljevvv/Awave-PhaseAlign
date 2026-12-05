@@ -144,6 +144,36 @@ def test_complex_frf_restores_absolute_delay_phase():
     assert np.max(relative_error) < 0.02
 
 
+def test_fractional_delay_is_preserved_in_complex_frf():
+    sample_rate = 48_000
+    start_hz, end_hz = 20.0, 20_000.0
+    fractional_delay = 120.35
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=3.0,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    sweep_n = round(3.0 * sample_rate)
+    excitation = protocol.stereo[
+        protocol.sweep_start_sample:protocol.sweep_start_sample + sweep_n, 0
+    ]
+    tap_index = np.arange(512, dtype=np.float64)
+    system_ir = np.sinc(tap_index - fractional_delay) * np.kaiser(512, 8.6)
+    system_ir /= np.sum(system_ir)
+    recording = np.pad(np.convolve(excitation, system_ir), (500, 1000))
+    deconvolution = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz, sweep_start_sample=500,
+        ir_post_s=0.100,
+    )
+    measured_delay = deconvolution.detected_peak_sample - deconvolution.expected_linear_peak_sample
+    assert abs(measured_delay - fractional_delay) < 0.001
+    frf = compute_complex_frf(deconvolution, sample_rate=sample_rate, fft_length=32_768)
+    frequencies = frf.frequencies_hz
+    expected = np.exp(-2j * np.pi * frequencies * fractional_delay / sample_rate)
+    valid = frf.valid_bins & (frequencies > 100) & (frequencies < 15_000)
+    assert np.max(np.abs(frf.transfer[valid] - expected[valid])) < 1e-3
+
+
 def test_full_band_sweep_frf_keeps_low_frequency_phase_stable():
     sample_rate = 48_000
     start_hz, end_hz = 20.0, 20_000.0
