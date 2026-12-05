@@ -1,0 +1,255 @@
+"""Seven-emitter A10D phase/time alignment candidate optimizer.
+
+The solver uses an ideal frequency-independent Phase Rotation model. This is
+an explicit provisional assumption, not a verified model of A10D firmware.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+
+A10D_EMITTER_CHANNEL_GROUPS = (
+    (1,), (2,), (3,), (4,), (5,), (6,), (7, 8),
+)
+A10D_REFERENCE_EMITTER_INDEX = 1
+A10D_MAX_DELAY_MS = 15.0
+A10D_PHASE_STATES_DEG = np.arange(0, 360, 6, dtype=np.int16)
+
+
+@dataclass(frozen=True)
+class EmitterAlignment:
+    channel_group: tuple[int, ...]
+    relative_delay_ms: float
+    delay_ms: float
+    phase_rotation_deg: int
+    polarity_inverted: bool
+
+
+@dataclass(frozen=True)
+class SystemAlignmentResult:
+    emitters: tuple[EmitterAlignment, ...]
+    score: float
+    iterations: int
+    converged: bool
+    evaluated_candidates: int
+    overlap_bin_count: int
+    common_delay_offset_ms: float
+    reference_channel_group: tuple[int, ...]
+    phase_model: str
+    phase_model_verified: bool
+
+
+def optimize_system_alignment(
+    frequency_hz: np.ndarray,
+    responses: np.ndarray,
+    *,
+    active_masks: np.ndarray,
+    delay_candidates_ms: np.ndarray,
+    coherence: np.ndarray | None = None,
+    allow_polarity_inversion: bool = True,
+    max_iterations: int = 20,
+    convergence_tolerance: float = 1e-10,
+) -> SystemAlignmentResult:
+    """Jointly optimize all six speakers and the linked subwoofer group.
+
+    responses and active_masks have shape [7, frequency_bins], in the physical
+    A10D order: outputs 1, 2, 3, 4, 5, 6, then linked 7-8.
+    The active masks must come from the project's chosen crossovers and FRF
+    validity masks; this function does not invent driver passbands.
+
+    Delay candidates are relative to the right CDT ES-02A reference (output 2).
+    The caller supplies the search grid; no undocumented A10D delay increment
+    is assumed. The common offset then converts relative delays to legal
+    non-negative A10D values in [0, 15] ms.
+
+    The objective is coherence-weighted phase-summation efficiency over bins
+    where at least two measured emitters overlap:
+        |sum(H_i)|^2 / (sum(|H_i|))^2
+    It does not optimize tonal balance, EQ, or loudness. Phase Rotation is
+    provisionally modeled as a constant phase offset across frequency.
+    """
+    f = np.asarray(frequency_hz, dtype=np.float64)
+    h_input = np.asarray(responses, dtype=np.complex128)
+    masks_input = np.asarray(active_masks)
+    if f.ndim != 1 or len(f) < 3 or not np.all(np.isfinite(f)):
+        raise ValueError("frequency_hz must be a finite 1D array with at least three bins")
+    if np.any(f <= 0) or np.any(np.diff(f) <= 0):
+        raise ValueError("frequency_hz must be positive and strictly increasing")
+    if h_input.shape != (7, len(f)):
+        raise ValueError("responses must have shape [7, len(frequency_hz)]")
+    if masks_input.shape != h_input.shape or masks_input.dtype != np.bool_:
+        raise ValueError("active_masks must be a boolean array with the same shape as responses")
+    if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
+        raise ValueError("max_iterations must be a positive integer")
+    if not isinstance(allow_polarity_inversion, bool):
+        raise ValueError("allow_polarity_inversion must be bool")
+    if (isinstance(convergence_tolerance, bool)
+            or not isinstance(convergence_tolerance, (int, float))
+            or not math.isfinite(float(convergence_tolerance))
+            or convergence_tolerance < 0):
+        raise ValueError("convergence_tolerance must be a finite non-negative real number")
+
+    delays = np.asarray(delay_candidates_ms, dtype=np.float64)
+    if (delays.ndim != 1 or len(delays) < 1 or not np.all(np.isfinite(delays))
+            or np.any(np.diff(delays) <= 0)):
+        raise ValueError("delay_candidates_ms must be a finite strictly increasing 1D grid")
+    if np.min(delays) < -A10D_MAX_DELAY_MS or np.max(delays) > A10D_MAX_DELAY_MS:
+        raise ValueError("relative delay candidates must lie within [-15, 15] ms")
+    if not np.any(np.isclose(delays, 0.0, atol=1e-12, rtol=0.0)):
+        raise ValueError("delay_candidates_ms must include 0 ms")
+
+    if coherence is None:
+        coh_input = np.ones(h_input.shape, dtype=np.float64)
+    else:
+        coh_input = np.asarray(coherence, dtype=np.float64)
+        if coh_input.shape != h_input.shape:
+            raise ValueError("coherence must have the same shape as responses")
+        active_coherence = coh_input[masks_input]
+        if (not np.all(np.isfinite(active_coherence))
+                or np.any((active_coherence < 0) | (active_coherence > 1))):
+            raise ValueError("active coherence values must be finite and in [0, 1]")
+
+    active_response = masks_input & (np.abs(h_input) > np.finfo(float).tiny)
+    active_response &= coh_input > 0
+    h = np.where(active_response, h_input, 0.0 + 0.0j)
+    magnitudes = np.abs(h)
+    sum_magnitudes = np.sum(magnitudes, axis=0)
+    active_count = np.sum(active_response, axis=0)
+    reliability = np.divide(
+        np.sum(coh_input * magnitudes, axis=0),
+        sum_magnitudes,
+        out=np.zeros_like(sum_magnitudes),
+        where=sum_magnitudes > 0,
+    )
+    usable = (
+        (active_count >= 2)
+        & (sum_magnitudes > np.finfo(float).tiny)
+        & (reliability > 0)
+    )
+    if np.count_nonzero(usable) < 3:
+        raise ValueError("fewer than three usable frequency bins with emitter overlap")
+    reference_overlap = usable & active_response[A10D_REFERENCE_EMITTER_INDEX]
+    if np.count_nonzero(reference_overlap) < 3:
+        raise ValueError("right CDT reference must overlap at least three usable bins")
+
+    f = f[usable]
+    h = h[:, usable]
+    magnitudes = magnitudes[:, usable]
+    reliability = reliability[usable]
+    denominator = np.square(np.sum(magnitudes, axis=0))
+    total_weight = float(np.sum(denominator * reliability))
+    if not math.isfinite(total_weight) or total_weight <= 0:
+        raise ValueError("usable overlap bins have zero total weight")
+
+    delay_values = delays
+    phase_values = A10D_PHASE_STATES_DEG.astype(np.float64)
+    phase_factors = np.exp(1j * np.deg2rad(phase_values))
+    relative_delays = np.zeros(7, dtype=np.float64)
+    net_phases = np.zeros(7, dtype=np.int16)
+    contributions = h.copy()
+    total_sum = np.sum(contributions, axis=0)
+
+    def current_score(sum_response: np.ndarray) -> float:
+        score = float(np.sum(reliability * np.square(np.abs(sum_response))) / total_weight)
+        return min(1.0, max(0.0, score))
+
+    score = current_score(total_sum)
+    evaluated = 0
+    converged = False
+    iterations = 0
+
+    for iteration in range(1, max_iterations + 1):
+        changed = False
+        for emitter_index in range(7):
+            if emitter_index == A10D_REFERENCE_EMITTER_INDEX:
+                continue
+            if not np.any(active_response[emitter_index, usable]):
+                continue
+
+            base = total_sum - contributions[emitter_index]
+            best_score = score
+            best_delay = relative_delays[emitter_index]
+            best_phase = int(net_phases[emitter_index])
+            best_contribution = contributions[emitter_index]
+
+            other_delays = np.delete(relative_delays, emitter_index)
+            for candidate_delay in delay_values:
+                proposed = np.append(other_delays, candidate_delay)
+                proposed_min = min(0.0, float(np.min(proposed)))
+                proposed_max = max(0.0, float(np.max(proposed)))
+                if proposed_max - proposed_min > A10D_MAX_DELAY_MS + 1e-12:
+                    continue
+
+                delayed = h[emitter_index] * np.exp(
+                    -2j * np.pi * f * (candidate_delay / 1000.0)
+                )
+                cross_term = np.sum(reliability * np.conj(base) * delayed)
+                constant_term = float(np.sum(
+                    reliability * (
+                        np.square(np.abs(base)) + np.square(np.abs(delayed))
+                    )
+                ))
+                candidate_scores = (
+                    constant_term
+                    + 2.0 * np.real(cross_term * phase_factors)
+                ) / total_weight
+                evaluated += len(phase_values)
+                phase_index = int(np.argmax(candidate_scores))
+                candidate_score = float(candidate_scores[phase_index])
+                if candidate_score > best_score + convergence_tolerance:
+                    best_score = candidate_score
+                    best_delay = float(candidate_delay)
+                    best_phase = int(phase_values[phase_index])
+                    best_contribution = delayed * phase_factors[phase_index]
+
+            if best_score > score + convergence_tolerance:
+                relative_delays[emitter_index] = best_delay
+                net_phases[emitter_index] = best_phase
+                contributions[emitter_index] = best_contribution
+                total_sum = base + best_contribution
+                score = best_score
+                changed = True
+
+        iterations = iteration
+        if not changed:
+            converged = True
+            break
+
+    common_offset = -min(0.0, float(np.min(relative_delays)))
+    actual_delays = relative_delays + common_offset
+    if (np.min(actual_delays) < -1e-10
+            or np.max(actual_delays) > A10D_MAX_DELAY_MS + 1e-10):
+        raise ArithmeticError("optimized delay set cannot be represented by A10D 0–15 ms controls")
+
+    settings = []
+    for index, channel_group in enumerate(A10D_EMITTER_CHANNEL_GROUPS):
+        net_phase = int(net_phases[index])
+        if allow_polarity_inversion and net_phase >= 180:
+            polarity = True
+            phase_rotation = net_phase - 180
+        else:
+            polarity = False
+            phase_rotation = net_phase
+        settings.append(EmitterAlignment(
+            channel_group=channel_group,
+            relative_delay_ms=float(relative_delays[index]),
+            delay_ms=float(actual_delays[index]),
+            phase_rotation_deg=phase_rotation,
+            polarity_inverted=polarity,
+        ))
+
+    return SystemAlignmentResult(
+        emitters=tuple(settings),
+        score=current_score(total_sum),
+        iterations=iterations,
+        converged=converged,
+        evaluated_candidates=evaluated,
+        overlap_bin_count=int(np.count_nonzero(usable)),
+        common_delay_offset_ms=float(common_offset),
+        reference_channel_group=A10D_EMITTER_CHANNEL_GROUPS[A10D_REFERENCE_EMITTER_INDEX],
+        phase_model="ideal_frequency_independent_constant_phase",
+        phase_model_verified=False,
+    )
