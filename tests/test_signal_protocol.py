@@ -3,6 +3,7 @@ import pytest
 from awave_phasealign.signal_protocol import (
     ProtocolConfig, build_protocol, detect_two_markers, estimate_clock_drift,
     resample_to_playback_clock, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
+    estimate_sweep_start_sample, MarkerDetection,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 
@@ -33,6 +34,13 @@ def test_protocol_layout_and_reference_markers():
     marker_slice = slice(p.marker_1_sample, p.marker_1_sample + p.marker_length_samples)
     assert np.count_nonzero(p.stereo[marker_slice, 0]) == 0
     assert np.count_nonzero(p.stereo[marker_slice, 1]) > 0
+
+
+def test_fractional_marker_position_maps_to_sweep_start():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = MarkerDetection(protocol.marker_1_sample + 137.375, 0.98)
+    estimated = estimate_sweep_start_sample(marker, protocol)
+    assert abs(estimated - (protocol.sweep_start_sample + 137.375)) < 1e-12
 
 
 def test_right_reference_measurement_routes_sweep_to_right_output():
@@ -141,6 +149,8 @@ def test_complex_frf_restores_absolute_delay_phase():
     assert frf.time_origin_samples == deconvolution.detected_peak_sample - deconvolution.expected_linear_peak_sample
     assert np.all(np.isfinite(frf.transfer[frf.valid_bins]))
     assert np.all(np.isnan(frf.transfer[~frf.valid_bins]))
+    with pytest.raises(ValueError):
+        compute_complex_frf(deconvolution, sample_rate=44_100)
     assert np.max(relative_error) < 0.02
 
 
