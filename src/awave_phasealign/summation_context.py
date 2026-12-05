@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 import hashlib
 import json
+import math
 
 
 @dataclass(frozen=True)
@@ -27,13 +28,17 @@ class SummationMeasurementContext:
     reference_path_fingerprint: str
     dsp_state_fingerprint: str
     playback_level_reference_fingerprint: str
+    playback_level_dbfs: float
     signal_chain_fingerprint: str
     frequency_grid_fingerprint: str
 
     def __post_init__(self) -> None:
         for field in fields(self):
             value = getattr(self, field.name)
-            if not isinstance(value, str) or not value.strip():
+            if field.name == "playback_level_dbfs":
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value > 0:
+                    raise ValueError("playback_level_dbfs must be a finite non-positive dBFS value")
+            elif not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field.name} must be a non-empty stable fingerprint")
 
     def fingerprint(self) -> str:
@@ -68,3 +73,17 @@ def require_compatible_summation_contexts(
                 "repeat the individual and group captures under one unchanged context"
             )
     return individual_context.fingerprint()
+
+
+
+def frequency_grid_fingerprint(frequency_hz) -> str:
+    """Hash the exact ordered float64 frequency grid used by a capture set."""
+    import numpy as np
+
+    grid = np.asarray(frequency_hz, dtype="<f8")
+    if grid.ndim != 1 or grid.size < 1 or not np.all(np.isfinite(grid)):
+        raise ValueError("frequency grid must be a finite one-dimensional array")
+    digest = hashlib.sha256()
+    digest.update(str(grid.shape).encode("ascii"))
+    digest.update(grid.tobytes(order="C"))
+    return digest.hexdigest()
