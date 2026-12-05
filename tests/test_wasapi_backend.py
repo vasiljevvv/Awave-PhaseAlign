@@ -293,3 +293,22 @@ def test_pcm32_input_is_normalized_to_float32():
     block = session.read(timeout=0.1)
     assert np.allclose(block.samples[:, 0], np.array([0.5, -1.0], dtype=np.float32))
     session.close()
+
+
+
+def test_playback_rejects_nonfinite_first_dac_timestamp_instead_of_using_later_buffer():
+    backend, fake = _backend()
+    speaker = backend.list_devices()[1]
+    session = backend.open_output(
+        speaker, AudioFormat(48_000, 2), np.ones((8, 2), dtype=np.float32) * 0.1
+    )
+    session.start()
+    out = np.empty((2, 2), dtype=np.float32)
+    with pytest.raises(CallbackAbort):
+        fake.last_output_stream.callback(
+            out, 2, SimpleNamespace(outputBufferDacTime=float("nan")),
+            SimpleNamespace(output_underflow=False),
+        )
+    assert session.diagnostics.first_output_dac_time_s is None
+    assert session.diagnostics.callback_errors
+    session.close()
