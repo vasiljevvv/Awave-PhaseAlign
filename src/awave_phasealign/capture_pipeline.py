@@ -127,9 +127,12 @@ def execute_protocol_capture(
     captured_frames = 0
     started = time.monotonic()
     try:
+        # Open both streams before starting the clocked sequence. Opening the
+        # output after capture starts would consume the capture tail and could
+        # truncate the final marker on slow device initialization.
         capture = backend.open_input(input_device, input_format)
-        capture.start()
         playback = backend.open_output(output_device, output_format, signal)
+        capture.start()
         playback.start()
         while captured_frames < expected_capture_frames:
             remaining = timeout - (time.monotonic() - started)
