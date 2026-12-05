@@ -262,9 +262,9 @@ class SweepDeconvolution:
     """Extracted measured IR and the matched reference kernel window."""
     impulse_response: np.ndarray
     reference_impulse_response: np.ndarray
-    ir_start_sample: int
-    expected_linear_peak_sample: int
-    detected_peak_sample: int
+    ir_start_sample: float
+    expected_linear_peak_sample: float
+    detected_peak_sample: float
     peak_value: float
     inverse_filter: np.ndarray
     sweep_start_hz: float
@@ -380,6 +380,42 @@ def _fft_full_convolution(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.fft.irfft(product, fft_length)[:output_length]
 
 
+def _sample_fractional_positions(
+    signal: np.ndarray, positions: np.ndarray, *, half_length: int = 32, beta: float = 8.6
+) -> np.ndarray:
+    """Windowed-sinc interpolation at arbitrary sample positions, chunked."""
+    x = np.asarray(signal, dtype=np.float64)
+    pos = np.asarray(positions, dtype=np.float64)
+    if x.ndim != 1 or pos.ndim != 1 or not np.all(np.isfinite(x)) or not np.all(np.isfinite(pos)):
+        raise ValueError("signal and sample positions must be finite one-dimensional arrays")
+    if len(x) < 2 or half_length < 8:
+        raise ValueError("signal or interpolation support is too short")
+    offsets = np.arange(-half_length + 1, half_length + 1, dtype=np.int64)
+    denominator = np.i0(beta)
+    result = np.empty(len(pos), dtype=np.float64)
+    chunk_size = max(1, min(8192, 2_000_000 // len(offsets)))
+    for begin in range(0, len(pos), chunk_size):
+        end = min(len(pos), begin + chunk_size)
+        current = pos[begin:end]
+        centers = np.floor(current).astype(np.int64)
+        indices = centers[:, None] + offsets[None, :]
+        distance = current[:, None] - indices
+        normalized = distance / half_length
+        inside = np.abs(normalized) < 1.0
+        window = np.zeros_like(distance)
+        window[inside] = np.i0(beta * np.sqrt(np.maximum(0.0, 1.0 - normalized[inside] ** 2))) / denominator
+        kernel = np.sinc(distance) * window
+        valid = (indices >= 0) & (indices < len(x))
+        kernel *= valid
+        sums = np.sum(kernel, axis=1)
+        if np.any(np.abs(sums) < 1e-12):
+            raise ArithmeticError("fractional interpolation encountered a degenerate kernel")
+        kernel /= sums[:, None]
+        safe_indices = np.clip(indices, 0, len(x) - 1)
+        result[begin:end] = np.sum(x[safe_indices] * kernel, axis=1)
+    return result
+
+
 def deconvolve_log_sweep(
     recording: np.ndarray,
     excitation: np.ndarray,
@@ -427,18 +463,26 @@ def deconvolve_log_sweep(
     if search_hi <= search_lo:
         raise ValueError("linear impulse peak search window is outside the deconvolution")
     local = np.abs(deconvolved[search_lo:search_hi])
-    detected_peak = search_lo + int(np.argmax(local))
-    peak_value = float(deconvolved[detected_peak])
+    integer_peak = search_lo + int(np.argmax(local))
+    oversample_step = 1.0 / 32.0
+    peak_grid = integer_peak + np.arange(-16, 17, dtype=np.float64) * oversample_step
+    peak_values = np.abs(_sample_fractional_positions(deconvolved, peak_grid))
+    peak_index = int(np.argmax(peak_values))
+    detected_peak = float(peak_grid[peak_index])
+    if 0 < peak_index < len(peak_values) - 1:
+        a, b, d = peak_values[peak_index - 1:peak_index + 2]
+        curvature = a - 2.0 * b + d
+        if abs(curvature) > 1e-15:
+            detected_peak += float(np.clip(0.5 * (a - d) / curvature, -0.5, 0.5)) * oversample_step
+    peak_value = float(_sample_fractional_positions(deconvolved, np.array([detected_peak]))[0])
     pre = round(ir_pre_s * sample_rate)
     post = round(ir_post_s * sample_rate)
-    ir_start = max(0, detected_peak - pre)
-    ir_end = min(len(deconvolved), detected_peak + post)
-    impulse = deconvolved[ir_start:ir_end].copy()
+    relative_positions = np.arange(-pre, post, dtype=np.float64)
+    ir_start = float(detected_peak - pre)
+    impulse = _sample_fractional_positions(deconvolved, detected_peak + relative_positions)
     reference_kernel = _fft_full_convolution(x, inverse)
     reference_center = len(x) - 1
-    reference_start = max(0, reference_center - pre)
-    reference_end = min(len(reference_kernel), reference_center + post)
-    reference_impulse = reference_kernel[reference_start:reference_end].copy()
+    reference_impulse = _sample_fractional_positions(reference_kernel, reference_center + relative_positions)
     if len(reference_impulse) != len(impulse):
         raise RuntimeError("measured and reference IR windows have different lengths")
     return SweepDeconvolution(
@@ -462,7 +506,7 @@ class ComplexFrequencyResponse:
     transfer: np.ndarray
     magnitude_db: np.ndarray
     phase_deg: np.ndarray
-    time_origin_samples: int
+    time_origin_samples: float
     valid_bins: np.ndarray
 
 
@@ -524,7 +568,7 @@ def compute_complex_frf(
     )
     if not np.any(valid):
         raise ValueError("no valid FRF bins remain inside the guarded sweep band")
-    delay_samples = int(deconvolution.detected_peak_sample - deconvolution.expected_linear_peak_sample)
+    delay_samples = float(deconvolution.detected_peak_sample - deconvolution.expected_linear_peak_sample)
     transfer = np.full(len(frequencies), np.nan + 1j * np.nan, dtype=np.complex128)
     transfer[valid] = (
         measured_spectrum[valid] / reference_spectrum[valid]
