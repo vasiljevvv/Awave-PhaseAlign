@@ -679,5 +679,18 @@ def test_extending_frf_post_window_reduces_bias_when_response_tail_exceeds_500ms
     extended_error = (
         np.abs(extended.transfer[valid] - expected[valid]) / np.abs(expected[valid])
     )
+    short_phase_error = np.abs(np.rad2deg(np.angle(
+        short.transfer[valid] / expected[valid]
+    )))
+    extended_phase_error = np.abs(np.rad2deg(np.angle(
+        extended.transfer[valid] / expected[valid]
+    )))
     assert np.percentile(short_error, 95) > 0.02
     assert np.percentile(extended_error, 95) < np.percentile(short_error, 95) * 0.5
+    # A truncated decaying tail must also be visible as phase bias, not merely
+    # as a magnitude error hidden by a broad complex-error metric.
+    assert np.percentile(short_phase_error, 95) > 0.1
+    assert (
+        np.percentile(extended_phase_error, 95)
+        < np.percentile(short_phase_error, 95) * 0.5
+    )
