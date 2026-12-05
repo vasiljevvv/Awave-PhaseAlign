@@ -88,7 +88,14 @@ def execute_protocol_capture(
     if not np.all(np.isfinite(signal)) or float(np.max(np.abs(signal))) > 1.0:
         raise ValueError("protocol playback samples are invalid")
     sweep_index = 0 if protocol.sweep_channel == "left" else 1
-    sweep = signal[:, sweep_index]
+    sweep_start = protocol.sweep_start_sample
+    sweep_end = sweep_start + protocol.sweep_length_samples
+    if (sweep_start < 0 or protocol.sweep_length_samples < 1
+            or sweep_end > playback_frames):
+        raise ValueError("protocol sweep bounds are invalid")
+    # For right-reference measurements the marker and sweep share channel R;
+    # measure the calibrated sweep level only inside its exact sample window.
+    sweep = signal[sweep_start:sweep_end, sweep_index]
     sweep_peak = float(np.max(np.abs(sweep)))
     expected_peak = 10.0 ** (session.selected_level_dbfs / 20.0)
     if not math.isclose(sweep_peak, expected_peak, rel_tol=2e-4, abs_tol=1e-7):
