@@ -32,7 +32,9 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
     )
     assert tuple(item.channel_group for item in result.emitters) == A10D_EMITTER_CHANNEL_GROUPS
     assert all(item.optimized for index, item in enumerate(result.emitters) if index != 1)
+    assert result.emitters[1].is_reference
     assert not result.emitters[1].optimized
+    assert all(not item.is_reference for index, item in enumerate(result.emitters) if index != 1)
     assert all(item.overlap_bin_count == 100 for item in result.emitters)
     assert np.allclose(
         [item.relative_delay_ms for item in result.emitters],
@@ -74,6 +76,7 @@ def test_optimizer_uses_only_bins_with_two_or_more_active_emitters():
     assert result.overlap_bin_count == 20
     assert result.score == pytest.approx(1.0)
     assert result.emitters[0].optimized
+    assert result.emitters[1].is_reference
     assert not result.emitters[1].optimized
     assert result.emitters[2].optimized
     assert all(not result.emitters[index].optimized for index in (3, 4, 5, 6))
