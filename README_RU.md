@@ -34,7 +34,7 @@
 ```bash
 python -m venv .venv
 # Windows PowerShell:
-.venv\\Scripts\\Activate.ps1
+.venv\Scripts\Activate.ps1
 # Linux/macOS:
 # source .venv/bin/activate
 python -m pip install -e ".[test]"
