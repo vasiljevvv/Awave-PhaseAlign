@@ -1,10 +1,25 @@
 import numpy as np
 import pytest
 
+from awave_phasealign.summation_context import SummationMeasurementContext
 from awave_phasealign.summation_diagnostics import (
     A10D_SUMMATION_GROUPS,
     diagnose_complex_summation,
 )
+
+
+def _contexts(**changes):
+    values = dict(
+        system_context_fingerprint="system-v1",
+        microphone_position_fingerprint="mic-seat-fixed-v1",
+        reference_path_fingerprint="right-cdt-reference-v1",
+        dsp_state_fingerprint="dsp-state-after-manual-entry-v1",
+        playback_level_reference_fingerprint="fixed-level-calibration-v1",
+        signal_chain_fingerprint="usb-mic-and-playback-chain-v1",
+        frequency_grid_fingerprint="grid-25-18000-64-v1",
+    )
+    values.update(changes)
+    return SummationMeasurementContext(**values)
 
 
 def _inputs(bin_count=64):
@@ -23,7 +38,7 @@ def test_complex_sum_matches_simultaneous_measurement():
 
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
-        emitter_indices=(0, 1),
+        emitter_indices=(0, 1), individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "available"
@@ -43,7 +58,7 @@ def test_four_emitter_group_uses_measured_contribution_balance():
 
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
-        emitter_indices=(0, 1, 2, 3),
+        emitter_indices=(0, 1, 2, 3), individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "available"
@@ -59,7 +74,7 @@ def test_complex_cancellation_is_reported_without_undefined_phase_error():
 
     result = diagnose_complex_summation(
         frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
-        emitter_indices=(2, 3),
+        emitter_indices=(2, 3), individual_context=_contexts(), group_context=_contexts(),
     )
 
     assert result.status == "available"
@@ -169,3 +184,41 @@ def test_complex_summation_metrics_are_stable_for_large_finite_amplitudes():
         np.sqrt(0.5), rel=1e-12,
     )
     assert np.isfinite(result.unweighted_rms_complex_residual_fraction)
+
+
+
+def test_summation_rejects_mismatched_microphone_position_context():
+    frequencies, responses, masks = _inputs()
+    measured = responses[0] + responses[1]
+    with pytest.raises(ValueError, match="microphone_position_fingerprint"):
+        diagnose_complex_summation(
+            frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
+            emitter_indices=(0, 1),
+            individual_context=_contexts(),
+            group_context=_contexts(microphone_position_fingerprint="mic-seat-moved-v1"),
+        )
+
+
+def test_summation_rejects_changed_dsp_or_playback_context():
+    frequencies, responses, masks = _inputs()
+    measured = responses[0] + responses[1]
+    for field, value in (
+        ("dsp_state_fingerprint", "dsp-state-changed-v1"),
+        ("playback_level_reference_fingerprint", "level-changed-v1"),
+        ("reference_path_fingerprint", "reference-path-changed-v1"),
+    ):
+        with pytest.raises(ValueError, match=field):
+            diagnose_complex_summation(
+                frequencies, responses, masks, measured, np.ones(len(frequencies), bool),
+                emitter_indices=(0, 1),
+                individual_context=_contexts(),
+                group_context=_contexts(**{field: value}),
+            )
+
+
+def test_summation_context_fingerprint_is_stable_and_sensitive_to_grid_identity():
+    first = _contexts()
+    same = _contexts()
+    changed = _contexts(frequency_grid_fingerprint="different-grid-same-bin-count-v1")
+    assert first.fingerprint() == same.fingerprint()
+    assert first.fingerprint() != changed.fingerprint()
