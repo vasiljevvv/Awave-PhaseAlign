@@ -424,13 +424,19 @@ class MeasurementSeries:
         # Snapshot all arrays so a caller cannot mutate an accepted repeat
         # through the original CaptureAnalysis after it enters the series.
         # The stored arrays are also read-only when exposed in a result snapshot.
-        frequencies = np.array(response.frequencies_hz, dtype=np.float64, copy=True)
-        transfer = np.array(response.transfer, dtype=np.complex128, copy=True)
-        magnitude_db = np.array(response.magnitude_db, dtype=np.float64, copy=True)
-        phase_deg = np.array(response.phase_deg, dtype=np.float64, copy=True)
-        valid_bins = np.array(response.valid_bins, dtype=bool, copy=True)
-        for array in (frequencies, transfer, magnitude_db, phase_deg, valid_bins):
-            array.setflags(write=False)
+        def immutable_snapshot(values: np.ndarray, dtype: np.dtype) -> np.ndarray:
+            source = np.asarray(values, dtype=dtype)
+            # Immutable bytes backing prevents callers from re-enabling writes
+            # with ndarray.setflags(write=True).
+            return np.frombuffer(
+                source.tobytes(order="C"), dtype=np.dtype(dtype)
+            ).reshape(source.shape)
+
+        frequencies = immutable_snapshot(response.frequencies_hz, np.float64)
+        transfer = immutable_snapshot(response.transfer, np.complex128)
+        magnitude_db = immutable_snapshot(response.magnitude_db, np.float64)
+        phase_deg = immutable_snapshot(response.phase_deg, np.float64)
+        valid_bins = immutable_snapshot(response.valid_bins, np.bool_)
         self.responses.append(ComplexFrequencyResponse(
             frequencies_hz=frequencies,
             transfer=transfer,
