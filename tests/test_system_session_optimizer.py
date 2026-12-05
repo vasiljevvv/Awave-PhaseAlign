@@ -216,6 +216,9 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
         phase_by_repeat=(0.0, 2.0, 4.0),
         valid_by_repeat=(valid, np.ones(len(frequencies), dtype=bool),
                          np.ones(len(frequencies), dtype=bool)),
+        acoustic_crossover=AcousticCrossoverConfig(
+            hpf=AcousticFilter(400.0, "Linkwitz-Riley", 24.0)
+        ),
     )
     captured = {}
 
