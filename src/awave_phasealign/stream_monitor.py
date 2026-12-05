@@ -180,6 +180,9 @@ class CaptureStreamMonitor:
         if playback is not None:
             output_underflows = playback.output_underflows
             playback_completed = playback.completed
+            if (playback.first_output_dac_time_s is None
+                    or not math.isfinite(playback.first_output_dac_time_s)):
+                reasons.append("playback has no valid first-buffer DAC timestamp")
             if playback.output_underflows:
                 reasons.append("PortAudio output underflow counter is non-zero")
             if not playback.completed or playback.frames_submitted != playback.total_frames:
