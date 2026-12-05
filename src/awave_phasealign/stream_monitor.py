@@ -167,6 +167,8 @@ class CaptureStreamMonitor:
         clipping_fraction = (
             self._clipped / self._finite_samples if self._finite_samples else 0.0
         )
+        if self._finite_samples and self._peak <= np.finfo(np.float32).tiny:
+            reasons.append("capture contains no measurable digital signal")
         if clipping_fraction > self.config.max_clipping_fraction:
             reasons.append("capture clipping fraction exceeds configured maximum")
         if capture.callback_input_overflows:
