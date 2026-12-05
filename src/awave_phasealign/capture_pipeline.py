@@ -1,0 +1,183 @@
+"""Single-capture executor joining the audio backend to the measurement session.
+
+The executor is deliberately UI-free. It rejects stream-integrity failures
+before analysis and commits only a fully analyzed capture to the session.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+import queue
+import time
+
+import numpy as np
+
+from .audio_backend import AudioBackend, AudioDevice, AudioFormat, AudioBlock
+from .session import MeasurementSession
+from .signal_protocol import ProtocolSignal, CaptureAnalysis, analyze_capture
+from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
+from .workflow import MeasurementState
+
+
+class CapturePipelineError(RuntimeError):
+    """A capture could not safely produce an analysis or session record."""
+
+    def __init__(self, message: str, *, integrity: StreamIntegrityReport | None = None):
+        super().__init__(message)
+        self.integrity = integrity
+
+
+@dataclass(frozen=True)
+class CapturePipelineResult:
+    analysis: CaptureAnalysis
+    integrity: StreamIntegrityReport
+    context_fingerprint: str
+    input_channel: int
+
+
+def execute_protocol_capture(
+    backend: AudioBackend,
+    *,
+    input_device: AudioDevice,
+    output_device: AudioDevice,
+    input_format: AudioFormat,
+    output_format: AudioFormat,
+    protocol: ProtocolSignal,
+    session: MeasurementSession,
+    context_fingerprint: str,
+    input_channel: int | None = None,
+    read_timeout_s: float = 1.0,
+    total_timeout_s: float | None = None,
+) -> CapturePipelineResult:
+    """Capture one exact protocol playback and commit it to an active session.
+
+    Capture starts before playback so the pre-roll and first timing marker are
+    retained. Multi-channel microphone endpoints require an explicit channel;
+    unknown channels are never averaged together.
+    """
+    if session.state is not MeasurementState.PLAYBACK_CAPTURE:
+        raise RuntimeError("measurement session must be in PLAYBACK_CAPTURE")
+    if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
+        raise ValueError("context_fingerprint must be a non-empty string")
+    if context_fingerprint != session._context_fingerprint:
+        raise ValueError("capture context does not match the measurement session")
+    if session.selected_level_dbfs is None:
+        raise RuntimeError("a successful fixed-level calibration is required")
+    if input_format.sample_rate < 8_000 or output_format.sample_rate != protocol.sample_rate:
+        raise ValueError("input rate must be valid and output rate must match protocol")
+    if output_format.channels != 2 or output_format.dtype != "float32":
+        raise ValueError("protocol playback requires a stereo float32 output format")
+    if input_format.channels < 1:
+        raise ValueError("microphone input must expose at least one channel")
+    if input_channel is None:
+        if input_format.channels != 1:
+            raise ValueError("select one microphone input channel explicitly")
+        input_channel = 0
+    if (isinstance(input_channel, bool) or not isinstance(input_channel, int)
+            or not 0 <= input_channel < input_format.channels):
+        raise ValueError("input_channel is outside the selected microphone format")
+    if (not math.isfinite(read_timeout_s) or read_timeout_s <= 0):
+        raise ValueError("read_timeout_s must be positive and finite")
+    expected_frames = int(np.asarray(protocol.stereo).shape[0])
+    if expected_frames < 1 or np.asarray(protocol.stereo).shape != (expected_frames, 2):
+        raise ValueError("protocol must contain a non-empty stereo signal")
+    signal = np.asarray(protocol.stereo, dtype=np.float32)
+    if not np.all(np.isfinite(signal)) or float(np.max(np.abs(signal))) > 1.0:
+        raise ValueError("protocol playback samples are invalid")
+    sweep_index = 0 if protocol.sweep_channel == "left" else 1
+    sweep = signal[:, sweep_index]
+    sweep_peak = float(np.max(np.abs(sweep)))
+    expected_peak = 10.0 ** (session.selected_level_dbfs / 20.0)
+    if not math.isclose(sweep_peak, expected_peak, rel_tol=2e-4, abs_tol=1e-7):
+        raise ValueError("protocol sweep level differs from the session's calibrated fixed level")
+
+    timeout = total_timeout_s
+    if timeout is None:
+        timeout = expected_frames / output_format.sample_rate * 2.0 + 10.0
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("total_timeout_s must be positive and finite")
+
+    monitor = CaptureStreamMonitor(StreamMonitorConfig(
+        sample_rate=input_format.sample_rate,
+        expected_frames=expected_frames,
+        max_timestamp_error_samples=2.0,
+        max_clipping_fraction=0.0,
+    ))
+    capture = backend.open_input(input_device, input_format)
+    playback = None
+    blocks: list[np.ndarray] = []
+    captured_frames = 0
+    started = time.monotonic()
+    try:
+        capture.start()
+        playback = backend.open_output(output_device, output_format, signal)
+        playback.start()
+        while captured_frames < expected_frames:
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                raise CapturePipelineError("capture timed out before the complete protocol was recorded")
+            try:
+                block = capture.read(timeout=min(read_timeout_s, remaining))
+            except (queue.Empty, TimeoutError):
+                continue
+            if not isinstance(block, AudioBlock):
+                raise CapturePipelineError("audio backend returned an invalid capture block")
+            samples = block.samples
+            if samples.shape[1] != input_format.channels:
+                raise CapturePipelineError("microphone channel count changed or differs from negotiated format")
+            take = min(samples.shape[0], expected_frames - captured_frames)
+            if take <= 0:
+                raise CapturePipelineError("audio backend returned an empty capture block")
+            if take != samples.shape[0]:
+                block = AudioBlock(
+                    samples=samples[:take], adc_time_s=block.adc_time_s,
+                    callback_time_s=block.callback_time_s,
+                    input_overflow=block.input_overflow, status_text=block.status_text,
+                )
+            monitor.add_block(block)
+            blocks.append(np.array(block.samples[:, input_channel], dtype=np.float32, copy=True))
+            captured_frames += take
+        playback.wait(timeout=max(1.0, timeout - (time.monotonic() - started)))
+        capture.stop()
+        integrity = monitor.finalize(capture.diagnostics, playback.diagnostics)
+        if not integrity.accepted:
+            raise CapturePipelineError(
+                "audio stream integrity checks rejected the capture: " + "; ".join(integrity.reasons),
+                integrity=integrity,
+            )
+        recording = np.concatenate(blocks).astype(np.float64, copy=False)
+        if len(recording) != expected_frames:
+            raise CapturePipelineError("assembled recording length does not match the protocol")
+        analysis = analyze_capture(
+            recording, protocol, capture_sample_rate=input_format.sample_rate,
+        )
+        accepted = session.record_capture(
+            analysis, context_fingerprint=context_fingerprint,
+        )
+        if not accepted:
+            raise CapturePipelineError(
+                "signal analysis did not pass the single-capture quality gates",
+                integrity=integrity,
+            )
+        return CapturePipelineResult(
+            analysis=analysis, integrity=integrity,
+            context_fingerprint=context_fingerprint, input_channel=input_channel,
+        )
+    except Exception as exc:
+        # Keep the workflow recoverable: a failed hardware/analysis attempt
+        # consumes no repeat and cannot leave the session stuck in capture.
+        if session.state is MeasurementState.PLAYBACK_CAPTURE:
+            session.record_capture_failure(str(exc))
+        if isinstance(exc, CapturePipelineError):
+            raise
+        raise CapturePipelineError(f"protocol capture failed: {type(exc).__name__}: {exc}") from exc
+    finally:
+        if playback is not None:
+            try:
+                playback.close()
+            except Exception:
+                pass
+        try:
+            capture.close()
+        except Exception:
+            pass
