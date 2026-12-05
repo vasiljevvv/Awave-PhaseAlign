@@ -58,11 +58,11 @@ def test_marker_pair_refinement_does_not_subtract_fractional_offset_twice():
             padded, segment_indices.astype(np.float64) - position + 100
         )
         recording[segment_start:segment_start + len(segment)] += segment
-    first, second = _refine_marker_pair_separation(
+    corrected_second, similarity = _refine_marker_pair_separation(
         recording, 1000.25, 5000.65, len(marker)
     )
-    assert abs(first - 1000.25) < 1e-12
-    assert abs((second - first) - 4000.4) < 0.08
+    assert similarity > 0.20
+    assert abs((corrected_second - 1000.25) - 4000.4) < 0.08
 
 
 def test_right_reference_measurement_routes_sweep_to_right_output():
