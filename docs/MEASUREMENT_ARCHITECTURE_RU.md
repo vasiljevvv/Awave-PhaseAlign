@@ -82,7 +82,7 @@
 
 ## Ограничения текущей версии
 
-В репозитории есть оптимизатор и экспериментальный двухвходовый FIR LS-идентификатор. Пока нет генератора stereo marker/sweep WAV, захвата USB-микрофона, clock-drift correction, sweep deconvolution, quality gate или GUI. Нельзя считать приложение измерительным инструментом до прохождения критериев выше.
+В репозитории реализованы оптимизатор, экспериментальный двухвходовый FIR LS-идентификатор, прототип генератора stereo marker/sweep/marker, корреляционный детектор маркеров, оценка clock drift, предварительный линейный ресэмплер и машина ручного измерительного workflow. Синтетические тесты ядра проходят, но это ещё не измерительный инструмент: отсутствуют Windows audio I/O, sweep deconvolution, IR/FRF, полноценный quality gate по SNR/искажениям/повторяемости, production-grade resampler и GUI. Текущий срез и ограничения описаны в [PROTOCOL_IMPLEMENTATION_RU.md](PROTOCOL_IMPLEMENTATION_RU.md).
 
 Подробный разбор решений, заимствованных из REW: [REW_RESEARCH_RU.md](REW_RESEARCH_RU.md).
 
