@@ -6,7 +6,7 @@ import pytest
 from awave_phasealign.audio_backend import (
     AudioBlock, AudioDevice, AudioFormat, CaptureDiagnostics, PlaybackDiagnostics,
 )
-from awave_phasealign.capture_pipeline import CapturePipelineError, execute_protocol_capture
+from awave_phasealign.capture_pipeline import CapturePipelineError, execute_protocol_capture\nfrom awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport\nfrom awave_phasealign.signal_protocol import (\n    CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, QualityReport,\n)
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.session import MeasurementSession
 from awave_phasealign.signal_protocol import ProtocolConfig, build_protocol
@@ -14,7 +14,7 @@ from awave_phasealign.workflow import MeasurementState
 
 
 class FakeCapture:
-    def __init__(self, *, sample_rate, channels, total_frames, events):
+    def __init__(self, *, sample_rate, channels, total_frames, events, signal_value=0.0):
         self.sample_rate = sample_rate
         self.channels = channels
         self.remaining = total_frames
@@ -30,7 +30,7 @@ class FakeCapture:
             raise TimeoutError("no more frames")
         self.remaining -= count
         block = AudioBlock(
-            np.zeros((count, self.channels), dtype=np.float32),
+            np.full((count, self.channels), self.signal_value, dtype=np.float32),
             adc_time_s=self.cursor / self.sample_rate,
             callback_time_s=10.0 + self.cursor / self.sample_rate,
             input_overflow=False,
@@ -76,7 +76,7 @@ class FakePlayback:
 
 
 class FakeBackend:
-    def __init__(self, *, capture_rate, channels=1, underflows=0):
+    def __init__(self, *, capture_rate, channels=1, underflows=0, signal_value=0.0):
         self.events = []
         self.capture_rate = capture_rate
         self.channels = channels
@@ -91,7 +91,7 @@ class FakeBackend:
         )
         self.capture = FakeCapture(
             sample_rate=self.capture_rate, channels=self.channels,
-            total_frames=total, events=self.events,
+            total_frames=total, events=self.events, signal_value=self.signal_value,
         )
         return self.capture
 
@@ -241,3 +241,74 @@ def test_right_reference_sweep_level_check_excludes_markers_on_same_channel():
             context_fingerprint="ctx",
         )
     assert session.state is MeasurementState.RETRY
+
+
+def make_ready_analysis():
+    frequencies = np.array([100.0, 200.0, 300.0, 400.0])
+    transfer = np.ones(4, dtype=np.complex128)
+    frf = ComplexFrequencyResponse(
+        frequencies_hz=frequencies,
+        transfer=transfer,
+        magnitude_db=np.zeros(4),
+        phase_deg=np.zeros(4),
+        time_origin_samples=0.0,
+        valid_bins=np.ones(4, dtype=bool),
+    )
+    return CaptureAnalysis(
+        clock_estimate=ClockEstimate(
+            1.0, 0.0, MarkerDetection(0.0, 0.9), MarkerDetection(1000.0, 0.9),
+        ),
+        quality_report=QualityReport(True, (), 0.0, 0.9, 0.9, 0.0),
+        corrected_recording=None,
+        sweep_start_sample=100.0,
+        deconvolution=None,
+        frf=frf,
+        broadband_snr_report=SweepSnrReport(30.0, 0.1, 0.001, 100, 100, True, ()),
+        frequency_snr_report=FrequencyDependentSnrReport(
+            (FrequencyBandSnr(100.0, 400.0, 30.0, 1.0, 0.001, True, None, 1.0),),
+            True, 15.0, (),
+        ),
+        capture_sample_rate_hz=16_000,
+        nominal_capture_to_playback_ratio=1.0,
+    )
+
+
+def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(monkeypatch):
+    import awave_phasealign.capture_pipeline as pipeline_module
+
+    protocol = make_protocol()
+    session = make_ready_session()
+    analysis = make_ready_analysis()
+    analyzed = []
+
+    def fake_analyze(recording, received_protocol, *, capture_sample_rate):
+        analyzed.append((len(recording), received_protocol, capture_sample_rate))
+        return analysis
+
+    monkeypatch.setattr(pipeline_module, "analyze_capture", fake_analyze)
+    results = []
+    for repeat in range(3):
+        backend = FakeBackend(capture_rate=16_000, signal_value=0.1)
+        backend.protocol = protocol
+        if repeat:
+            session.start_repeat_measurement()
+        result = execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+        results.append(result)
+
+    assert len(analyzed) == 3
+    assert all(rate == 16_000 for _, _, rate in analyzed)
+    assert all(length == len(protocol.stereo) + 2400 for length, _, _ in analyzed)
+    assert all(result.analysis is analysis for result in results)
+    assert session.completed_repeats == 3
+    assert session.remaining_repeats == 0
+    assert len(session.responses) == 3
+    assert session.state is MeasurementState.REPEATABILITY_CHECK
