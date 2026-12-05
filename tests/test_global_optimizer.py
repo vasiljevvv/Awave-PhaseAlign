@@ -36,6 +36,8 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
     assert not result.emitters[1].optimized
     assert all(not item.is_reference for index, item in enumerate(result.emitters) if index != 1)
     assert all(item.overlap_bin_count == 100 for item in result.emitters)
+    # The reference amplitude is 10x each other emitter, so the normalized
+    # level-sensitive pair score is 2*10*1/(10**2 + 1**2) = 20/101.
     assert result.emitters[1].reference_overlap_strength == pytest.approx(1.0)
     assert all(
         item.reference_overlap_strength == pytest.approx(20.0 / 101.0)
