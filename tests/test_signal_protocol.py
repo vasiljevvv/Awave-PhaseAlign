@@ -873,6 +873,90 @@ def test_ess_harmonic_report_can_flag_early_linear_arrival_as_harmonic_energy():
     assert h2.peak_level_db > -25.0
 
 
+def test_ess_harmonic_report_remains_diagnostic_with_long_linear_multipath_tail():
+    sample_rate = 48_000
+    start_hz, end_hz = 100.0, 8_000.0
+    sweep_duration = 3.0
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=sweep_duration,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    start = protocol.sweep_start_sample
+    excitation = protocol.stereo[
+        start:start + protocol.sweep_length_samples, 0
+    ]
+    offset_s = sweep_duration * np.log(2.0) / np.log(end_hz / start_hz)
+    early_delay = round(0.65 * sample_rate)
+    late_delay = early_delay + round(offset_s * sample_rate)
+    tail_length = round(0.80 * sample_rate)
+    rng = np.random.default_rng(20261206)
+    impulse = np.zeros(late_delay + tail_length + 1, dtype=np.float64)
+    impulse[early_delay] = 0.18
+    tail = rng.normal(0.0, 1.0, tail_length + 1)
+    tail_time = np.arange(tail_length + 1) / sample_rate
+    tail *= 0.025 * np.exp(-tail_time / 0.22)
+    impulse[early_delay:early_delay + tail_length + 1] += tail
+    impulse[late_delay] += 1.0
+    linear_output = np.convolve(excitation, impulse)
+    recording = np.zeros(
+        protocol.stereo.shape[0] + len(impulse), dtype=np.float64
+    )
+    recording[start:start + len(linear_output)] = linear_output
+    deconvolution = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz,
+        sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=1.5,
+    )
+    report = assess_ess_harmonic_levels(
+        recording, protocol, float(start), deconvolution,
+        max_order=2, window_s=0.008,
+    )
+    h2 = next(item for item in report.harmonics if item.order == 2)
+    assert report.diagnostic_only
+    # This is a linear system. The long tail and early paths can occupy the
+    # nominal H2 window; a high report value must not be interpreted as THD.
+    assert np.isfinite(h2.peak_level_db)
+    assert h2.peak_level_db > -35.0
+
+
+def test_ess_harmonic_report_is_sensitive_to_added_capture_noise_but_not_a_gate():
+    sample_rate = 48_000
+    start_hz, end_hz = 100.0, 8_000.0
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=2.5,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    start = protocol.sweep_start_sample
+    excitation = protocol.stereo[
+        start:start + protocol.sweep_length_samples, 0
+    ]
+    clean = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+    clean[start:start + len(excitation)] = excitation
+    rng = np.random.default_rng(20261207)
+    noisy = clean + rng.normal(0.0, 0.01, clean.size)
+
+    def report_h2(recording):
+        deconvolution = deconvolve_log_sweep(
+            recording, excitation, sample_rate=sample_rate,
+            start_hz=start_hz, end_hz=end_hz,
+            sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=0.500,
+        )
+        report = assess_ess_harmonic_levels(
+            recording, protocol, float(start), deconvolution,
+            max_order=2, window_s=0.008,
+        )
+        return report, next(item for item in report.harmonics if item.order == 2)
+
+    clean_report, clean_h2 = report_h2(clean)
+    noisy_report, noisy_h2 = report_h2(noisy)
+    assert clean_report.diagnostic_only and noisy_report.diagnostic_only
+    assert np.isfinite(clean_h2.peak_level_db)
+    assert np.isfinite(noisy_h2.peak_level_db)
+    # Noise may raise the apparent pre-peak energy. No universal rejection
+    # threshold is inferred from this deliberately synthetic noise level.
+    assert noisy_h2.peak_level_db > clean_h2.peak_level_db + 3.0
+
+
 def test_ess_harmonic_report_is_stable_when_separated_reference_markers_share_mono_capture():
     sample_rate = 48_000
     start_hz, end_hz = 100.0, 8_000.0
