@@ -186,9 +186,11 @@ def assess_broadband_sweep_snr(
         raise ValueError("guard and quiet-window durations are invalid")
     sample_rate = int(protocol.sample_rate)
     sweep_length = int(protocol.sweep_length_samples)
-    gap_samples = int(protocol.sweep_start_sample - protocol.marker_1_sample
-                      - protocol.marker_length_samples)
-    if sample_rate <= 0 or sweep_length <= 0 or gap_samples <= 0:
+    pre_gap_samples = int(protocol.sweep_start_sample - protocol.marker_1_sample
+                          - protocol.marker_length_samples)
+    post_gap_samples = int(protocol.marker_post_gap_samples)
+    if (sample_rate <= 0 or sweep_length <= 0
+            or pre_gap_samples <= 0 or post_gap_samples <= 0):
         raise ValueError("protocol timing metadata is invalid")
 
     measured_delay = (
@@ -206,10 +208,10 @@ def assess_broadband_sweep_snr(
     tail_guard = int(round(tail_guard_s * sample_rate))
     min_quiet = int(round(min_quiet_window_s * sample_rate))
     sweep_start = int(round(sweep_start_sample))
-    pre_start = max(0, sweep_start - gap_samples + guard)
+    pre_start = max(0, sweep_start - pre_gap_samples + guard)
     pre_end = max(0, sweep_start - guard)
     post_start = max(0, signal_end + tail_guard)
-    post_end = min(len(x), sweep_start + sweep_length + gap_samples - guard)
+    post_end = min(len(x), sweep_start + sweep_length + post_gap_samples - guard)
 
     quiet_parts = []
     if pre_end - pre_start >= min_quiet:
