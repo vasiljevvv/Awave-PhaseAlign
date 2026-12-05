@@ -128,6 +128,7 @@ class _PlaybackSession:
         self._done = threading.Event()
         self._underflows = 0
         self._first_dac_time: float | None = None
+        self._first_dac_time_seen = False
         self._errors: list[str] = []
         self._closed = False
         self._samples: np.ndarray | None = None
@@ -139,10 +140,12 @@ class _PlaybackSession:
             if _status_flag(status, "output_underflow"):
                 with self._lock:
                     self._underflows += 1
-            if self._first_dac_time is None:
+            if not self._first_dac_time_seen:
+                self._first_dac_time_seen = True
                 first_time = float(time_info.outputBufferDacTime)
-                if math.isfinite(first_time):
-                    self._first_dac_time = first_time
+                if not math.isfinite(first_time):
+                    raise ValueError("PortAudio returned a non-finite first output DAC timestamp")
+                self._first_dac_time = first_time
             remaining = self._sample_count - self._cursor
             count = min(frames, max(remaining, 0))
             outdata.fill(0.0)
