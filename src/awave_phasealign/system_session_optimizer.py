@@ -9,7 +9,9 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .global_optimizer import SystemAlignmentResult, optimize_system_alignment
+from .global_optimizer import (
+    A10D_EMITTER_CHANNEL_GROUPS, SystemAlignmentResult, optimize_system_alignment,
+)
 from .session import MeasurementSession
 from .workflow import MeasurementState
 
@@ -54,6 +56,12 @@ def optimize_measured_system(
     if len(shared_contexts) != 1 or None in shared_contexts:
         raise ValueError(
             "all seven sessions must declare the same non-empty system_context_fingerprint"
+        )
+    actual_groups = tuple(session.channel_group for session in sessions)
+    if actual_groups != A10D_EMITTER_CHANNEL_GROUPS:
+        raise ValueError(
+            "sessions must be bound to A10D output groups in exact order: "
+            "(1,), (2,), (3,), (4,), (5,), (6,), (7, 8)"
         )
     for index, session in enumerate(sessions):
         if session.state is not MeasurementState.RECOMMENDATION:
