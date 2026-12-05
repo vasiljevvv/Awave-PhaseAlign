@@ -694,3 +694,48 @@ def test_extending_frf_post_window_reduces_bias_when_response_tail_exceeds_500ms
         np.percentile(extended_phase_error, 95)
         < np.percentile(short_phase_error, 95) * 0.5
     )
+
+
+
+def test_primary_full_sweep_frf_is_contaminated_by_memoryless_cubic_distortion():
+    """Y/X is not a linear FRF estimator when the emitter is nonlinear."""
+    sample_rate = 48_000
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=1.5,
+        sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+    ))
+    start = protocol.sweep_start_sample
+    stop = start + protocol.sweep_length_samples
+    excitation = protocol.stereo[start:stop, 0]
+    linear_recording = np.zeros(protocol.stereo.shape[0], dtype=np.float64)
+    linear_recording[start:stop] = excitation
+
+    # A bounded memoryless cubic term models a simple odd-order nonlinearity.
+    # Peak output remains well below digital clipping.
+    nonlinear_recording = linear_recording + 20.0 * linear_recording ** 3
+    assert np.max(np.abs(nonlinear_recording)) < 0.20
+
+    linear_frf = compute_complex_frf_from_sweep(
+        linear_recording, excitation, float(start),
+        sample_rate=sample_rate, pre_s=0.075, post_s=0.500,
+        sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+        fft_length=131_072,
+    )
+    nonlinear_frf = compute_complex_frf_from_sweep(
+        nonlinear_recording, excitation, float(start),
+        sample_rate=sample_rate, pre_s=0.075, post_s=0.500,
+        sweep_start_hz=30.0, sweep_end_hz=18_000.0,
+        fft_length=131_072,
+    )
+    band = (
+        (linear_frf.frequencies_hz >= 200.0)
+        & (linear_frf.frequencies_hz <= 10_000.0)
+        & linear_frf.valid_bins & nonlinear_frf.valid_bins
+    )
+    linear_error_db = np.abs(linear_frf.magnitude_db[band])
+    nonlinear_ripple_db = (
+        np.percentile(nonlinear_frf.magnitude_db[band], 95)
+        - np.percentile(nonlinear_frf.magnitude_db[band], 5)
+    )
+    assert np.max(linear_error_db) < 1e-8
+    assert nonlinear_ripple_db > 1.0
