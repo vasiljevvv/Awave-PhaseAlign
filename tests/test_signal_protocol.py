@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 from awave_phasealign.signal_protocol import (
-    ProtocolConfig, build_protocol, detect_two_markers, estimate_clock_drift,
+    ProtocolConfig, build_protocol, detect_two_markers, estimate_clock_drift, analyze_capture,
     resample_to_playback_clock, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
     estimate_sweep_start_sample, MarkerDetection, _sample_fractional_positions,
     _refine_marker_pair_separation,
@@ -241,6 +241,49 @@ def test_full_band_sweep_frf_keeps_low_frequency_phase_stable():
     )
     assert np.max(relative_error) < 0.02
 
+
+
+def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
+    sample_rate = 48_000
+    config = ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=1.0,
+        sweep_start_hz=100.0, sweep_end_hz=18_000.0, marker_gap_s=0.1,
+    )
+    protocol = build_protocol(config)
+    reference_ir = np.zeros(180)
+    reference_ir[100] = 0.8
+    target_ir = np.zeros(512)
+    target_ir[240] = 1.0
+    target_ir[420] = 0.25
+    playback_capture = (
+        np.convolve(protocol.stereo[:, 1], reference_ir)
+        + np.convolve(protocol.stereo[:, 0], target_ir)
+    )
+    playback_capture = np.pad(playback_capture, (0, 1000))
+    ratio = 1.0004
+    capture_positions = np.arange(int(len(playback_capture) * ratio)) / ratio
+    raw = np.interp(capture_positions, np.arange(len(playback_capture)), playback_capture)
+    raw = np.pad(raw, (250, 0))
+    result = analyze_capture(
+        raw, protocol, ir_pre_s=0.010, ir_post_s=0.050,
+        fft_length=16_384, window_alpha=0.0,
+    )
+    assert result.quality_report.accepted
+    assert abs(result.clock_estimate.drift_ppm - 400) < 10
+    assert result.corrected_recording is not None
+    assert result.deconvolution is not None
+    assert result.frf is not None
+    measured_relative_delay = (
+        result.deconvolution.detected_peak_sample
+        - result.deconvolution.expected_linear_peak_sample
+    )
+    assert abs(measured_relative_delay - 140) < 0.05
+    frequencies = result.frf.frequencies_hz
+    expected = np.exp(-2j * np.pi * frequencies * 140 / sample_rate) * (
+        1.0 + 0.25 * np.exp(-2j * np.pi * frequencies * 180 / sample_rate)
+    )
+    valid = result.frf.valid_bins & (frequencies > 300) & (frequencies < 14_000)
+    assert np.max(np.abs(result.frf.transfer[valid] - expected[valid])) < 0.04
 
 def test_quality_gate_rejects_clipping_and_excess_drift():
     clock = estimate_clock_drift((
