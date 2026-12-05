@@ -162,6 +162,13 @@ def execute_protocol_capture(
         playback.wait(timeout=max(1.0, timeout - (time.monotonic() - started)))
         capture.stop()
         integrity = monitor.finalize(capture.diagnostics, playback.diagnostics)
+        # Close hardware streams before expensive analysis and before the
+        # session accepts this repeat. A close failure must not be hidden as a
+        # successful measurement.
+        playback.close()
+        playback = None
+        capture.close()
+        capture = None
         if not integrity.accepted:
             raise CapturePipelineError(
                 "audio stream integrity checks rejected the capture: " + "; ".join(integrity.reasons),
