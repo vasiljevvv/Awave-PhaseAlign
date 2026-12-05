@@ -27,7 +27,13 @@ class MeasurementSession:
     edit. It never writes to or controls the DSP.
     """
 
-    def __init__(self, speaker_id: str, *, required_repeats: int = 3) -> None:
+    def __init__(
+        self, speaker_id: str, *, context_fingerprint: str,
+        required_repeats: int = 3,
+    ) -> None:
+        if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
+            raise ValueError("context_fingerprint must be a non-empty string")
+        self._context_fingerprint = context_fingerprint
         self._workflow = MeasurementWorkflow(
             speaker_id, required_repeats=required_repeats
         )
@@ -59,8 +65,14 @@ class MeasurementSession:
     def start_repeat_measurement(self) -> None:
         self._workflow.start_repeat_measurement()
 
-    def record_capture(self, analysis: CaptureAnalysis) -> bool:
-        """Commit one completed analysis; return whether its capture gates passed."""
+    def record_capture(
+        self, analysis: CaptureAnalysis, *, context_fingerprint: str
+    ) -> bool:
+        """Commit one analysis only when its unchanged measurement context matches."""
+        if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
+            raise ValueError("context_fingerprint must be a non-empty string")
+        if context_fingerprint != self._context_fingerprint:
+            raise ValueError("measurement context changed during the repeat series")
         if self.state is not MeasurementState.PLAYBACK_CAPTURE:
             raise RuntimeError("a capture can be recorded only in PLAYBACK_CAPTURE")
         if not isinstance(analysis, CaptureAnalysis):
@@ -104,9 +116,12 @@ class MeasurementSession:
     def verification_result(self, passed: bool) -> None:
         self._workflow.verification_result(passed)
 
-    def restart_after_retry(self) -> None:
-        """Start a genuinely new series after invalidating the previous setup."""
+    def restart_after_retry(self, *, context_fingerprint: str) -> None:
+        """Start a new series after invalidating the previous setup and context."""
+        if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
+            raise ValueError("context_fingerprint must be a non-empty string")
         self._workflow.restart_after_retry()
+        self._context_fingerprint = context_fingerprint
         self._series = MeasurementSeries(
             self._workflow.speaker_id,
             required_repeats=self._workflow.required_repeats,
