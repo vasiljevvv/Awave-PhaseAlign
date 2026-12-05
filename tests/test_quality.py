@@ -68,19 +68,19 @@ def test_repeatability_gate_detects_narrowband_phase_instability_missed_by_globa
 
 def test_repeatability_uses_common_valid_bins_and_masks_deep_nulls():
     f = np.linspace(100, 1000, 12)
-    h_a = np.ones(len(f), dtype=np.complex128)
-    h_b = np.ones(len(f), dtype=np.complex128)
-    # The deep null is physically ill-conditioned: deliberately unrelated
-    # phase in each repeat must not dominate the repeatability decision.
-    h_a[5] = 1e-8 * np.exp(1j * 0.2)
-    h_b[5] = 1e-8 * np.exp(1j * 2.7)
-    valid_a = np.ones(len(f), dtype=bool)
-    valid_b = np.ones(len(f), dtype=bool)
-    valid_b[3] = False
-    report = assess_repeatability(
-        [_response(h_a, valid=valid_a, frequencies=f),
-         _response(h_b, valid=valid_b, frequencies=f)]
-    )
+    h = np.ones(len(f), dtype=np.complex128)
+    # Only one repeat contains the deep null. Averaging the magnitude over a
+    # long series would conceal it; the all-repeats floor must still mask it.
+    responses = []
+    for index in range(8):
+        current = h.copy()
+        if index == 6:
+            current[5] = 1e-8 * np.exp(1j * 2.7)
+        valid = np.ones(len(f), dtype=bool)
+        if index == 3:
+            valid[3] = False
+        responses.append(_response(current, valid=valid, frequencies=f))
+    report = assess_repeatability(responses)
     assert report.accepted
     assert not report.valid_bins[3]
     assert not report.valid_bins[5]
