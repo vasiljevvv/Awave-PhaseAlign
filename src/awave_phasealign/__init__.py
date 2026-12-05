@@ -4,7 +4,7 @@ from .optimizer import AlignmentResult, optimize_alignment
 from .signal_protocol import (
     CaptureAnalysis, ClockEstimate, ComplexFrequencyResponse, MarkerDetection, ProtocolConfig, ProtocolSignal, QualityReport,
     SweepDeconvolution, assess_capture_quality, build_inverse_sweep, build_protocol, deconvolve_log_sweep,
-    analyze_capture, compute_complex_frf, detect_two_markers, estimate_clock_drift, estimate_sweep_start_sample, resample_to_playback_clock,
+    analyze_capture, compute_complex_frf, compute_complex_frf_from_sweep, detect_two_markers, estimate_clock_drift, estimate_sweep_start_sample, resample_to_playback_clock,
 )
 from .workflow import MeasurementState, MeasurementWorkflow
 from .quality import (
@@ -17,7 +17,7 @@ __all__ = [
     "identify_two_input_fir", "optimize_alignment",
     "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
-    "analyze_capture", "compute_complex_frf", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock",
+    "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock",
     "MeasurementState", "MeasurementWorkflow", "MeasurementSeries", "RepeatabilityReport", "SweepSnrReport",
     "assess_broadband_sweep_snr", "assess_repeatability",
 ]
