@@ -14,12 +14,14 @@ from .global_optimizer import (
 )
 from .session import MeasurementSession
 from .workflow import MeasurementState
+from .crossover_config import EmitterCrossover, validate_system_crossovers
 
 
 def optimize_measured_system(
     sessions: Sequence[MeasurementSession],
     *,
     active_masks: np.ndarray,
+    crossovers: Sequence[EmitterCrossover],
     delay_candidates_ms: np.ndarray,
     allow_polarity_inversion: bool = True,
     max_iterations: int = 20,
@@ -31,6 +33,11 @@ def optimize_measured_system(
     required repeat series and passed actual repeatability assessment, which
     places it in RECOMMENDATION state.
 
+    crossovers is a mandatory explicit record of each emitter's current A10D
+    digital HPF/LPF settings. The records are validated in physical channel
+    order. active_masks remain project-supplied; no unverified filter response
+    model is used to infer them.
+
     active_masks is a user/project-derived boolean array [7, frequency_bins]
     describing selected crossover passbands. It is intersected with bins valid
     in every accepted repeat for that emitter. No passband is guessed.
@@ -41,6 +48,7 @@ def optimize_measured_system(
     """
     if not isinstance(sessions, Sequence) or isinstance(sessions, (str, bytes)):
         raise TypeError("sessions must be a sequence of seven MeasurementSession objects")
+    validated_crossovers = validate_system_crossovers(crossovers)
     if len(sessions) != 7:
         raise ValueError("exactly seven sessions are required in A10D physical output order")
     if any(not isinstance(session, MeasurementSession) for session in sessions):
@@ -58,6 +66,8 @@ def optimize_measured_system(
             "all seven sessions must declare the same non-empty system_context_fingerprint"
         )
     actual_groups = tuple(session.channel_group for session in sessions)
+    if tuple(item.channel_group for item in validated_crossovers) != actual_groups:
+        raise ValueError("crossover records do not match the physical channel groups of the sessions")
     if actual_groups != A10D_EMITTER_CHANNEL_GROUPS:
         raise ValueError(
             "sessions must be bound to A10D output groups in exact order: "
