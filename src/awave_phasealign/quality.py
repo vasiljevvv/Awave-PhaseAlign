@@ -95,9 +95,16 @@ def assess_repeatability(
         raise ValueError("repeated FRFs have no common valid bins in the requested band")
 
     magnitude_db = 20.0 * np.log10(np.maximum(np.abs(transfer), 1e-15))
-    mean_magnitude_db = np.mean(magnitude_db, axis=0)
-    relative_floor = float(np.max(mean_magnitude_db[common_valid])) + min_relative_magnitude_db
-    common_valid &= mean_magnitude_db >= relative_floor
+    # A bin is phase-usable only when it clears the relative floor in every
+    # repeat. Averaging magnitudes first can hide a transient deep null in one
+    # capture (especially when the series contains many otherwise clean runs).
+    per_repeat_peaks = np.max(
+        np.where(common_valid[None, :], magnitude_db, -np.inf), axis=1
+    )
+    relative_magnitude_db = magnitude_db - per_repeat_peaks[:, None]
+    common_valid &= np.all(
+        relative_magnitude_db >= min_relative_magnitude_db, axis=0
+    )
     if np.count_nonzero(common_valid) < 3:
         raise ValueError("fewer than three usable FRF bins remain after null masking")
 
