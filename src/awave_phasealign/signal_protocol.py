@@ -654,7 +654,12 @@ def deconvolve_log_sweep(
 
 @dataclass(frozen=True)
 class ComplexFrequencyResponse:
-    """Single-measurement complex FRF with phase restored to sweep time zero."""
+    """Single-measurement complex FRF with an explicit phase reference.
+
+    The direct full-sweep estimator uses the first acoustic timing marker as
+    phase origin (time_origin_samples=0). The deconvolution-based helper stores
+    the peak-to-reference correction in time_origin_samples.
+    """
     frequencies_hz: np.ndarray
     transfer: np.ndarray
     magnitude_db: np.ndarray
@@ -931,10 +936,15 @@ def analyze_capture(
 ) -> CaptureAnalysis:
     """Run marker detection, clock correction, sweep deconvolution and FRF.
 
+    The primary complex FRF is calculated from Y/X over the complete captured
+    sweep response, with the playback sweep placed at the fractional sample
+    position inferred from the first acoustic reference marker. The deconvolved
+    IR remains available as a diagnostic product.
+
     Input is a mono microphone capture at the microphone's native sample clock.
     The stereo playback protocol must be the exact signal used for playback.
     A failed preliminary quality gate returns no FRF and no recommendation-ready
-    result. Passing this gate does not imply adequate sweep SNR or low distortion.
+    result. Passing this gate does not imply adequate per-bin SNR or low distortion.
     """
     raw = np.asarray(recording, dtype=np.float64)
     if raw.ndim != 1 or len(raw) == 0 or not np.all(np.isfinite(raw)):
