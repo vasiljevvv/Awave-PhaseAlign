@@ -259,13 +259,16 @@ def estimate_clock_drift(
 
 @dataclass(frozen=True)
 class SweepDeconvolution:
-    """Extracted linear impulse response and its location in the recording."""
+    """Extracted measured IR and the matched reference kernel window."""
     impulse_response: np.ndarray
+    reference_impulse_response: np.ndarray
     ir_start_sample: int
     expected_linear_peak_sample: int
     detected_peak_sample: int
     peak_value: float
     inverse_filter: np.ndarray
+    sweep_start_hz: float
+    sweep_end_hz: float
 
 
 def resample_to_playback_clock(
@@ -430,13 +433,24 @@ def deconvolve_log_sweep(
     ir_start = max(0, detected_peak - pre)
     ir_end = min(len(deconvolved), detected_peak + post)
     impulse = deconvolved[ir_start:ir_end].copy()
+    reference_start = max(0, expected_peak - pre)
+    reference_end = min(len(deconvolved), expected_peak + post)
+    reference_impulse = deconvolved[
+        expected_peak + (reference_start - expected_peak):
+        expected_peak + (reference_end - expected_peak)
+    ].copy()
+    if len(reference_impulse) != len(impulse):
+        raise RuntimeError("measured and reference IR windows have different lengths")
     return SweepDeconvolution(
         impulse_response=impulse,
+        reference_impulse_response=reference_impulse,
         ir_start_sample=ir_start,
         expected_linear_peak_sample=expected_peak,
         detected_peak_sample=detected_peak,
         peak_value=peak_value,
         inverse_filter=inverse,
+        sweep_start_hz=start_hz,
+        sweep_end_hz=end_hz,
     )
 
 
@@ -448,6 +462,7 @@ class ComplexFrequencyResponse:
     magnitude_db: np.ndarray
     phase_deg: np.ndarray
     time_origin_samples: int
+    valid_bins: np.ndarray
 
 
 def compute_complex_frf(
@@ -456,26 +471,28 @@ def compute_complex_frf(
     sample_rate: int,
     fft_length: int | None = None,
     window_alpha: float = 0.10,
+    band_guard_fraction: float = 0.02,
 ) -> ComplexFrequencyResponse:
-    """Calculate a one-sided complex FRF while restoring the IR's absolute time.
+    """Calculate a calibrated one-sided complex FRF from measured/reference IR.
 
-    The extracted IR starts at deconvolution.ir_start_sample in the
-    deconvolution timeline. The zero-delay linear peak is at
-    expected_linear_peak_sample. Their difference is the local IR time origin
-    relative to sweep start. The FFT phase is corrected by exp(-j*w*t_origin),
-    so propagation/electronic delay remains in the complex FRF.
-
-    window_alpha is a Tukey-window fraction: 0 is rectangular, 1 is Hann.
-    No smoothing, microphone calibration, coherence estimate, or room-window
-    selection is performed here.
+    Dividing the measured deconvolution window by the matched direct-path
+    reference-kernel window removes the finite sweep/inverse-filter response.
+    The residual time shift between detected and expected linear peaks is then
+    restored as exp(-j*w*delay), preserving phase relative to sweep start.
+    Bins outside the guarded excitation band are marked invalid (NaN).
     """
     ir = np.asarray(deconvolution.impulse_response, dtype=np.float64)
-    if ir.ndim != 1 or len(ir) < 2 or not np.all(np.isfinite(ir)):
-        raise ValueError("deconvolved impulse response must be finite and one-dimensional")
+    reference_ir = np.asarray(deconvolution.reference_impulse_response, dtype=np.float64)
+    if (ir.ndim != 1 or reference_ir.ndim != 1 or len(ir) < 2
+            or len(reference_ir) != len(ir) or not np.all(np.isfinite(ir))
+            or not np.all(np.isfinite(reference_ir))):
+        raise ValueError("measured and reference IR windows must be finite and have equal length")
     if not isinstance(sample_rate, (int, np.integer)) or sample_rate <= 0:
         raise ValueError("sample_rate must be a positive integer")
     if not np.isfinite(window_alpha) or not (0 <= window_alpha <= 1):
         raise ValueError("window_alpha must be in [0, 1]")
+    if not np.isfinite(band_guard_fraction) or not (0 <= band_guard_fraction < 0.25):
+        raise ValueError("band_guard_fraction must be in [0, 0.25)")
     if fft_length is None:
         fft_length = 1 << (len(ir) - 1).bit_length()
     if not isinstance(fft_length, (int, np.integer)) or fft_length < len(ir):
@@ -487,25 +504,38 @@ def compute_complex_frf(
     else:
         position = np.linspace(0.0, 1.0, n)
         window = np.ones(n, dtype=np.float64)
-        edge = window_alpha / 2.0
-        left = position < edge
-        right = position > (1.0 - edge)
+        left = position < window_alpha / 2.0
+        right = position > (1.0 - window_alpha / 2.0)
         window[left] = 0.5 * (1.0 + np.cos(np.pi * (2.0 * position[left] / window_alpha - 1.0)))
         window[right] = 0.5 * (1.0 + np.cos(np.pi * (2.0 * position[right] / window_alpha - 2.0 / window_alpha + 1.0)))
 
     frequencies = np.fft.rfftfreq(fft_length, d=1.0 / sample_rate)
-    local_origin = int(deconvolution.ir_start_sample - deconvolution.expected_linear_peak_sample)
-    local_spectrum = np.fft.rfft(ir * window, n=fft_length)
-    phase_restore = np.exp(-2j * np.pi * frequencies * local_origin / sample_rate)
-    transfer = local_spectrum * phase_restore
-    magnitude_db = 20.0 * np.log10(np.maximum(np.abs(transfer), 1e-15))
-    phase_deg = np.rad2deg(np.unwrap(np.angle(transfer)))
+    measured_spectrum = np.fft.rfft(ir * window, n=fft_length)
+    reference_spectrum = np.fft.rfft(reference_ir * window, n=fft_length)
+    reference_magnitude = np.abs(reference_spectrum)
+    reference_floor = max(float(np.max(reference_magnitude)) * 1e-8, 1e-14)
+    valid = (
+        (frequencies >= deconvolution.sweep_start_hz * (1.0 + band_guard_fraction))
+        & (frequencies <= deconvolution.sweep_end_hz * (1.0 - band_guard_fraction))
+        & (reference_magnitude >= reference_floor)
+    )
+    delay_samples = int(deconvolution.detected_peak_sample - deconvolution.expected_linear_peak_sample)
+    transfer = np.full(len(frequencies), np.nan + 1j * np.nan, dtype=np.complex128)
+    transfer[valid] = (
+        measured_spectrum[valid] / reference_spectrum[valid]
+        * np.exp(-2j * np.pi * frequencies[valid] * delay_samples / sample_rate)
+    )
+    magnitude_db = np.full(len(frequencies), np.nan, dtype=np.float64)
+    phase_deg = np.full(len(frequencies), np.nan, dtype=np.float64)
+    magnitude_db[valid] = 20.0 * np.log10(np.maximum(np.abs(transfer[valid]), 1e-15))
+    phase_deg[valid] = np.rad2deg(np.unwrap(np.angle(transfer[valid])))
     return ComplexFrequencyResponse(
         frequencies_hz=frequencies,
         transfer=transfer,
         magnitude_db=magnitude_db,
         phase_deg=phase_deg,
-        time_origin_samples=local_origin,
+        time_origin_samples=delay_samples,
+        valid_bins=valid,
     )
 
 
