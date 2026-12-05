@@ -128,3 +128,15 @@ def test_config_validation_rejects_invalid_bounds_and_probe_counts():
         LevelCalibrationConfig(max_level_dbfs=1).validate()
     with pytest.raises(ValueError):
         LevelCalibrationConfig(target_peak_max_dbfs=1).validate()
+
+
+def test_probe_report_rejects_overrange_digital_peaks_and_rms():
+    with pytest.raises(ValueError, match="peaks"):
+        _report(-12, peak=0.1).validate()
+    with pytest.raises(ValueError, match="RMS"):
+        LevelProbeReport(-12, -3, 0.1, -60, 57, 0, True).validate()
+
+
+def test_probe_report_requires_boolean_stability_flag():
+    with pytest.raises(ValueError, match="stable"):
+        LevelProbeReport(-12, -18, -27, -60, 33, 0, 1).validate()
