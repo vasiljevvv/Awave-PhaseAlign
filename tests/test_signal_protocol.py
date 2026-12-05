@@ -829,6 +829,50 @@ def test_ess_deconvolution_places_quadratic_second_harmonic_before_linear_peak()
 
 
 
+def test_ess_harmonic_report_can_flag_early_linear_arrival_as_harmonic_energy():
+    sample_rate = 48_000
+    start_hz, end_hz = 100.0, 8_000.0
+    sweep_duration = 3.0
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=sweep_duration,
+        sweep_start_hz=start_hz, sweep_end_hz=end_hz,
+    ))
+    start = protocol.sweep_start_sample
+    excitation = protocol.stereo[
+        start:start + protocol.sweep_length_samples, 0
+    ]
+    offset_s = (
+        sweep_duration * np.log(2.0) / np.log(end_hz / start_hz)
+    )
+    # Two strictly linear acoustic paths: a weaker early arrival and a
+    # stronger delayed reflection. The early arrival lands in the H2 window
+    # relative to the strongest (late) impulse, despite zero nonlinearity.
+    early_delay_s = 0.80
+    late_delay_s = early_delay_s + offset_s
+    impulse_response = np.zeros(round((late_delay_s + 0.02) * sample_rate))
+    impulse_response[round(early_delay_s * sample_rate)] = 0.2
+    impulse_response[round(late_delay_s * sample_rate)] = 1.0
+    linear_output = np.convolve(excitation, impulse_response)
+    recording = np.zeros(
+        protocol.stereo.shape[0] + len(impulse_response), dtype=np.float64
+    )
+    recording[start:start + len(linear_output)] = linear_output
+    deconvolution = deconvolve_log_sweep(
+        recording, excitation, sample_rate=sample_rate,
+        start_hz=start_hz, end_hz=end_hz,
+        sweep_start_sample=float(start), ir_pre_s=0.075, ir_post_s=1.5,
+    )
+    report = assess_ess_harmonic_levels(
+        recording, protocol, float(start), deconvolution,
+        max_order=2, window_s=0.008,
+    )
+    h2 = next(item for item in report.harmonics if item.order == 2)
+    assert report.diagnostic_only
+    # This is deliberately not treated as a distortion pass/fail threshold:
+    # a linear multipath response can produce a large pre-peak window level.
+    assert h2.peak_level_db > -25.0
+
+
 def test_ess_harmonic_report_tracks_quadratic_distortion_without_claiming_thd():
     sample_rate = 48_000
     start_hz, end_hz = 100.0, 8_000.0
