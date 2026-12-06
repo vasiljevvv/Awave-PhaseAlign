@@ -131,8 +131,8 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     No DSP routing or settings are changed by this function.
     """
     config.validate()
-    if sweep_channel not in {"left", "right"}:
-        raise ValueError("sweep_channel must be 'left' or 'right'")
+    if sweep_channel not in {"left", "right", "both"}:
+        raise ValueError("sweep_channel must be 'left', 'right' or 'both'")
     sr = config.sample_rate
     marker_n = round(config.marker_duration_s * sr)
     pre_gap_n = round(config.marker_gap_s * sr)
@@ -162,8 +162,9 @@ def build_protocol(config: ProtocolConfig = ProtocolConfig(), *, sweep_channel: 
     stereo = np.zeros((total, 2), dtype=np.float64)
     stereo[marker_1:marker_1 + marker_n, 1] = marker
     stereo[marker_2:marker_2 + marker_n, 1] = marker
-    sweep_idx = 0 if sweep_channel == "left" else 1
-    stereo[sweep_start:sweep_start + sweep_n, sweep_idx] = sweep
+    sweep_indices = (0, 1) if sweep_channel == "both" else ((0,) if sweep_channel == "left" else (1,))
+    for sweep_idx in sweep_indices:
+        stereo[sweep_start:sweep_start + sweep_n, sweep_idx] = sweep
     if not np.all(np.isfinite(stereo)) or np.max(np.abs(stereo)) >= 1.0:
         raise RuntimeError("generated playback signal is invalid or clips")
     return ProtocolSignal(
@@ -1062,7 +1063,7 @@ def analyze_capture(
     raw = np.asarray(recording, dtype=np.float64)
     if raw.ndim != 1 or len(raw) == 0 or not np.all(np.isfinite(raw)):
         raise ValueError("recording must be a non-empty finite mono signal")
-    if protocol.sample_rate <= 0 or protocol.sweep_channel not in {"left", "right"}:
+    if protocol.sample_rate <= 0 or protocol.sweep_channel not in {"left", "right", "both"}:
         raise ValueError("protocol metadata is invalid")
     if capture_sample_rate is None:
         capture_rate = int(protocol.sample_rate)
@@ -1137,11 +1138,16 @@ def analyze_capture(
         corrected_detections[0], protocol, clock_ratio=1.0
     )
     sweep_length = protocol.sweep_length_samples
-    sweep_channel_index = 0 if protocol.sweep_channel == "left" else 1
-    excitation = protocol.stereo[
-        protocol.sweep_start_sample:protocol.sweep_start_sample + sweep_length,
-        sweep_channel_index,
+    sweep_channel_indices = (
+        (0, 1) if protocol.sweep_channel == "both"
+        else ((0,) if protocol.sweep_channel == "left" else (1,))
+    )
+    sweep_window = protocol.stereo[
+        protocol.sweep_start_sample:protocol.sweep_start_sample + sweep_length, :
     ]
+    excitation = sweep_window[:, sweep_channel_indices[0]]
+    if protocol.sweep_channel == "both" and not np.array_equal(sweep_window[:, 0], sweep_window[:, 1]):
+        raise ValueError("a stereo group sweep requires identical synchronized excitation on left and right")
     if len(excitation) != sweep_length or not np.any(excitation):
         raise ValueError("protocol does not contain the complete selected sweep")
     deconvolution = deconvolve_log_sweep(
