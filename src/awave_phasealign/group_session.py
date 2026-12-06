@@ -372,7 +372,7 @@ class GroupMeasurementSession:
                 group_repeat_count=len(self._captures),
                 group_playback_level_dbfs=levels[0],
                 routing_fingerprint=self.routing_fingerprint,
-                status="group_repeatability_rejected_or_inconclusive",
+                status=("group_repeatability_inconclusive" if group_repeatability is None else "group_repeatability_rejected"),
             )
         group_mean = np.asarray(group_repeatability.mean_transfer, dtype=np.complex128)
         group_common = np.asarray(group_repeatability.valid_bins, dtype=bool)
