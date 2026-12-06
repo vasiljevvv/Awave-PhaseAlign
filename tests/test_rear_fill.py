@@ -11,7 +11,7 @@ def test_default_rear_fill_policy_is_conservative_and_excluded_from_front_object
     assert policy.initial_attenuation_db == 15.0
     assert (policy.minimum_attenuation_db, policy.maximum_attenuation_db) == (10.0, 20.0)
     assert policy.front_stage_optimizer_weight == 0.0
-    assert policy.high_frequency_content == "reduced_relative_to_front"
+    assert policy.high_frequency_content == "assess_before_reduction"
     assert policy.requires_driver_seat_listening_check
 
 
