@@ -35,6 +35,7 @@ class RearFillPolicy:
             self.minimum_attenuation_db,
             self.maximum_attenuation_db,
             self.front_stage_optimizer_weight,
+            self.initial_additional_delay_ms,
         )
         if any(isinstance(v, bool) or not isinstance(v, (int, float))
                or not math.isfinite(float(v)) for v in values):
@@ -43,12 +44,14 @@ class RearFillPolicy:
                 <= self.initial_attenuation_db
                 <= self.maximum_attenuation_db):
             raise ValueError("attenuation range must contain the initial setting")
+        if not 0.0 <= self.initial_additional_delay_ms <= 3.0:
+            raise ValueError("rear-fill additional delay must be within 0..3 ms")
         if self.front_stage_optimizer_weight != 0.0:
             raise ValueError("rear fill must not contribute to front-stage optimizer objective")
         if self.high_frequency_content != "assess_before_reduction":
             raise ValueError("rear-fill high-frequency content must be assessed before any reduction")
-        if self.delay_policy != "moderate_after_front_arrival_measurement_required":
-            raise ValueError("rear-fill delay must be based on measured front arrival and listening tests")
+        if self.delay_policy != "shared_non_geometric_rear_fill_offset":
+            raise ValueError("rear-fill delay must use a shared non-geometric offset")
 
 
 DEFAULT_REAR_FILL_POLICY = RearFillPolicy()

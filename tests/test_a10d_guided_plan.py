@@ -729,19 +729,14 @@ def test_rear_pair_stage_rejects_stale_baseline_and_front_changes():
 
 def test_physical_delay_stage_emits_absolute_nonnegative_values_for_all_emitters():
     import numpy as np
-    import pytest
     from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
-    from awave_phasealign.physical_delay import derive_physical_delay_targets
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets
     from awave_phasealign.a10d_guided_plan import build_physical_delay_adjustment_stage
 
     distances = np.array([0.80, 1.40, 1.10, 1.20, 1.50, 1.60, 1.80])
-    current = np.zeros(7)
-    arrivals = distances / 343.0 * 1000.0
-    solution = derive_physical_delay_targets(
-        arrivals, current, distances,
-        participating_emitter_indices=tuple(range(7)),
-        reference_emitter_index=1,
-        geometry_tolerance_ms=0.01,
+    arrivals = np.repeat((distances / 343.0 * 1000.0)[:, None], 3, axis=1)
+    solution = derive_acoustic_delay_targets(
+        arrivals, np.zeros(7), max_relative_uncertainty_ms=0.01,
     )
     state = A10DDSPState(
         tuple((i, A10DEmitterDSPState(0.0, 0, 0)) for i in range(7)),
@@ -760,24 +755,13 @@ def test_physical_delay_stage_emits_absolute_nonnegative_values_for_all_emitters
     assert left > right
 
 
-def test_physical_delay_stage_rejects_partial_emitter_solution():
+def test_physical_delay_calculation_rejects_partial_emitter_measurements():
     import numpy as np
     import pytest
-    from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
-    from awave_phasealign.physical_delay import derive_physical_delay_targets
-    from awave_phasealign.a10d_guided_plan import build_physical_delay_adjustment_stage
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets
 
-    distances = np.array([0.80, 1.40, 1.10, 1.20, 1.50, 1.60, 1.80])
-    arrivals = distances / 343.0 * 1000.0
-    solution = derive_physical_delay_targets(
-        arrivals, np.zeros(7), distances,
-        participating_emitter_indices=(0, 1),
-        reference_emitter_index=1,
-        geometry_tolerance_ms=0.01,
-    )
-    state = A10DDSPState(
-        tuple((i, A10DEmitterDSPState(0.0, 0, 0)) for i in range(7)),
-        user_confirmed=True,
-    )
-    with pytest.raises(ValueError, match="all seven"):
-        build_physical_delay_adjustment_stage(solution, state)
+    with pytest.raises(ValueError, match="shape \(7, N\)"):
+        derive_acoustic_delay_targets(
+            np.zeros((2, 3)), np.zeros(7), max_relative_uncertainty_ms=0.01,
+        )
+
