@@ -250,3 +250,33 @@ def test_restored_guided_workflow_continues_writing_to_same_session_log(tmp_path
     logger.close()
     records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
     assert any(item["event"] == "guided_workflow_restored" for item in records)
+
+
+def test_guided_workflow_log_records_dsp_instructions_and_user_confirmed_values(tmp_path):
+    import json
+    from awave_phasealign.session_logging import SessionLogger
+
+    stage = WorkflowStage(
+        "set-delay-phase", "Set delay and phase",
+        (
+            WorkflowAction("delay", "dsp.output3.delay_ms", "dsp",
+                           "Set output 3 delay to 4.2 ms", 4.2),
+            WorkflowAction("polarity", "dsp.output3.polarity", "dsp",
+                           "Set output 3 polarity to 180 degrees", 180),
+        ),
+    )
+    logger = SessionLogger.start(tmp_path)
+    workflow = GuidedWorkflow((stage,), session_logger=logger)
+    workflow.confirm_current_stage(("delay", "polarity"))
+    logger.close()
+
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    created = next(item for item in records if item["event"] == "guided_workflow_created")
+    action = created["details"]["stages"][0]["actions"][0]
+    assert action["key"] == "dsp.output3.delay_ms"
+    assert action["desired_value"] == 4.2
+    confirmed = next(item for item in records if item["event"] == "workflow_stage_confirmed")
+    assert confirmed["details"]["confirmed_values"] == {
+        "dsp.output3.delay_ms": 4.2,
+        "dsp.output3.polarity": 180,
+    }
