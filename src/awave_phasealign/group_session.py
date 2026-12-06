@@ -64,6 +64,8 @@ class IndividualEmitterEvidence:
     reference_path_fingerprint: str
     playback_level_dbfs: float
     linearity_validation: SessionLinearityValidation
+    repeatability_report: RepeatabilityReport
+    routing_confirmed: bool
 
     def __post_init__(self) -> None:
         if type(self.emitter_index) is not int or not 0 <= self.emitter_index < 7:
