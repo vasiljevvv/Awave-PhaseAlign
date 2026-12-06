@@ -439,6 +439,10 @@ def test_multi_level_linearity_requires_repeatability_at_both_levels_and_accepts
     high = (_frf(), _frf())
     result = session.assess_linearity(
         low, high,
+        low_level_calibration=_level_result(selected=-42.0),
+        high_level_calibration=_level_result(selected=-30.0),
+        low_level_calibration=_level_result(selected=-42.0),
+        high_level_calibration=_level_result(selected=-30.0),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
         context_fingerprint="setup-v1",
         reference_path_fingerprint="right-cdt-v1",
