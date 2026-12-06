@@ -26,7 +26,7 @@ from .summation_context import (
 from .summation_diagnostics import (
     A10D_SUMMATION_GROUPS, ComplexSummationDiagnostic, diagnose_complex_summation,
 )
-from .capture_pipeline import CapturePipelineError, CapturePipelineResult, execute_protocol_capture
+from .capture_pipeline import CapturePipelineError, CapturePipelineResult, execute_group_protocol_capture, execute_protocol_capture
 from .quality import (
     EssHarmonicLevel, EssHarmonicReport, FrequencyBandSnr, FrequencyDependentSnrReport, IrTailReport, MeasurementSeries, RepeatabilityReport, SweepSnrReport,
     assess_broadband_sweep_snr, assess_ess_harmonic_levels, assess_frequency_dependent_snr, assess_ir_tail, assess_repeatability,
@@ -54,7 +54,7 @@ __all__ = [
     "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "GroupCaptureEvidence", "GroupMeasurementResult", "GroupMeasurementSession", "IndividualEmitterEvidence", "LinearityCaptureEvidence", "SessionLinearityValidation", "SessionRepeatabilityResult", "optimize_measured_system",
     "A10D_SUMMATION_GROUPS", "ComplexSummationDiagnostic", "diagnose_complex_summation",
     "SummationMeasurementContext", "frequency_grid_fingerprint", "require_compatible_summation_contexts",
-    "CapturePipelineError", "CapturePipelineResult", "execute_protocol_capture", "MeasurementSeries", "RepeatabilityReport", "SweepSnrReport",
+    "CapturePipelineError", "CapturePipelineResult", "execute_group_protocol_capture", "execute_protocol_capture", "MeasurementSeries", "RepeatabilityReport", "SweepSnrReport",
     "assess_broadband_sweep_snr", "assess_ess_harmonic_levels", "assess_frequency_dependent_snr", "assess_ir_tail", "assess_repeatability", "IrTailReport", "FrequencyBandSnr", "FrequencyDependentSnrReport", "EssHarmonicLevel", "EssHarmonicReport",
     "LevelCalibrationConfig", "LevelCalibrationResult", "LevelProbeReport",
     "calibrate_playback_level", "calibration_is_reusable",
