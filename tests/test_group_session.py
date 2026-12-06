@@ -3,6 +3,7 @@ import pytest
 
 from awave_phasealign.group_session import (
     GroupCaptureEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
+    build_system_summation_report,
 )
 from awave_phasealign.session import MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
@@ -10,6 +11,7 @@ from awave_phasealign.workflow import MeasurementState
 from awave_phasealign.quality import assess_repeatability
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
+from awave_phasealign.summation_diagnostics import A10D_SUMMATION_GROUPS
 
 
 def _context():
@@ -232,3 +234,60 @@ def test_group_session_with_unstable_repeats_does_not_publish_sum_diagnostic():
     result = session.assess()
     assert result.status == "group_repeatability_rejected"
     assert result.diagnostic is None
+
+
+
+def test_system_summation_report_requires_and_assesses_all_five_groups():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    transfers = (
+        0.8 * np.exp(1j * 0.10),
+        0.7 * np.exp(-1j * 0.08),
+        0.6 * np.exp(1j * 0.15),
+        0.55 * np.exp(-1j * 0.12),
+        0.4 * np.exp(1j * 0.20),
+        0.35 * np.exp(-1j * 0.18),
+        0.5 * np.exp(1j * 0.02),
+    )
+    individual = {
+        index: _individual(index, frequency, transfer)
+        for index, transfer in enumerate(transfers)
+    }
+    sessions = {}
+    for group_name, emitter_indices in A10D_SUMMATION_GROUPS:
+        routing = f"{group_name}-route-confirmed"
+        session = GroupMeasurementSession(
+            group_name,
+            individual_evidence={index: individual[index] for index in emitter_indices},
+            individual_context=context,
+            group_context=context,
+            routing_fingerprint=routing,
+            routing_confirmed=True,
+            required_group_repeats=2,
+        )
+        expected = sum(transfers[index] for index in emitter_indices)
+        for _ in range(2):
+            session.add_capture(GroupCaptureEvidence(
+                response=_frf(frequency, expected),
+                context_fingerprint="system-v1",
+                summation_context_fingerprint=context.fingerprint(),
+                reference_path_fingerprint="right-cdt-v1",
+                playback_level_dbfs=-36.0,
+                active_emitter_indices=emitter_indices,
+                sweep_channel=session.expected_sweep_channel,
+                routing_fingerprint=routing,
+            ))
+        sessions[group_name] = session
+
+    report = build_system_summation_report(sessions)
+    assert report.complete
+    assert report.system_context_fingerprint == "system-v1"
+    assert report.summation_context_fingerprint == context.fingerprint()
+    assert len(report.group_results) == 5
+    assert report.diagnostics_available == 5
+    assert report.inconclusive_or_rejected_groups == ()
+
+
+def test_system_summation_report_rejects_missing_group_measurement():
+    with pytest.raises(ValueError, match="all five"):
+        build_system_summation_report({})
