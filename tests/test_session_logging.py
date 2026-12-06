@@ -153,3 +153,26 @@ def test_context_manager_closes_stream_if_exception_logging_fails(tmp_path, monk
         with logger:
             raise RuntimeError("original application error")
     assert stream.closed
+
+
+def test_session_logger_closes_partial_file_if_startup_header_cannot_be_synced(tmp_path, monkeypatch):
+    from pathlib import Path
+    import awave_phasealign.session_logging as logging_module
+
+    opened = []
+    original_open = Path.open
+
+    def tracking_open(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        opened.append(stream)
+        return stream
+
+    def fail_sync(_fd):
+        raise OSError("sync failed")
+
+    monkeypatch.setattr(Path, "open", tracking_open)
+    monkeypatch.setattr(logging_module.os, "fsync", fail_sync)
+    with pytest.raises(OSError, match="sync failed"):
+        SessionLogger.start(tmp_path)
+    assert len(opened) == 1
+    assert opened[0].closed
