@@ -283,6 +283,8 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
     assert report.complete
     assert report.system_context_fingerprint == "system-v1"
     assert report.summation_context_fingerprint == context.fingerprint()
+    assert report.individual_emitter_count == 7
+    assert tuple(item.emitter_index for item in report.individual_evidence) == tuple(range(7))
     assert len(report.group_results) == 5
     assert report.diagnostics_available == 5
     assert report.inconclusive_or_rejected_groups == ()
