@@ -1741,3 +1741,52 @@ def test_timing_uncertainty_rejects_invalid_inputs(
         timing_uncertainty_phase_degrees(
             frequency, uncertainty_samples, sample_rate
         )
+
+
+
+def test_marker_timing_repeatability_under_independent_capture_noise():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = protocol.stereo[
+        protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    first_position, second_position = 2_500, 8_500
+    marker_rms = float(np.sqrt(np.mean(marker * marker)))
+    noise_std = marker_rms * 0.10
+    positions = []
+    peaks = []
+    for seed in range(12):
+        recording = np.zeros(13_000, dtype=np.float64)
+        recording[first_position:first_position + len(marker)] += marker
+        recording[second_position:second_position + len(marker)] += marker
+        recording += np.random.default_rng(seed).normal(0.0, noise_std, len(recording))
+        detected = detect_two_markers(
+            recording,
+            marker,
+            expected_separation_samples=second_position - first_position,
+            expected_first_marker_sample=first_position,
+            first_marker_search_radius_samples=500,
+        )
+        positions.append(detected[0].sample_position)
+        peaks.extend((detected[0].normalized_peak, detected[1].normalized_peak))
+
+    # Synthetic repeatability only: this does not establish a hardware accuracy
+    # specification or a universal noise threshold for in-car measurements.
+    assert max(abs(position - first_position) for position in positions) < 0.25
+    assert min(peaks) > 0.20
+    assert np.std(positions, ddof=1) < 0.10
+
+
+def test_marker_detector_rejects_noise_without_a_reference_marker():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = protocol.stereo[
+        protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    recording = np.random.default_rng(2026).normal(0.0, 0.1, 20_000)
+    with pytest.raises(ValueError, match="first marker not detected reliably"):
+        detect_two_markers(
+            recording,
+            marker,
+            expected_separation_samples=8_000,
+            expected_first_marker_sample=5_000,
+            first_marker_search_radius_samples=1_000,
+        )
