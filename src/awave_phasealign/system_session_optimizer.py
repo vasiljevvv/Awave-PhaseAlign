@@ -144,7 +144,7 @@ def optimize_measured_system(
         raise ValueError("measurement sessions must share a frequency grid with at least three bins")
     if frequency_grid_fingerprint(first_grid) != first_context.frequency_grid_fingerprint:
         raise ValueError("session frequency grid does not match shared summation context")
-    for index, session in enumerate(sessions[1:], start=1):
+    for index, session in enumerate(sessions):
         for repeat_index, response in enumerate(session.responses):
             grid = np.asarray(response.frequencies_hz, dtype=np.float64)
             if (grid.shape != first_grid.shape

@@ -212,6 +212,23 @@ def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
         )
 
 
+def test_system_optimizer_rejects_frequency_grid_mismatch_between_repeats_of_same_emitter():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    shifted_grid = np.linspace(100.1, 1000.1, 32)
+    original = sessions[0].responses[1]
+    sessions[0]._series.responses[1] = replace(
+        original, frequencies_hz=shifted_grid,
+    )
+
+    with pytest.raises(
+        ValueError, match="session 0 repeat 1 uses an incompatible frequency grid"
+    ):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
 def test_system_optimizer_rejects_sessions_with_different_shared_system_contexts():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
