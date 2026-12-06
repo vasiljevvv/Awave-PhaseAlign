@@ -51,6 +51,7 @@ class SystemAlignmentResult:
     optimization_method: str
     acoustic_crossover_fingerprint: str | None = None
     crossover_diagnostics: tuple[CrossoverTrendDiagnostic, ...] = ()
+    alignment_scope: str = "all_emitters"
 
 
 def optimize_system_alignment(
@@ -63,6 +64,7 @@ def optimize_system_alignment(
     allow_polarity_inversion: bool = True,
     max_iterations: int = 20,
     convergence_tolerance: float = 1e-10,
+    alignment_scope: str = "all_emitters",
 ) -> SystemAlignmentResult:
     """Jointly optimize all six speakers and the linked subwoofer group.
 
@@ -112,6 +114,8 @@ def optimize_system_alignment(
         raise ValueError("max_iterations must be a positive integer")
     if not isinstance(allow_polarity_inversion, bool):
         raise ValueError("allow_polarity_inversion must be bool")
+    if alignment_scope not in {"all_emitters", "front_stage"}:
+        raise ValueError("alignment_scope must be all_emitters or front_stage")
     if (isinstance(convergence_tolerance, bool)
             or not isinstance(convergence_tolerance, (int, float))
             or not math.isfinite(float(convergence_tolerance))
@@ -145,7 +149,11 @@ def optimize_system_alignment(
         coh_input = np.zeros(h_input.shape, dtype=np.float64)
         coh_input[masks_input] = active_coherence
 
-    active_response = masks_input & (np.abs(h_input) > np.finfo(float).tiny)
+    included_emitters = np.ones(7, dtype=bool)
+    if alignment_scope == "front_stage":
+        included_emitters[[4, 5]] = False
+    objective_masks = masks_input & included_emitters[:, None]
+    active_response = objective_masks & (np.abs(h_input) > np.finfo(float).tiny)
     active_response &= coh_input > 0
     h = np.where(active_response, h_input, 0.0 + 0.0j)
     magnitudes = np.abs(h)
@@ -371,4 +379,5 @@ def optimize_system_alignment(
         phase_model_verified=False,
         coherence_was_supplied=coherence is not None,
         optimization_method="coordinate_descent_local_candidate",
+        alignment_scope=alignment_scope,
     )
