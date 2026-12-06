@@ -110,6 +110,16 @@ def _accepted_session(
     assert session.state is MeasurementState.RECOMMENDATION
     linearity = session.assess_linearity(
         tuple(session.responses[:2]), tuple(session.responses[:2]),
+        low_level_calibration=LevelCalibrationResult(
+            accepted=True, selected_level_dbfs=-42.0,
+            reports=(replace(probe, playback_level_dbfs=-42.0),),
+            reasons=(), context_fingerprint=f"emitter-route-{speaker_id}",
+        ),
+        high_level_calibration=LevelCalibrationResult(
+            accepted=True, selected_level_dbfs=-30.0,
+            reports=(replace(probe, playback_level_dbfs=-30.0),),
+            reasons=(), context_fingerprint=f"emitter-route-{speaker_id}",
+        ),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
         context_fingerprint=f"emitter-route-{speaker_id}",
         reference_path_fingerprint=shared_context.reference_path_fingerprint,
