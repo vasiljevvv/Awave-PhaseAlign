@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from awave_phasealign.group_session import (
-    GroupCaptureEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
+    GroupCaptureEvidence, GroupLevelCalibrationEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
     build_system_summation_report,
 )
 from awave_phasealign.session import MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
@@ -40,6 +40,23 @@ def _frf(frequency, transfer):
         valid_bins=np.ones(len(frequency), dtype=bool),
     )
 
+
+
+def _group_calibration(context, active, channel, routing, level=-36.0):
+    calibration = LevelCalibrationResult(
+        accepted=True, selected_level_dbfs=level,
+        reports=(LevelProbeReport(
+            playback_level_dbfs=level, captured_peak_dbfs=-18.0,
+            signal_rms_dbfs=-24.0, noise_rms_dbfs=-60.0,
+            snr_db=36.0, clipping_fraction=0.0, stable=True,
+        ),), reasons=(), context_fingerprint="system-v1",
+    )
+    return GroupLevelCalibrationEvidence(
+        calibration=calibration, context_fingerprint="system-v1",
+        summation_context_fingerprint=context.fingerprint(),
+        active_emitter_indices=active, sweep_channel=channel,
+        routing_fingerprint=routing,
+    )
 
 def _individual(index, frequency, transfer):
     validation = SessionLinearityValidation(
@@ -96,6 +113,7 @@ def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
             active_emitter_indices=(0, 1),
             sweep_channel="both",
             routing_fingerprint="cdt-left-right-confirmed",
+            level_calibration=_group_calibration(context, (0, 1), "both", "cdt-left-right-confirmed"),
         ))
     result = session.assess()
     assert result.status == "diagnostic_available"
@@ -126,6 +144,7 @@ def test_group_session_rejects_wrong_active_emitters_or_sweep_route():
         active_emitter_indices=(0, 2),
         sweep_channel="left",
         routing_fingerprint="cdt-confirmed",
+        level_calibration=_group_calibration(context, (0, 2), "left", "cdt-confirmed"),
     )
     with pytest.raises(ValueError, match="active emitter set"):
         session.add_capture(bad)
@@ -154,6 +173,7 @@ def test_group_session_rejects_group_level_outside_any_emitter_linearity_range()
             active_emitter_indices=(0, 1),
             sweep_channel="both",
             routing_fingerprint="cdt-confirmed",
+            level_calibration=_group_calibration(context, (0, 1), "both", "cdt-confirmed", -24.0),
         ))
 
 
@@ -230,6 +250,7 @@ def test_group_session_with_unstable_repeats_does_not_publish_sum_diagnostic():
             active_emitter_indices=(0, 1),
             sweep_channel="both",
             routing_fingerprint="cdt-confirmed",
+            level_calibration=_group_calibration(context, (0, 1), "both", "cdt-confirmed"),
         ))
     result = session.assess()
     assert result.status == "group_repeatability_rejected"
@@ -276,6 +297,7 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
                 active_emitter_indices=emitter_indices,
                 sweep_channel=session.expected_sweep_channel,
                 routing_fingerprint=routing,
+                level_calibration=_group_calibration(context, emitter_indices, session.expected_sweep_channel, routing),
             ))
         sessions[group_name] = session
 
