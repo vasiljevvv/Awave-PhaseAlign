@@ -1,0 +1,123 @@
+import pytest
+
+from awave_phasealign.guided_workflow import (
+    DSPConfigurationSnapshot,
+    GuidedWorkflow,
+    WorkflowAction,
+    WorkflowStage,
+)
+
+
+def _stages():
+    return (
+        WorkflowStage(
+            "routing",
+            "DSP routing",
+            (
+                WorkflowAction(
+                    "route-cdt-r", "routing.output_2", "routing",
+                    "Connect DSP output 2 to the right CDT input", "right",
+                ),
+                WorkflowAction(
+                    "mute-others", "routing.unused_outputs", "routing",
+                    "Mute all emitters except the right CDT reference", True,
+                ),
+            ),
+        ),
+        WorkflowStage(
+            "alignment",
+            "Manual DSP alignment",
+            (
+                WorkflowAction(
+                    "set-delay", "dsp.output_2.delay_ms", "dsp",
+                    "Set output 2 delay to 0 ms", 0.0,
+                ),
+                WorkflowAction(
+                    "set-polarity", "dsp.output_2.polarity", "dsp",
+                    "Set output 2 polarity to 0 degrees", 0,
+                ),
+            ),
+        ),
+    )
+
+
+def test_guided_workflow_requires_confirmation_before_advance_or_capture():
+    workflow = GuidedWorkflow(_stages())
+    assert {item.action_id for item in workflow.pending_actions} == {
+        "route-cdt-r", "mute-others"
+    }
+    with pytest.raises(RuntimeError, match="missing"):
+        workflow.confirm_current_stage(("route-cdt-r",))
+    with pytest.raises(RuntimeError, match="explicitly confirmed"):
+        workflow.advance()
+    with pytest.raises(RuntimeError, match="not been user-confirmed"):
+        workflow.require_stage_confirmation("routing")
+
+    workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
+    workflow.require_stage_confirmation("routing")
+    workflow.advance()
+    assert {item.action_id for item in workflow.pending_actions} == {
+        "set-delay", "set-polarity"
+    }
+
+
+def test_guided_workflow_shows_only_differences_from_confirmed_snapshot():
+    snapshot = DSPConfigurationSnapshot((
+        ("routing.output_2", "right"),
+        ("routing.unused_outputs", True),
+    ))
+    workflow = GuidedWorkflow(_stages(), confirmed_snapshot=snapshot)
+    assert workflow.pending_actions == ()
+    # Even when no changes are needed, the user must confirm the stage.
+    workflow.confirm_current_stage(())
+    workflow.advance()
+    assert {item.action_id for item in workflow.pending_actions} == {
+        "set-delay", "set-polarity"
+    }
+
+
+def test_guided_workflow_records_only_user_acknowledgement_not_hardware_readback():
+    workflow = GuidedWorkflow(_stages())
+    workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
+    entry = workflow.journal[0]
+    assert entry.acknowledgement == "user_confirmed"
+    assert entry.changed_keys == ("routing.output_2", "routing.unused_outputs")
+    assert workflow.confirmed_snapshot.as_dict()["routing.output_2"] == "right"
+
+
+def test_guided_workflow_persistence_round_trip_and_resume():
+    stages = _stages()
+    workflow = GuidedWorkflow(stages)
+    workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
+    workflow.advance()
+    restored = GuidedWorkflow.from_dict(stages, workflow.to_dict())
+    assert restored.current_stage.stage_id == "alignment"
+    assert restored.confirmed_snapshot == workflow.confirmed_snapshot
+    assert restored.journal == workflow.journal
+
+
+def test_guided_workflow_rejects_modified_stage_definitions_or_corrupt_history():
+    stages = _stages()
+    workflow = GuidedWorkflow(stages)
+    payload = workflow.to_dict()
+    payload["stage_ids"] = ["changed", "alignment"]
+    with pytest.raises(ValueError, match="definitions"):
+        GuidedWorkflow.from_dict(stages, payload)
+
+    payload = workflow.to_dict()
+    payload["stage_index"] = 1
+    with pytest.raises(ValueError, match="journal length"):
+        GuidedWorkflow.from_dict(stages, payload)
+
+
+def test_guided_workflow_validates_unique_ids_and_configuration_values():
+    with pytest.raises(ValueError, match="unique"):
+        WorkflowStage(
+            "bad", "Bad stage",
+            (
+                WorkflowAction("same", "a", "dsp", "Set a", 1),
+                WorkflowAction("same", "b", "dsp", "Set b", 2),
+            ),
+        )
+    with pytest.raises(ValueError, match="finite"):
+        DSPConfigurationSnapshot((("delay", float("nan")),))
