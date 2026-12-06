@@ -1,0 +1,124 @@
+from types import SimpleNamespace
+
+import pytest
+
+from awave_phasealign.a10d_guided_plan import (
+    build_dsp_adjustment_stage,
+    build_group_routing_stage,
+    build_individual_routing_stage,
+)
+
+
+def _recommendations(*, optimized=True, phase_model_verified=False):
+    channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    emitters = tuple(
+        SimpleNamespace(
+            channel_group=group,
+            is_reference=(index == 1),
+            optimized=(optimized if index != 1 else False),
+            delay_ms=(0.0 if index == 1 else 4.25 + index),
+            phase_rotation_deg=(0 if index == 1 else index * 6),
+            polarity_inverted=(index % 2 == 0),
+        )
+        for index, group in enumerate(channels)
+    )
+    return SimpleNamespace(
+        emitters=emitters,
+        phase_model_verified=phase_model_verified,
+    )
+
+
+@pytest.mark.parametrize(
+    ("emitter_index", "expected_input", "expected_outputs"),
+    [
+        (0, "left", {1, 2}),
+        (1, "right", {2}),
+        (2, "left", {2, 3}),
+        (3, "left", {2, 4}),
+        (4, "left", {2, 5}),
+        (5, "left", {2, 6}),
+        (6, "left", {2, 7, 8}),
+    ],
+)
+def test_individual_routing_plan_matches_a10d_physical_route(
+    emitter_index, expected_input, expected_outputs
+):
+    stage = build_individual_routing_stage(emitter_index)
+    actions = {action.key: action for action in stage.actions}
+    assert actions["routing.playback_input"].desired_value == expected_input
+    enabled = {
+        channel for channel in range(1, 9)
+        if actions[f"routing.output_{channel}.enabled"].desired_value
+    }
+    assert enabled == expected_outputs
+    assert actions["routing.reference_marker"].desired_value == "right_input_to_output_2"
+
+
+@pytest.mark.parametrize(
+    ("group_name", "expected_input", "expected_outputs"),
+    [
+        ("cdt_stereo", "both", {1, 2}),
+        ("front_midbass_stereo", "left", {2, 3, 4}),
+        ("rear_midbass_stereo", "left", {2, 5, 6}),
+        ("subwoofer_plus_front_midbass", "left", {2, 3, 4, 7, 8}),
+        ("front_midbass_plus_cdt", "both", {1, 2, 3, 4}),
+    ],
+)
+def test_group_routing_plan_matches_summation_group_contract(
+    group_name, expected_input, expected_outputs
+):
+    stage = build_group_routing_stage(group_name)
+    actions = {action.key: action for action in stage.actions}
+    assert actions["routing.playback_input"].desired_value == expected_input
+    enabled = {
+        channel for channel in range(1, 9)
+        if actions[f"routing.output_{channel}.enabled"].desired_value
+    }
+    assert enabled == expected_outputs
+    assert actions["routing.reference_marker"].desired_value == "right_input_to_output_2"
+
+
+def test_routing_plan_rejects_unknown_emitter_or_group():
+    with pytest.raises(ValueError):
+        build_individual_routing_stage(7)
+    with pytest.raises(ValueError):
+        build_group_routing_stage("all_speakers_at_once")
+
+
+def test_dsp_plan_maps_delay_polarity_and_rotation_to_each_physical_output():
+    stage = build_dsp_adjustment_stage(_recommendations())
+    actions = {action.key: action for action in stage.actions}
+    assert "dsp.output_2.delay_ms" not in actions
+    assert "dsp.output_2.phase_rotation_deg" not in actions
+    assert actions["dsp.output_1.delay_ms"].desired_value == 4.25
+    assert actions["dsp.output_1.polarity_deg"].desired_value == 180
+    assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 0
+    assert actions["dsp.output_7.delay_ms"].desired_value == 10.25
+    assert actions["dsp.output_8.delay_ms"].desired_value == 10.25
+    assert actions["dsp.output_7.phase_rotation_deg"].desired_value == 36
+    assert actions["dsp.phase_model_acknowledgement"].category == "warning"
+
+
+def test_dsp_plan_rejects_unoptimized_emitter_and_illegal_a10d_values():
+    with pytest.raises(ValueError, match="valid alignment candidate"):
+        build_dsp_adjustment_stage(_recommendations(optimized=False))
+
+    invalid = _recommendations()
+    bad = list(invalid.emitters)
+    bad[0] = SimpleNamespace(
+        channel_group=(1,), is_reference=False, optimized=True,
+        delay_ms=15.1, phase_rotation_deg=0, polarity_inverted=False,
+    )
+    invalid.emitters = tuple(bad)
+    with pytest.raises(ValueError, match="delay"):
+        build_dsp_adjustment_stage(invalid)
+
+    invalid = _recommendations()
+    bad = list(invalid.emitters)
+    bad[0] = SimpleNamespace(
+        channel_group=(1,), is_reference=False, optimized=True,
+        delay_ms=1.0, phase_rotation_deg=13, polarity_inverted=False,
+    )
+    invalid.emitters = tuple(bad)
+    with pytest.raises(ValueError, match="Phase Rotation"):
+        build_dsp_adjustment_stage(invalid)
