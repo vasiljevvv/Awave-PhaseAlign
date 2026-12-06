@@ -217,6 +217,15 @@ class GuidedWorkflow:
             raise ValueError("stage_id must be a non-empty string")
         if not any(entry.stage_id == stage_id for entry in self._journal):
             raise RuntimeError(f"required stage has not been user-confirmed: {stage_id}")
+        stage = next(stage for stage in self._stages if stage.stage_id == stage_id)
+        current_values = self._snapshot.as_dict()
+        if any(
+            current_values.get(action.key, object()) != action.desired_value
+            for action in stage.actions
+        ):
+            raise RuntimeError(
+                f"confirmed stage configuration has since changed: {stage_id}"
+            )
 
     def to_dict(self) -> dict:
         return {
