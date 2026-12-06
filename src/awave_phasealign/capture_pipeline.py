@@ -79,10 +79,11 @@ def execute_protocol_capture(
     output_format.validate(max_channels=output_device.max_output_channels, allow_integer=False)
     if protocol.sweep_channel not in {"left", "right", "both"}:
         raise ValueError("protocol sweep_channel must be left, right or both")
-    if commit_to_session and session.summation_context is not None:
+    if session.summation_context is not None:
         if session.sweep_channel is None or session.routing_fingerprint is None:
-            raise ValueError("summation capture requires a session-bound confirmed emitter excitation route")
-        if protocol.sweep_channel != session.sweep_channel:
+            if commit_to_session:
+                raise ValueError("summation capture requires a session-bound confirmed emitter excitation route")
+        elif protocol.sweep_channel != session.sweep_channel:
             raise ValueError("protocol sweep channel differs from the session-bound emitter excitation route")
     if not isinstance(commit_to_session, bool):
         raise TypeError("commit_to_session must be boolean")
