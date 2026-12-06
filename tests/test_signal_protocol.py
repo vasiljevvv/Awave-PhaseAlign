@@ -95,6 +95,35 @@ def test_marker_detector_ignores_fft_roundoff_in_silent_windows():
     assert abs(detected[1].sample_position - second_position) < 0.02
 
 
+def test_marker_detector_recovers_fractional_absolute_arrival_after_delayed_reference_path():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker_path = np.zeros(256, dtype=np.float64)
+    marker_path[120] = 0.8
+    playback = np.convolve(protocol.stereo[:, 1], marker_path)
+    playback = np.pad(playback, (500, 1200))
+    capture_offset = 0.375
+    recording = _sample_fractional_positions(
+        playback,
+        np.arange(len(playback), dtype=np.float64) - capture_offset,
+    )
+    detected = detect_two_markers(
+        recording,
+        protocol.stereo[
+            protocol.marker_1_sample:
+            protocol.marker_1_sample + protocol.marker_length_samples, 1
+        ],
+        expected_separation_samples=protocol.marker_separation_samples,
+        expected_first_marker_sample=protocol.marker_1_sample,
+        first_marker_search_radius_samples=2_000,
+        max_separation_error_ppm=100,
+    )
+    expected_first = 500 + protocol.marker_1_sample + 120 + capture_offset
+    assert abs(detected[0].sample_position - expected_first) < 0.05
+    assert abs(detected[1].sample_position - (
+        expected_first + protocol.marker_separation_samples
+    )) < 0.05
+
+
 def test_marker_detection_and_clock_drift_estimation():
     p, marker, capture = _fixture_capture()
     markers = detect_two_markers(
