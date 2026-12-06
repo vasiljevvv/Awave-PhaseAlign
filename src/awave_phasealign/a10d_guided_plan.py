@@ -227,7 +227,7 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
             "dsp-phase-model-warning",
             "dsp.phase_model_acknowledgement",
             "warning",
-            "ВНИМАНИЕ: модель Phase Rotation пока не подтверждена измерениями на реальном Awave A10D. Внесите значения вручную только как проверяемую рекомендацию; после настройки обязательны повторные измерения",
+            "ВНИМАНИЕ: модель Phase Rotation пока не подтверждена измерениями на реальном Awave A10D. Оптимизатор использует локальный поиск и не гарантирует глобальный оптимум. Внесите значения вручную только как проверяемую рекомендацию; после настройки обязательны повторные измерения",
             "provisional_model_acknowledged",
         ))
     return WorkflowStage(
