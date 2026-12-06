@@ -273,7 +273,7 @@ def test_end_to_end_fractional_phase_origin_survives_reference_marker_and_multip
         sweep_start_hz=80.0, sweep_end_hz=18_000.0, marker_gap_s=0.1,
     )
     protocol = build_protocol(config)
-    taps = np.arange(512, dtype=np.float64)
+    taps = np.arange(1024, dtype=np.float64)
 
     def fractional_path(delay, amplitude=1.0):
         distance = taps - delay
