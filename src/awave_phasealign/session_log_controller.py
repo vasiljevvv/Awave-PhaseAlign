@@ -82,7 +82,11 @@ class SessionLogController:
         self._last_error = None
         self._selection_cancelled = False
         self._stopped = False
-        selected = choose_directory()
+        try:
+            selected = choose_directory()
+        except BaseException as exc:
+            self._last_error = f"{type(exc).__name__}: {exc}"
+            raise
         if selected is None or (isinstance(selected, str) and not selected.strip()):
             self._selection_cancelled = True
             return None
