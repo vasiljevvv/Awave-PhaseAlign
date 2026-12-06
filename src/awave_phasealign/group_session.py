@@ -315,6 +315,11 @@ class GroupMeasurementSession:
         return self._group_context
 
     @property
+    def individual_evidence(self) -> Mapping[int, IndividualEmitterEvidence]:
+        """Read-only-by-copy snapshot of the verified individual evidence used by this group."""
+        return dict(self._individual)
+
+    @property
     def system_context_fingerprint(self) -> str:
         return self._group_context.system_context_fingerprint
 
@@ -418,3 +423,112 @@ class GroupMeasurementSession:
             group_playback_level_dbfs=levels[0],
             routing_fingerprint=self.routing_fingerprint,
         )
+
+
+
+@dataclass(frozen=True)
+class SystemSummationReport:
+    """One report covering every defined A10D stereo-pair/crossover summation group."""
+
+    system_context_fingerprint: str
+    summation_context_fingerprint: str
+    group_results: tuple[GroupMeasurementResult, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.system_context_fingerprint, str) or not self.system_context_fingerprint.strip():
+            raise ValueError("system report requires a non-empty system context fingerprint")
+        if not isinstance(self.summation_context_fingerprint, str) or not self.summation_context_fingerprint.strip():
+            raise ValueError("system report requires a non-empty summation context fingerprint")
+        expected = tuple(name for name, _ in A10D_SUMMATION_GROUPS)
+        if not isinstance(self.group_results, tuple) or tuple(item.group_name for item in self.group_results) != expected:
+            raise ValueError("system report must contain every A10D summation group exactly once in canonical order")
+
+    @property
+    def complete(self) -> bool:
+        """All five group measurements were acquired and assessed; diagnostics may still be inconclusive."""
+        return len(self.group_results) == len(A10D_SUMMATION_GROUPS)
+
+    @property
+    def diagnostics_available(self) -> int:
+        return sum(item.diagnostic is not None for item in self.group_results)
+
+    @property
+    def inconclusive_or_rejected_groups(self) -> tuple[str, ...]:
+        return tuple(item.group_name for item in self.group_results if item.diagnostic is None)
+
+
+def _same_individual_evidence(
+    first: IndividualEmitterEvidence,
+    second: IndividualEmitterEvidence,
+) -> bool:
+    if (
+        first.emitter_index != second.emitter_index
+        or first.context_fingerprint != second.context_fingerprint
+        or first.system_context_fingerprint != second.system_context_fingerprint
+        or first.summation_context_fingerprint != second.summation_context_fingerprint
+        or first.reference_path_fingerprint != second.reference_path_fingerprint
+        or first.playback_level_dbfs != second.playback_level_dbfs
+        or len(first.responses) != len(second.responses)
+    ):
+        return False
+    for left, right in zip(first.responses, second.responses):
+        if (
+            not np.array_equal(left.frequencies_hz, right.frequencies_hz)
+            or not np.array_equal(left.transfer, right.transfer)
+            or not np.array_equal(left.valid_bins, right.valid_bins)
+            or left.time_origin_samples != right.time_origin_samples
+        ):
+            return False
+    return (
+        np.array_equal(first.repeatability_report.mean_transfer, second.repeatability_report.mean_transfer)
+        and np.array_equal(first.repeatability_report.valid_bins, second.repeatability_report.valid_bins)
+        and np.array_equal(first.repeatability_report.frequencies_hz, second.repeatability_report.frequencies_hz)
+    )
+
+
+def build_system_summation_report(
+    group_sessions: Mapping[str, GroupMeasurementSession],
+) -> SystemSummationReport:
+    """Assess all five required group sessions using one consistent set of seven individual FRFs.
+
+    This is a completeness/aggregation operation, not a pass/fail judgement on
+    the acoustic result. Individual group diagnostics retain their own status.
+    """
+    if not isinstance(group_sessions, Mapping):
+        raise TypeError("group_sessions must be a mapping keyed by canonical A10D group name")
+    expected_names = tuple(name for name, _ in A10D_SUMMATION_GROUPS)
+    if set(group_sessions) != set(expected_names):
+        raise ValueError("system report requires all five A10D summation groups and no extras")
+    ordered_sessions = []
+    for name in expected_names:
+        session = group_sessions[name]
+        if not isinstance(session, GroupMeasurementSession) or session.group_name != name:
+            raise TypeError("group session mapping keys must match each session's canonical group name")
+        if session.remaining_repeats != 0:
+            raise RuntimeError(f"group session {name} has incomplete repeated captures")
+        ordered_sessions.append(session)
+
+    reference = ordered_sessions[0]
+    system_fingerprint = reference.system_context_fingerprint
+    summation_fingerprint = reference.summation_context.fingerprint()
+    canonical_individual: dict[int, IndividualEmitterEvidence] = {}
+    for session in ordered_sessions:
+        require_compatible_summation_contexts(reference.summation_context, session.summation_context)
+        if session.system_context_fingerprint != system_fingerprint:
+            raise ValueError("group sessions belong to different system contexts")
+        if session.summation_context.fingerprint() != summation_fingerprint:
+            raise ValueError("group sessions use different summation contexts")
+        for index, evidence in session.individual_evidence.items():
+            previous = canonical_individual.get(index)
+            if previous is not None and not _same_individual_evidence(previous, evidence):
+                raise ValueError(f"group sessions use inconsistent individual evidence for emitter {index}")
+            canonical_individual[index] = evidence
+
+    if set(canonical_individual) != set(range(7)):
+        raise ValueError("the complete system report requires verified evidence for all seven physical emitters")
+    results = tuple(session.assess() for session in ordered_sessions)
+    return SystemSummationReport(
+        system_context_fingerprint=system_fingerprint,
+        summation_context_fingerprint=summation_fingerprint,
+        group_results=results,
+    )
