@@ -209,7 +209,7 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
                     or not math.isfinite(correction)
                     or not 0.0 <= correction <= 15.0
                     or not math.isclose(correction, common_offset, rel_tol=0.0, abs_tol=1e-9)):
-                raise ValueError("right-CDT reference delay correction must equal the optimizer common offset")
+                raise ValueError("reference delay must equal the optimizer common offset for the right-CDT reference")
             target_delay = baseline.delay_ms + float(common_offset)
             if target_delay > 15.0 + 1e-9:
                 raise ValueError("common delay correction would exceed the A10D 15 ms reference limit")
