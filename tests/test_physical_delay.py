@@ -118,6 +118,7 @@ def test_delay_targets_can_be_assembled_from_seven_matching_measurement_sessions
         sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
     )
     assert result.measurement_count == 3
+    assert result.source_dsp_state_fingerprint == "confirmed-dsp-state-v1"
     assert result.target_delays_ms == pytest.approx((2.0, 1.0, 1.5, 1.4, 0.8, 0.7, 0.0))
 
 

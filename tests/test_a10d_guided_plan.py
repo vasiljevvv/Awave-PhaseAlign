@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -27,9 +28,9 @@ def _baseline(*, user_confirmed=True):
 
 
 
-def _physical_workflow(state):
+def _physical_solution(state):
     delays = tuple(state.as_emitter_dict()[i].delay_ms for i in range(7))
-    solution = PhysicalDelaySolution(
+    return PhysicalDelaySolution(
         target_delays_ms=delays,
         relative_arrival_ms=(0.0,) * 7,
         geometry_residual_ms=None,
@@ -43,11 +44,26 @@ def _physical_workflow(state):
         method="microphone_arrival_median_with_repeatability_bound",
         source_dsp_state_fingerprint=state.fingerprint(),
     )
+
+
+def _physical_workflow(state):
+    solution = _physical_solution(state)
     stage = build_physical_delay_adjustment_stage(solution, state)
     workflow = GuidedWorkflow((stage,))
     workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
     workflow.advance()
     return workflow
+
+@pytest.mark.parametrize("fingerprint", [None, "stale-dsp-state"])
+def test_physical_delay_stage_rejects_missing_or_stale_dsp_state_fingerprint(fingerprint):
+    state = _baseline()
+    solution = replace(
+        _physical_solution(state),
+        source_dsp_state_fingerprint=fingerprint,
+    )
+    with pytest.raises(RuntimeError, match="currently confirmed DSP state"):
+        build_physical_delay_adjustment_stage(solution, state)
+
 
 
 def _recommendations(*, optimized=True, phase_model_verified=False, source_dsp_state_fingerprint=None):
