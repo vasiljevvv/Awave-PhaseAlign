@@ -212,6 +212,7 @@ class GroupCaptureEvidence:
     sweep_channel: str
     routing_fingerprint: str
     level_calibration: GroupLevelCalibrationEvidence
+    capture_context_fingerprint: str
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "response", _snapshot_response(self.response))
@@ -238,7 +239,9 @@ class GroupCaptureEvidence:
             raise TypeError("group capture must retain its accepted level-calibration evidence")
         calibration = self.level_calibration
         if (
-            calibration.context_fingerprint != self.context_fingerprint
+            not isinstance(self.capture_context_fingerprint, str)
+            or not self.capture_context_fingerprint.strip()
+            or calibration.context_fingerprint != self.capture_context_fingerprint
             or calibration.summation_context_fingerprint != self.summation_context_fingerprint
             or calibration.active_emitter_indices != self.active_emitter_indices
             or calibration.sweep_channel != self.sweep_channel
