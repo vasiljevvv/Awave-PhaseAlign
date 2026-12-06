@@ -217,7 +217,8 @@ class GroupCaptureEvidence:
 @dataclass(frozen=True)
 class GroupMeasurementResult:
     group_name: str
-    diagnostic: ComplexSummationDiagnostic
+    diagnostic: ComplexSummationDiagnostic | None
+    group_repeatability_report: RepeatabilityReport | None
     group_repeat_count: int
     group_playback_level_dbfs: float
     routing_fingerprint: str
@@ -356,23 +357,35 @@ class GroupMeasurementSession:
             )
             individual_masks[index] = common
         group_responses = [item.response for item in self._captures]
-        group_common = np.logical_and.reduce([item.valid_bins for item in group_responses])
-        group_mean = np.zeros(len(frequency), dtype=np.complex128)
-        group_mean[group_common] = np.mean(
-            np.stack([item.transfer[group_common] for item in group_responses]), axis=0
-        )
+        try:
+            group_repeatability = assess_repeatability(group_responses)
+        except ValueError:
+            group_repeatability = None
+        levels = [item.playback_level_dbfs for item in self._captures]
+        if any(not np.isclose(level, levels[0], rtol=0.0, atol=1e-6) for level in levels[1:]):
+            raise ValueError("all group repeats must use the same fixed playback level")
+        if group_repeatability is None or not group_repeatability.accepted:
+            return GroupMeasurementResult(
+                group_name=self.group_name,
+                diagnostic=None,
+                group_repeatability_report=group_repeatability,
+                group_repeat_count=len(self._captures),
+                group_playback_level_dbfs=levels[0],
+                routing_fingerprint=self.routing_fingerprint,
+                status="group_repeatability_rejected_or_inconclusive",
+            )
+        group_mean = np.asarray(group_repeatability.mean_transfer, dtype=np.complex128)
+        group_common = np.asarray(group_repeatability.valid_bins, dtype=bool)
         diagnostic = diagnose_complex_summation(
             frequency, individual, individual_masks, group_mean, group_common,
             emitter_indices=self.emitter_indices,
             individual_context=self._individual_context,
             group_context=self._group_context,
         )
-        levels = [item.playback_level_dbfs for item in self._captures]
-        if any(not np.isclose(level, levels[0], rtol=0.0, atol=1e-6) for level in levels[1:]):
-            raise ValueError("all group repeats must use the same fixed playback level")
         return GroupMeasurementResult(
             group_name=self.group_name,
             diagnostic=diagnostic,
+            group_repeatability_report=group_repeatability,
             group_repeat_count=len(self._captures),
             group_playback_level_dbfs=levels[0],
             routing_fingerprint=self.routing_fingerprint,
