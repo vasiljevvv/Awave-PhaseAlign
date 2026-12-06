@@ -41,6 +41,7 @@ def _physical_workflow(state):
         arrival_uncertainty_ms=(0.0,) * 7,
         measurement_count=3,
         method="microphone_arrival_median_with_repeatability_bound",
+        source_dsp_state_fingerprint=state.fingerprint(),
     )
     stage = build_physical_delay_adjustment_stage(solution, state)
     workflow = GuidedWorkflow((stage,))
@@ -759,12 +760,13 @@ def test_physical_delay_stage_emits_absolute_nonnegative_values_for_all_emitters
 
     distances = np.array([0.80, 1.40, 1.10, 1.20, 1.50, 1.60, 1.80])
     arrivals = np.repeat((distances / 343.0 * 1000.0)[:, None], 3, axis=1)
-    solution = derive_acoustic_delay_targets(
-        arrivals, np.zeros(7), max_relative_uncertainty_ms=0.01,
-    )
     state = A10DDSPState(
         tuple((i, A10DEmitterDSPState(0.0, 0, 0)) for i in range(7)),
         user_confirmed=True,
+    )
+    solution = derive_acoustic_delay_targets(
+        arrivals, np.zeros(7), max_relative_uncertainty_ms=0.01,
+        source_dsp_state_fingerprint=state.fingerprint(),
     )
     stage = build_physical_delay_adjustment_stage(solution, state)
     delay_actions = [a for a in stage.actions if a.category == "dsp"]
