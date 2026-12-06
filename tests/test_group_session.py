@@ -42,17 +42,17 @@ def _frf(frequency, transfer):
 
 
 
-def _group_calibration(context, active, channel, routing, level=-36.0):
+def _group_calibration(context, active, channel, routing, level=-36.0, capture_context="system-v1"):
     calibration = LevelCalibrationResult(
         accepted=True, selected_level_dbfs=level,
         reports=(LevelProbeReport(
             playback_level_dbfs=level, captured_peak_dbfs=-18.0,
             signal_rms_dbfs=-24.0, noise_rms_dbfs=-60.0,
             snr_db=36.0, clipping_fraction=0.0, stable=True,
-        ),), reasons=(), context_fingerprint="system-v1",
+        ),), reasons=(), context_fingerprint=capture_context,
     )
     return GroupLevelCalibrationEvidence(
-        calibration=calibration, context_fingerprint="system-v1",
+        calibration=calibration, context_fingerprint=capture_context,
         summation_context_fingerprint=context.fingerprint(),
         active_emitter_indices=active, sweep_channel=channel,
         routing_fingerprint=routing,
@@ -344,3 +344,42 @@ def test_group_capture_rejects_nonfinite_complex_transfer():
             level_calibration=_group_calibration(context, (0, 1), "both", "nan-test-route"),
             capture_context_fingerprint="system-v1",
         )
+
+
+
+def test_group_session_rejects_repeats_from_different_capture_contexts():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    routing = "cdt-context-route"
+    session = GroupMeasurementSession(
+        "cdt_stereo",
+        individual_evidence={
+            0: _individual(0, frequency, 0.8 + 0j),
+            1: _individual(1, frequency, 0.6 + 0j),
+        },
+        individual_context=context,
+        group_context=context,
+        routing_fingerprint=routing,
+        routing_confirmed=True,
+        required_group_repeats=2,
+    )
+
+    def capture(capture_context):
+        return GroupCaptureEvidence(
+            response=_frf(frequency, 1.4 + 0j),
+            context_fingerprint="system-v1",
+            summation_context_fingerprint=context.fingerprint(),
+            reference_path_fingerprint="right-cdt-v1",
+            playback_level_dbfs=-36.0,
+            active_emitter_indices=(0, 1),
+            sweep_channel="both",
+            routing_fingerprint=routing,
+            level_calibration=_group_calibration(
+                context, (0, 1), "both", routing, capture_context=capture_context,
+            ),
+            capture_context_fingerprint=capture_context,
+        )
+
+    session.add_capture(capture("group-capture-context-A"))
+    with pytest.raises(ValueError, match="same calibrated capture context"):
+        session.add_capture(capture("group-capture-context-B"))
