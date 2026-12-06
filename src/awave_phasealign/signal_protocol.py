@@ -73,6 +73,75 @@ class ProtocolSignal:
     marker_start_frequency_hz: float = 3_600.0
     marker_end_frequency_hz: float = 5_000.0
 
+    def __post_init__(self) -> None:
+        samples = np.asarray(self.stereo)
+        if samples.ndim != 2 or samples.shape[1] != 2 or samples.shape[0] == 0:
+            raise ValueError("protocol stereo signal must be a non-empty [frames, 2] array")
+        if samples.dtype != np.float64:
+            samples = np.asarray(samples, dtype=np.float64)
+        if not np.all(np.isfinite(samples)):
+            raise ValueError("protocol stereo signal must contain only finite samples")
+        if float(np.max(np.abs(samples))) >= 1.0:
+            raise ValueError("protocol stereo signal must remain below digital clipping")
+        # A frozen dataclass does not freeze an ndarray. Use immutable bytes as
+        # the backing store so neither the caller nor a playback consumer can
+        # alter the excitation after its timing metadata has been established.
+        immutable = np.frombuffer(samples.tobytes(order="C"), dtype=np.float64)
+        object.__setattr__(self, "stereo", immutable.reshape(samples.shape))
+        self.validate()
+
+    def validate(self) -> None:
+        integer_fields = (
+            self.sample_rate, self.marker_1_sample, self.sweep_start_sample,
+            self.marker_2_sample, self.marker_length_samples,
+            self.marker_post_gap_samples, self.sweep_length_samples,
+        )
+        if any(isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer))
+               for value in integer_fields):
+            raise ValueError("protocol timing metadata must use integer sample counts")
+        if self.sample_rate < 8_000 or self.marker_1_sample < 0:
+            raise ValueError("protocol sample rate or first marker position is invalid")
+        if self.sweep_channel not in {"left", "right", "both"}:
+            raise ValueError("protocol sweep channel is invalid")
+        if self.marker_length_samples < 16 or self.sweep_length_samples < 1:
+            raise ValueError("protocol marker or sweep length is invalid")
+        if self.marker_post_gap_samples < 0:
+            raise ValueError("protocol post-sweep marker gap cannot be negative")
+        marker_1_end = self.marker_1_sample + self.marker_length_samples
+        sweep_end = self.sweep_start_sample + self.sweep_length_samples
+        marker_2_end = self.marker_2_sample + self.marker_length_samples
+        if not (self.marker_1_sample < marker_1_end <= self.sweep_start_sample
+                and sweep_end <= self.marker_2_sample
+                and marker_2_end == len(self.stereo)):
+            raise ValueError("protocol marker/sweep sample positions are inconsistent")
+        if self.marker_2_sample - sweep_end != self.marker_post_gap_samples:
+            raise ValueError("protocol post-sweep gap metadata does not match signal layout")
+        if self.sample_rate <= 0 or not all(np.isfinite(value) for value in (
+            self.sweep_start_frequency_hz, self.sweep_end_frequency_hz,
+            self.marker_start_frequency_hz, self.marker_end_frequency_hz,
+        )):
+            raise ValueError("protocol frequency metadata is invalid")
+        nyquist = self.sample_rate / 2
+        if not (0 < self.sweep_start_frequency_hz < self.sweep_end_frequency_hz < nyquist):
+            raise ValueError("protocol sweep frequency band is invalid")
+        if not (0 < self.marker_start_frequency_hz < self.marker_end_frequency_hz < nyquist):
+            raise ValueError("protocol marker frequency band is invalid")
+        first_marker = self.stereo[self.marker_1_sample:marker_1_end]
+        second_marker = self.stereo[self.marker_2_sample:marker_2_end]
+        if not np.array_equal(first_marker, second_marker):
+            raise ValueError("protocol reference markers must be identical")
+        if np.any(first_marker[:, 0]) or not np.any(first_marker[:, 1]):
+            raise ValueError("protocol reference markers must be present only on the right channel")
+        sweep = self.stereo[self.sweep_start_sample:sweep_end]
+        if self.sweep_channel == "both":
+            if not np.array_equal(sweep[:, 0], sweep[:, 1]):
+                raise ValueError("a stereo group sweep requires identical synchronized excitation on left and right")
+        elif self.sweep_channel == "left":
+            if not np.any(sweep[:, 0]) or np.any(sweep[:, 1]):
+                raise ValueError("left-only sweep channel layout is inconsistent")
+        elif not np.any(sweep[:, 1]) or np.any(sweep[:, 0]):
+            raise ValueError("right-only sweep channel layout is inconsistent")
+
     @property
     def marker_separation_samples(self) -> int:
         return self.marker_2_sample - self.marker_1_sample
@@ -1063,13 +1132,7 @@ def analyze_capture(
     raw = np.asarray(recording, dtype=np.float64)
     if raw.ndim != 1 or len(raw) == 0 or not np.all(np.isfinite(raw)):
         raise ValueError("recording must be a non-empty finite mono signal")
-    if protocol.sample_rate <= 0 or protocol.sweep_channel not in {"left", "right", "both"}:
-        raise ValueError("protocol metadata is invalid")
-    if protocol.sweep_channel == "both":
-        start = protocol.sweep_start_sample
-        end = start + protocol.sweep_length_samples
-        if start < 0 or end > len(protocol.stereo) or not np.array_equal(protocol.stereo[start:end, 0], protocol.stereo[start:end, 1]):
-            raise ValueError("a stereo group sweep requires identical synchronized excitation on left and right")
+    protocol.validate()
     if capture_sample_rate is None:
         capture_rate = int(protocol.sample_rate)
     elif (isinstance(capture_sample_rate, bool)
