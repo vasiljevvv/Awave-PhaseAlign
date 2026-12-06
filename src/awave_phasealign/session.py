@@ -356,7 +356,6 @@ class MeasurementSession:
                     "snr_db": item.snr_db,
                     "clipping_fraction": item.clipping_fraction,
                     "stable": item.stable,
-                    "reasons": item.reasons,
                 } for item in result.reports],
             )
 
