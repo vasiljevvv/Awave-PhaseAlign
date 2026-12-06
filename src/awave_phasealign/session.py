@@ -118,6 +118,8 @@ class MeasurementSession:
         channel_group: tuple[int, ...] | None = None,
         acoustic_crossover: AcousticCrossoverConfig | None = None,
         summation_context: SummationMeasurementContext | None = None,
+        sweep_channel: str | None = None,
+        routing_fingerprint: str | None = None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
@@ -139,11 +141,21 @@ class MeasurementSession:
         if (summation_context is not None and system_context_fingerprint is not None
                 and summation_context.system_context_fingerprint != system_context_fingerprint):
             raise ValueError("summation context system fingerprint does not match system_context_fingerprint")
+        if sweep_channel is not None and sweep_channel not in {"left", "right"}:
+            raise ValueError("individual sweep_channel must be left or right")
+        if routing_fingerprint is not None and (
+            not isinstance(routing_fingerprint, str) or not routing_fingerprint.strip()
+        ):
+            raise ValueError("routing_fingerprint must be a non-empty confirmed route identity")
+        if (sweep_channel is None) != (routing_fingerprint is None):
+            raise ValueError("sweep_channel and routing_fingerprint must be supplied together")
         self._summation_context = summation_context
         self._acoustic_crossover = acoustic_crossover
         self._context_fingerprint = context_fingerprint
         self._system_context_fingerprint = system_context_fingerprint
         self._channel_group = channel_group
+        self._sweep_channel = sweep_channel
+        self._routing_fingerprint = routing_fingerprint
         self._workflow = MeasurementWorkflow(
             speaker_id, required_repeats=required_repeats
         )
@@ -199,6 +211,16 @@ class MeasurementSession:
     def channel_group(self) -> tuple[int, ...] | None:
         """Physical A10D output group measured by this session, if assigned."""
         return self._channel_group
+
+    @property
+    def sweep_channel(self) -> str | None:
+        """Input channel that carried every individual sweep in this session."""
+        return self._sweep_channel
+
+    @property
+    def routing_fingerprint(self) -> str | None:
+        """User-confirmed identity of the physical input-to-emitter route."""
+        return self._routing_fingerprint
 
     @property
     def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
