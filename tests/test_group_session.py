@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from awave_phasealign.group_session import (
-    GroupCaptureEvidence, GroupLevelCalibrationEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
+    EmitterExcitationRoute, GroupCaptureEvidence, GroupLevelCalibrationEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
     build_system_summation_report,
 )
 from awave_phasealign.session import MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
@@ -42,7 +42,18 @@ def _frf(frequency, transfer):
 
 
 
-def _group_calibration(context, active, channel, routing, level=-36.0, capture_context="system-v1"):
+def _routes(active, overrides=None):
+    overrides = overrides or {}
+    return tuple(
+        EmitterExcitationRoute(
+            index, overrides.get(index, "right" if index == 1 else "left"),
+            f"emitter-{index}-route",
+        )
+        for index in active
+    )
+
+
+def _group_calibration(context, active, channel, routing, level=-36.0, capture_context="system-v1", emitter_routes=None):
     calibration = LevelCalibrationResult(
         accepted=True, selected_level_dbfs=level,
         reports=(LevelProbeReport(
@@ -56,6 +67,7 @@ def _group_calibration(context, active, channel, routing, level=-36.0, capture_c
         summation_context_fingerprint=context.fingerprint(),
         active_emitter_indices=active, sweep_channel=channel,
         routing_fingerprint=routing,
+        emitter_routes=emitter_routes or _routes(active),
     )
 
 def _individual(index, frequency, transfer):
@@ -83,6 +95,7 @@ def _individual(index, frequency, transfer):
         linearity_validation=validation,
         repeatability_report=assess_repeatability((response, response)),
         routing_confirmed=True,
+        excitation_route=EmitterExcitationRoute(index, "right" if index == 1 else "left", f"emitter-{index}-route"),
     )
 
 
@@ -225,7 +238,9 @@ def test_individual_evidence_factory_requires_accepted_post_correction_session()
     )
     report = assess_repeatability((response, response))
     session._repeatability_result = SessionRepeatabilityResult(report, True, ())
-    evidence = IndividualEmitterEvidence.from_measurement_session(session)
+    evidence = IndividualEmitterEvidence.from_measurement_session(
+        session, excitation_route=EmitterExcitationRoute(0, "left", "emitter-0-route"),
+    )
     assert evidence.emitter_index == 0
     assert evidence.system_context_fingerprint == "system-v1"
     assert evidence.summation_context_fingerprint == context.fingerprint()
@@ -293,6 +308,8 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
             required_group_repeats=2,
         )
         expected = sum(transfers[index] for index in emitter_indices)
+        route_overrides = {1: "left"} if group_name == "front_midbass_plus_cdt" else None
+        group_routes = _routes(emitter_indices, route_overrides)
         for _ in range(2):
             session.add_capture(GroupCaptureEvidence(
                 response=_frf(frequency, expected),
@@ -303,7 +320,7 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
                 active_emitter_indices=emitter_indices,
                 sweep_channel=session.expected_sweep_channel,
                 routing_fingerprint=routing,
-                level_calibration=_group_calibration(context, emitter_indices, session.expected_sweep_channel, routing),
+                level_calibration=_group_calibration(context, emitter_indices, session.expected_sweep_channel, routing, emitter_routes=group_routes),
                 capture_context_fingerprint="system-v1",
             ))
         sessions[group_name] = session
@@ -315,8 +332,11 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
     assert report.individual_emitter_count == 7
     assert tuple(item.emitter_index for item in report.individual_evidence) == tuple(range(7))
     assert len(report.group_results) == 5
-    assert report.diagnostics_available == 5
-    assert report.inconclusive_or_rejected_groups == ()
+    assert report.diagnostics_available == 4
+    assert report.inconclusive_or_rejected_groups == ("front_midbass_plus_cdt",)
+    blocked = next(item for item in report.group_results if item.group_name == "front_midbass_plus_cdt")
+    assert blocked.status == "emitter_excitation_route_mismatch"
+    assert blocked.route_mismatched_emitters == (1,)
     assert all(len(item.level_calibrations) == 2 for item in report.group_results)
 
 
