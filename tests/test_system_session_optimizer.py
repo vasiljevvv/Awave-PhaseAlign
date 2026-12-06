@@ -671,6 +671,7 @@ def test_system_optimizer_supports_rigid_front_subwoofer_scope_with_confirmed_ds
     assert result.front_block_emitter_indices == (0, 1, 2, 3)
     assert result.subwoofer_emitter_indices == (6,)
     assert result.alignment_scope == "front_subwoofer_rigid"
+    assert result.source_dsp_state_fingerprint == baseline.fingerprint()
     assert result.acoustic_crossover_fingerprint
     assert isinstance(result.crossover_diagnostics, tuple)
     assert len(set(result.delay_shifts_ms[:4])) == 1

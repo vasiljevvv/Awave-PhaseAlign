@@ -31,6 +31,9 @@ class RigidGroupDelayResult:
     objective_emitter_indices: tuple[int, ...] = (2, 3, 6)
     front_block_emitter_indices: tuple[int, ...] = (0, 1, 2, 3)
     subwoofer_emitter_indices: tuple[int, ...] = (6,)
+    phase_repeatability_was_supplied: bool = False
+    source_dsp_state_fingerprint: str | None = None
+    alignment_scope: str = "front_subwoofer_rigid"
 
 
 def optimize_front_subwoofer_rigid_delay(
@@ -40,6 +43,7 @@ def optimize_front_subwoofer_rigid_delay(
     active_masks: np.ndarray,
     current_delay_ms: np.ndarray,
     shift_candidates_ms: np.ndarray,
+    phase_repeatability: np.ndarray | None = None,
 ) -> RigidGroupDelayResult:
     """Choose feasible shifts for the rigid front block and linked subwoofer.
 
@@ -58,10 +62,7 @@ def optimize_front_subwoofer_rigid_delay(
     f = np.asarray(frequency_hz, dtype=np.float64)
     h = np.asarray(responses, dtype=np.complex128)
     masks = np.asarray(active_masks)
-    raw_baseline = np.asarray(current_delay_ms)
-    if raw_baseline.dtype.kind not in "iuf":
-        raise ValueError("current_delay_ms must contain real numeric values")
-    baseline = np.asarray(raw_baseline, dtype=np.float64)
+    baseline = np.asarray(current_delay_ms, dtype=np.float64)
     raw_shifts = np.asarray(shift_candidates_ms)
     if f.ndim != 1 or len(f) < 3 or not np.all(np.isfinite(f)):
         raise ValueError("frequency_hz must be a finite 1D array with at least three bins")
@@ -109,9 +110,25 @@ def optimize_front_subwoofer_rigid_delay(
         out=objective_h.imag, where=objective_masks,
     )
     objective_magnitudes = np.abs(objective_h)
+    if phase_repeatability is None:
+        repeatability = np.ones(h.shape, dtype=np.float64)
+    else:
+        raw_repeatability = np.asarray(phase_repeatability)
+        if raw_repeatability.dtype.kind not in "iuf" or raw_repeatability.shape != h.shape:
+            raise ValueError("phase_repeatability must be a real numeric array matching responses")
+        active_repeatability = np.asarray(raw_repeatability[masks], dtype=np.float64)
+        if (not np.all(np.isfinite(active_repeatability))
+                or np.any((active_repeatability < 0.0) | (active_repeatability > 1.0))):
+            raise ValueError("active phase_repeatability values must be finite and in [0, 1]")
+        repeatability = np.zeros(h.shape, dtype=np.float64)
+        repeatability[masks] = active_repeatability
+    objective_repeatability = repeatability[list(objective)]
     # The bass-sum objective is evaluated only where both R6 channels and
-    # the subwoofer are simultaneously valid; pair-only bins are insufficient.
-    usable = np.all(objective_masks & (objective_magnitudes > 0.0), axis=0)
+    # the subwoofer are simultaneously valid and phase-repeatable.
+    usable = np.all(
+        objective_masks & (objective_magnitudes > 0.0) & (objective_repeatability > 0.0),
+        axis=0,
+    )
     if np.count_nonzero(usable) < 3:
         raise ValueError("R6 L/R and subwoofer must have at least three common usable overlap bins")
     weights = _log_frequency_quadrature_weights(f, usable)
@@ -119,8 +136,17 @@ def optimize_front_subwoofer_rigid_delay(
         raise ValueError("objective overlap must span a contiguous frequency interval")
     selected_h = np.where(objective_masks[:, usable], objective_h[:, usable], 0.0j)
     selected_magnitudes = np.abs(selected_h)
+    selected_repeatability = objective_repeatability[:, usable]
+    magnitude_sum = np.sum(selected_magnitudes, axis=0)
+    reliability = np.divide(
+        np.sum(selected_repeatability * selected_magnitudes, axis=0),
+        magnitude_sum,
+        out=np.zeros_like(magnitude_sum),
+        where=magnitude_sum > 0.0,
+    )
+    selected_weights = weights[usable] * reliability
     denominator = float(np.sum(
-        weights[usable] * np.square(np.sum(selected_magnitudes, axis=0))
+        selected_weights * np.square(magnitude_sum)
     ))
     if not math.isfinite(denominator) or denominator <= 0.0:
         raise ValueError("objective overlap has no usable measured energy")
@@ -194,4 +220,5 @@ def optimize_front_subwoofer_rigid_delay(
         objective_score=best[0],
         overlap_bin_count=int(np.count_nonzero(usable)),
         evaluated_candidates=evaluated,
+        phase_repeatability_was_supplied=phase_repeatability is not None,
     )

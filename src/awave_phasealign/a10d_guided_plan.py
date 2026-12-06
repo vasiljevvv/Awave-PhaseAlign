@@ -382,6 +382,10 @@ def build_rigid_front_subwoofer_adjustment_stage(
     current_state.require_confirmed_complete()
     if recommendations.alignment_scope != "front_subwoofer_rigid":
         raise ValueError("recommendations must use front_subwoofer_rigid scope")
+    if recommendations.source_dsp_state_fingerprint != current_state.fingerprint():
+        raise ValueError("rigid delay recommendation was calculated from a different DSP baseline")
+    if not recommendations.phase_repeatability_was_supplied:
+        raise ValueError("rigid delay recommendations require measured phase-repeatability weights")
     if (len(recommendations.delay_shifts_ms) != 7
             or len(recommendations.target_delays_ms) != 7):
         raise ValueError("rigid delay result must contain seven physical-emitter values")
@@ -413,6 +417,9 @@ def build_rigid_front_subwoofer_adjustment_stage(
         raise ValueError("rigid delay targets do not match the confirmed DSP baseline plus shifts")
     actions = []
     output_groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+
+    def format_delay(value: float) -> str:
+        return f"{value:.6f}".rstrip("0").rstrip(".")
     for index in (0, 1, 2, 3, 6):
         target = targets[index]
         if not 0.0 <= target <= 15.0:
@@ -423,14 +430,14 @@ def build_rigid_front_subwoofer_adjustment_stage(
                 continue
             if index == 6:
                 instruction = (
-                    f"Установите одинаковую задержку {target:.3f} мс на выходах 7 и 8 "
-                    f"(один сабвуфер). Исходное значение {previous:.3f} мс."
+                    f"Установите одинаковую задержку {format_delay(target)} мс на выходах 7 и 8 "
+                    f"(один сабвуфер). Исходное значение {format_delay(previous)} мс."
                 )
             else:
                 instruction = (
-                    f"Установите задержку {target:.3f} мс на выходе {channel}. "
+                    f"Установите задержку {format_delay(target)} мс на выходе {channel}. "
                     f"Этот выход входит в единый передний блок CDT + R6; "
-                    f"общая поправка блока {shifts[index]:+.3f} мс, исходное значение {previous:.3f} мс."
+                    f"общая поправка блока {shifts[index]:+.6f} мс, исходное значение {format_delay(previous)} мс."
                 )
             actions.append(WorkflowAction(
                 f"dsp-output-{channel}-rigid-delay",

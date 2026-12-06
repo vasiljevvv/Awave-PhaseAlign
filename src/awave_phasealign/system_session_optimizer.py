@@ -291,6 +291,7 @@ def optimize_measured_system(
             result,
             acoustic_crossover_fingerprint=crossover_fingerprint,
             crossover_diagnostics=crossover_diagnostics,
+            source_dsp_state_fingerprint=current_dsp_state.fingerprint(),
         )
     result = optimize_system_alignment(
         first_grid,

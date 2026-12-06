@@ -624,6 +624,8 @@ def test_rigid_front_subwoofer_stage_outputs_only_concrete_delay_values():
         objective_score=0.98,
         overlap_bin_count=40,
         evaluated_candidates=121,
+        source_dsp_state_fingerprint=_baseline().fingerprint(),
+        phase_repeatability_was_supplied=True,
     )
     stage = build_rigid_front_subwoofer_adjustment_stage(result, _baseline())
     actions = {action.key: action for action in stage.actions}
@@ -651,6 +653,32 @@ def test_rigid_front_subwoofer_stage_rejects_non_rigid_front_shifts():
         objective_score=0.98,
         overlap_bin_count=40,
         evaluated_candidates=121,
+        source_dsp_state_fingerprint=_baseline().fingerprint(),
+        phase_repeatability_was_supplied=True,
     )
     with pytest.raises(ValueError, match="identical rigid front-block shift"):
         build_rigid_front_subwoofer_adjustment_stage(result, _baseline())
+
+
+
+def test_rigid_front_subwoofer_stage_rejects_changed_dsp_baseline_after_optimization():
+    result = RigidGroupDelayResult(
+        front_block_shift_ms=1.0,
+        subwoofer_shift_ms=0.0,
+        delay_shifts_ms=(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0),
+        target_delays_ms=(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0),
+        objective_score=0.98,
+        overlap_bin_count=40,
+        evaluated_candidates=121,
+        source_dsp_state_fingerprint=_baseline().fingerprint(),
+        phase_repeatability_was_supplied=True,
+    )
+    changed_state = A10DDSPState(
+        tuple(
+            (index, A10DEmitterDSPState(0.5 if index == 6 else 0.0, 0, 0))
+            for index in range(7)
+        ),
+        user_confirmed=True,
+    )
+    with pytest.raises(ValueError, match="different DSP baseline"):
+        build_rigid_front_subwoofer_adjustment_stage(result, changed_state)
