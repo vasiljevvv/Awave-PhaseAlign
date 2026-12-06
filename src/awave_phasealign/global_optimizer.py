@@ -450,7 +450,7 @@ def optimize_system_alignment(
     # better candidate; this reduces order sensitivity without claiming a
     # globally optimal solution.
     forward = run_coordinate_descent(range(7))
-    reverse = run_coordinate_descent(reversed(range(7)))
+    reverse = run_coordinate_descent(tuple(reversed(range(7))))
     best_run = reverse if reverse["score"] > forward["score"] else forward
     relative_delays = best_run["relative_delays"]
     net_phases = best_run["net_phases"]
