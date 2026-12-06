@@ -15,6 +15,8 @@ import numpy as np
 
 from .audio_backend import AudioBackend, AudioDevice, AudioFormat, AudioBlock
 from .session import LinearityCaptureEvidence, MeasurementSession
+from .group_session import GroupCaptureEvidence, GroupMeasurementSession
+from .level_calibration import LevelCalibrationResult
 from .signal_protocol import ProtocolSignal, CaptureAnalysis, analyze_capture
 from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
 from .workflow import MeasurementState
@@ -304,3 +306,74 @@ def execute_protocol_capture(
                 capture.close()
             except Exception:
                 pass
+
+
+def execute_group_protocol_capture(
+    backend: AudioBackend,
+    *,
+    input_device: AudioDevice,
+    output_device: AudioDevice,
+    input_format: AudioFormat,
+    output_format: AudioFormat,
+    protocol: ProtocolSignal,
+    group_session: GroupMeasurementSession,
+    calibration: LevelCalibrationResult,
+    context_fingerprint: str,
+    input_channel: int | None = None,
+    read_timeout_s: float = 1.0,
+    total_timeout_s: float | None = None,
+    capture_tail_s: float = 0.150,
+    cancel_event: threading.Event | None = None,
+) -> CapturePipelineResult:
+    """Acquire one group sweep and commit its evidence to a GroupMeasurementSession.
+
+    A short-lived MeasurementSession supplies the already calibrated level and
+    existing capture-state contract. The group FRF is never committed as if it
+    belonged to one physical emitter.
+    """
+    if not isinstance(group_session, GroupMeasurementSession):
+        raise TypeError("group_session must be a GroupMeasurementSession")
+    if not isinstance(calibration, LevelCalibrationResult) or not calibration.accepted:
+        raise ValueError("an accepted fixed-level calibration is required for group capture")
+    if protocol.sweep_channel != group_session.expected_sweep_channel:
+        raise ValueError("protocol sweep channel does not match the selected group measurement contract")
+    if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
+        raise ValueError("context_fingerprint must be a non-empty group-capture identity")
+    carrier = MeasurementSession(
+        f"group:{group_session.group_name}",
+        context_fingerprint=context_fingerprint,
+        required_repeats=group_session.required_group_repeats,
+        summation_context=group_session.summation_context,
+    )
+    carrier.routing_prepared()
+    carrier.confirm_routing()
+    carrier.level_calibration_finished(calibration)
+    result = execute_protocol_capture(
+        backend,
+        input_device=input_device,
+        output_device=output_device,
+        input_format=input_format,
+        output_format=output_format,
+        protocol=protocol,
+        session=carrier,
+        context_fingerprint=context_fingerprint,
+        input_channel=input_channel,
+        read_timeout_s=read_timeout_s,
+        total_timeout_s=total_timeout_s,
+        capture_tail_s=capture_tail_s,
+        cancel_event=cancel_event,
+        commit_to_session=False,
+    )
+    if result.analysis.frf is None:
+        raise CapturePipelineError("group capture produced no valid complex FRF", integrity=result.integrity)
+    group_session.add_capture(GroupCaptureEvidence(
+        response=result.analysis.frf,
+        context_fingerprint=group_session.system_context_fingerprint,
+        summation_context_fingerprint=group_session.summation_context.fingerprint(),
+        reference_path_fingerprint=group_session.summation_context.reference_path_fingerprint,
+        playback_level_dbfs=calibration.selected_level_dbfs,
+        active_emitter_indices=group_session.emitter_indices,
+        sweep_channel=protocol.sweep_channel,
+        routing_fingerprint=group_session.routing_fingerprint,
+    ))
+    return result
