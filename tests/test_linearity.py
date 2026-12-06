@@ -39,14 +39,14 @@ def compare(a, b, **kwargs):
 def test_identical_normalized_complex_frf_passes_across_excitation_levels():
     phase = np.linspace(-2.8, 2.8, 64)
     low = make_frf(np.exp(1j * phase))
-    # Different digital playback level is removed by Y/X normalization.
-    high = make_frf(np.exp(1j * phase) * (10 ** (6.0 / 20.0)))
+    # When the acoustic path is linear, Y and X scale together and Y/X
+    # remains unchanged even though the digital sweep level differs.
+    high = make_frf(np.exp(1j * phase))
     report = compare(low, high)
     assert report.accepted
     assert report.compared_bin_count == 64
-    assert report.max_abs_magnitude_delta_db == pytest.approx(6.0)
-    # This fixture intentionally models a gain change in the acoustic path;
-    # it must be detected, not mistaken for playback-level normalization.
+    assert report.max_abs_magnitude_delta_db == pytest.approx(0.0, abs=1e-12)
+    assert report.max_abs_phase_delta_deg == pytest.approx(0.0, abs=1e-10)
 
 
 def test_constant_path_response_is_not_hidden_by_playback_normalization():
