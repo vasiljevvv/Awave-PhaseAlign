@@ -432,3 +432,47 @@ def test_front_midbass_plus_cdt_requires_synchronized_dual_channel_sweep():
         required_group_repeats=2,
     )
     assert session.expected_sweep_channel == "both"
+
+
+
+def test_group_measurement_retains_actual_capture_but_blocks_sum_on_route_mismatch():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    routing = "cdt-group-route"
+    session = GroupMeasurementSession(
+        "cdt_stereo",
+        individual_evidence={
+            0: _individual(0, frequency, 0.8 + 0j),
+            1: _individual(1, frequency, 0.6 + 0j),
+        },
+        individual_context=context,
+        group_context=context,
+        routing_fingerprint=routing,
+        routing_confirmed=True,
+        required_group_repeats=2,
+    )
+    changed_routes = (
+        EmitterExcitationRoute(0, "left", "emitter-0-route"),
+        EmitterExcitationRoute(1, "left", "emitter-1-route"),
+    )
+    for _ in range(2):
+        session.add_capture(GroupCaptureEvidence(
+            response=_frf(frequency, 1.4 + 0j),
+            context_fingerprint="system-v1",
+            summation_context_fingerprint=context.fingerprint(),
+            reference_path_fingerprint="right-cdt-v1",
+            playback_level_dbfs=-36.0,
+            active_emitter_indices=(0, 1),
+            sweep_channel="both",
+            routing_fingerprint=routing,
+            level_calibration=_group_calibration(
+                context, (0, 1), "both", routing, emitter_routes=changed_routes,
+            ),
+            capture_context_fingerprint="system-v1",
+        ))
+    result = session.assess()
+    assert result.group_repeatability_report is not None
+    assert result.group_repeatability_report.accepted
+    assert result.diagnostic is None
+    assert result.status == "emitter_excitation_route_mismatch"
+    assert result.route_mismatched_emitters == (1,)
