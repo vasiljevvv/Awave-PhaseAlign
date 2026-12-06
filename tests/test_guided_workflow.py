@@ -143,3 +143,17 @@ def test_guided_workflow_rejects_journal_that_disagrees_with_snapshot():
     payload["confirmed_snapshot"][0][1] = "left"
     with pytest.raises(ValueError, match="conflicts"):
         GuidedWorkflow.from_dict(stages, payload)
+
+
+def test_guided_workflow_restores_acknowledged_but_not_yet_advanced_stage():
+    stages = _stages()
+    workflow = GuidedWorkflow(stages)
+    workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
+    restored = GuidedWorkflow.from_dict(stages, workflow.to_dict())
+    assert restored.current_stage.stage_id == "routing"
+    assert restored.current_stage_confirmed
+    assert restored.pending_actions == ()
+    with pytest.raises(RuntimeError, match="already been confirmed"):
+        restored.confirm_current_stage(("route-cdt-r", "mute-others"))
+    restored.advance()
+    assert restored.current_stage.stage_id == "alignment"
