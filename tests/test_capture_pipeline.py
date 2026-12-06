@@ -741,3 +741,40 @@ def test_summation_capture_rejects_protocol_channel_different_from_session_route
             context_fingerprint="ctx",
         )
     assert backend.events == []
+
+
+def test_non_committing_group_capture_still_requires_frequency_snr_quality(monkeypatch):
+    import awave_phasealign.capture_pipeline as pipeline_module
+
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000, signal_value=0.1)
+    backend.protocol = protocol
+    session = make_ready_session()
+    analysis = make_ready_analysis()
+    rejected_report = FrequencyDependentSnrReport(
+        (FrequencyBandSnr(
+            100.0, 400.0, 0.0, 1.0, 1.0, False,
+            "frequency-band SNR is below the configured minimum", 1.0,
+        ),),
+        False, 15.0, ("100-400 Hz: SNR below minimum",),
+    )
+    rejected = replace(analysis, frequency_snr_report=rejected_report)
+    assert not rejected.capture_quality_ready
+    monkeypatch.setattr(pipeline_module, "analyze_capture", lambda *args, **kwargs: rejected)
+
+    with pytest.raises(CapturePipelineError, match="single-capture quality gates"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+            commit_to_session=False,
+        )
+
+    assert session.state is MeasurementState.RETRY
+    assert session.completed_repeats == 0
+    assert session.responses == ()

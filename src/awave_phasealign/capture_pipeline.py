@@ -322,7 +322,10 @@ def execute_protocol_capture(
                 analysis, context_fingerprint=context_fingerprint,
             )
         else:
-            accepted = bool(analysis.quality.accepted and analysis.frf is not None)
+            # Group captures bypass the individual session commit, not the
+            # measurement-quality gate. Frequency-dependent SNR and usable FRF
+            # coverage must still pass before evidence reaches GroupSession.
+            accepted = analysis.capture_quality_ready
         if not accepted:
             raise CapturePipelineError(
                 "signal analysis did not pass the single-capture quality gates",
