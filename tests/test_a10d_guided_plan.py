@@ -107,7 +107,7 @@ def test_dsp_plan_emits_only_values_that_differ_from_confirmed_baseline():
     result = _recommendations()
     baseline_items = list(_baseline().emitters)
     baseline_items[0] = (0, A10DEmitterDSPState(4.25, 180, 0))
-    baseline_items[2] = (2, A10DEmitterDSPState(6.25, 0, 12))
+    baseline_items[2] = (2, A10DEmitterDSPState(6.25, 0, 6))
     baseline = A10DDSPState(tuple(baseline_items), True)
     stage = build_dsp_adjustment_stage(result, baseline)
     actions = {action.key: action for action in stage.actions}
