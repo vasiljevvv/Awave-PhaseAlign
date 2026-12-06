@@ -6,7 +6,7 @@ from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, Acousti
 from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS, SystemAlignmentResult
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
-from awave_phasealign.session import MeasurementSession
+from awave_phasealign.session import LinearityCaptureEvidence, MeasurementSession
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from awave_phasealign.signal_protocol import (
     CaptureAnalysis, ComplexFrequencyResponse, QualityReport,
@@ -110,7 +110,18 @@ def _accepted_session(
     assert result.accepted
     assert session.state is MeasurementState.RECOMMENDATION
     linearity = session.assess_linearity(
-        tuple(session.responses[:2]), tuple(session.responses[:2]),
+        tuple(LinearityCaptureEvidence(
+            frf=response, playback_level_dbfs=-42.0,
+            context_fingerprint=f"emitter-route-{speaker_id}",
+            reference_path_fingerprint=shared_context.reference_path_fingerprint,
+            sweep_channel="left",
+        ) for response in session.responses[:2]),
+        tuple(LinearityCaptureEvidence(
+            frf=response, playback_level_dbfs=-30.0,
+            context_fingerprint=f"emitter-route-{speaker_id}",
+            reference_path_fingerprint=shared_context.reference_path_fingerprint,
+            sweep_channel="left",
+        ) for response in session.responses[:2]),
         low_level_calibration=LevelCalibrationResult(
             accepted=True, selected_level_dbfs=-42.0,
             reports=(replace(probe, playback_level_dbfs=-42.0),),
