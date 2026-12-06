@@ -266,6 +266,59 @@ def test_full_band_sweep_frf_keeps_low_frequency_phase_stable():
 
 
 
+def test_end_to_end_fractional_phase_origin_survives_reference_marker_and_multipath():
+    sample_rate = 48_000
+    config = ProtocolConfig(
+        sample_rate=sample_rate, sweep_duration_s=1.5,
+        sweep_start_hz=80.0, sweep_end_hz=18_000.0, marker_gap_s=0.1,
+    )
+    protocol = build_protocol(config)
+    taps = np.arange(512, dtype=np.float64)
+
+    def fractional_path(delay, amplitude=1.0):
+        impulse = np.sinc(taps - delay) * np.kaiser(len(taps), 8.6)
+        impulse *= amplitude / np.sum(impulse)
+        return impulse
+
+    reference_ir = fractional_path(120.0, 0.8)
+    target_ir = (
+        fractional_path(260.35, 1.0)
+        + fractional_path(430.65, 0.3)
+    )
+    playback_capture = (
+        np.convolve(protocol.stereo[:, 1], reference_ir)
+        + np.convolve(protocol.stereo[:, 0], target_ir)
+    )
+    playback_capture = np.pad(playback_capture, (500, 1200))
+    capture_offset = 0.375
+    raw = _sample_fractional_positions(
+        playback_capture,
+        np.arange(len(playback_capture), dtype=np.float64) - capture_offset,
+    )
+    result = analyze_capture(
+        raw, protocol,
+        ir_pre_s=0.010, ir_post_s=0.050,
+        fft_length=131_072,
+        min_broadband_snr_db=0.0,
+        min_frequency_band_snr_db=0.0,
+    )
+    assert result.quality_report.accepted
+    assert result.frf is not None
+    frequencies = result.frf.frequencies_hz
+    relative_direct_delay = 260.35 - 120.0
+    relative_echo_delay = 430.65 - 120.0
+    expected = (
+        np.exp(-2j * np.pi * frequencies * relative_direct_delay / sample_rate)
+        + 0.3 * np.exp(-2j * np.pi * frequencies * relative_echo_delay / sample_rate)
+    )
+    valid = result.frf.valid_bins & (frequencies >= 500) & (frequencies <= 14_000)
+    assert np.count_nonzero(valid) > 100
+    relative_error = np.abs(result.frf.transfer[valid] - expected[valid]) / np.maximum(
+        np.abs(expected[valid]), 0.05
+    )
+    assert np.max(relative_error) < 0.04
+
+
 def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
     sample_rate = 48_000
     config = ProtocolConfig(
