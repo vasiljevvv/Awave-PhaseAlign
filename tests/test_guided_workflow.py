@@ -280,3 +280,68 @@ def test_guided_workflow_log_records_dsp_instructions_and_user_confirmed_values(
         "dsp.output3.delay_ms": 4.2,
         "dsp.output3.polarity": 180,
     }
+
+def test_guided_workflow_accepts_deferred_stages_only_after_completion():
+    initial = _stages()
+    workflow = GuidedWorkflow(initial)
+    with pytest.raises(RuntimeError, match="only be appended after completion"):
+        workflow.append_stages((WorkflowStage(
+            "rear-fill", "Rear fill",
+            (WorkflowAction("rear", "rear.level", "rear_fill", "Set rear level", -15.0),),
+        ),))
+
+    for stage in initial:
+        workflow.confirm_current_stage(tuple(
+            action.action_id for action in workflow.pending_actions
+        ))
+        workflow.advance()
+    assert workflow.is_complete
+
+    deferred = WorkflowStage(
+        "rear-fill", "Rear fill",
+        (WorkflowAction("rear", "rear.level", "rear_fill", "Set rear level", -15.0),),
+    )
+    workflow.append_stages((deferred,))
+    assert not workflow.is_complete
+    assert workflow.current_stage.stage_id == "rear-fill"
+    assert workflow.pending_actions == deferred.actions
+
+
+def test_guided_workflow_rejects_duplicate_deferred_stage_or_action_ids():
+    workflow = GuidedWorkflow(_stages())
+    for _ in _stages():
+        workflow.confirm_current_stage(tuple(
+            action.action_id for action in workflow.pending_actions
+        ))
+        workflow.advance()
+    duplicate_stage = WorkflowStage(
+        "routing", "Duplicate stage",
+        (WorkflowAction("new-action", "new.key", "dsp", "Set", 1),),
+    )
+    with pytest.raises(ValueError, match="stage IDs"):
+        workflow.append_stages((duplicate_stage,))
+    duplicate_action = WorkflowStage(
+        "new-stage", "New stage",
+        (WorkflowAction("route-cdt-r", "new.key", "dsp", "Set", 1),),
+    )
+    with pytest.raises(ValueError, match="action IDs"):
+        workflow.append_stages((duplicate_action,))
+
+
+def test_guided_workflow_round_trips_deferred_stages_and_history():
+    initial = _stages()
+    workflow = GuidedWorkflow(initial)
+    for _ in initial:
+        workflow.confirm_current_stage(tuple(
+            action.action_id for action in workflow.pending_actions
+        ))
+        workflow.advance()
+    deferred = WorkflowStage(
+        "rear-fill", "Rear fill",
+        (WorkflowAction("rear", "rear.level", "rear_fill", "Set rear level", -15.0),),
+    )
+    workflow.append_stages((deferred,))
+    restored = GuidedWorkflow.from_dict(initial + (deferred,), workflow.to_dict())
+    assert restored.current_stage.stage_id == "rear-fill"
+    assert restored.journal == workflow.journal
+
