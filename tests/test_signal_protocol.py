@@ -492,7 +492,7 @@ def test_quality_gate_rejects_clipping_and_excess_drift():
     report = assess_capture_quality(np.r_[np.zeros(100), 1.0], clock, max_abs_drift_ppm=100)
     assert not report.accepted
     assert "microphone recording is clipped" in report.reasons
-    assert "playback/recording clock drift exceeds configured limit" in report.reasons
+    assert any("clock-ratio deviation" in reason and "acoustic reference-path change cannot be excluded" in reason for reason in report.reasons)
 
 
 def test_workflow_requires_manual_confirmation_and_never_auto_applies_dsp():
