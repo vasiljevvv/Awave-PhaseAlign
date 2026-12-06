@@ -122,6 +122,7 @@ def _accepted_session(
             reasons=(), context_fingerprint=f"emitter-route-{speaker_id}",
         ),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        minimum_level_separation_db=6.0,
         context_fingerprint=f"emitter-route-{speaker_id}",
         reference_path_fingerprint=shared_context.reference_path_fingerprint,
         threshold_basis="Synthetic optimizer-fixture limits; not production calibration",
