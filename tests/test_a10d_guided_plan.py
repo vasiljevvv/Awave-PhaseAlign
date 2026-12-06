@@ -233,3 +233,40 @@ def test_acoustic_crossover_stage_rejects_missing_or_untyped_emitter_metadata():
         build_acoustic_crossover_metadata_stage(())
     with pytest.raises(TypeError, match="AcousticCrossoverConfig"):
         build_acoustic_crossover_metadata_stage((AcousticCrossoverConfig(),) * 6 + (None,))
+
+
+def test_default_a10d_measurement_workflow_has_canonical_order_and_unique_ids():
+    from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig
+    from awave_phasealign.a10d_guided_plan import build_a10d_measurement_workflow_stages
+
+    configurations = (AcousticCrossoverConfig(),) * 7
+    stages = build_a10d_measurement_workflow_stages(configurations)
+    assert len(stages) == 13
+    assert stages[0].stage_id == "record-acoustic-crossover-baseline"
+    assert [stage.stage_id for stage in stages[1:8]] == [
+        f"route-individual-emitter-{index}" for index in range(7)
+    ]
+    assert [stage.stage_id for stage in stages[8:]] == [
+        "route-group-cdt_stereo",
+        "route-group-front_midbass_stereo",
+        "route-group-rear_midbass_stereo",
+        "route-group-subwoofer_plus_front_midbass",
+        "route-group-front_midbass_plus_cdt",
+    ]
+    assert len({stage.stage_id for stage in stages}) == len(stages)
+    workflow = GuidedWorkflow(stages)
+    assert workflow.current_stage.stage_id == stages[0].stage_id
+
+
+def test_a10d_measurement_workflow_can_omit_group_stages_without_weakening_individual_routes():
+    from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig
+    from awave_phasealign.a10d_guided_plan import build_a10d_measurement_workflow_stages
+
+    stages = build_a10d_measurement_workflow_stages(
+        (AcousticCrossoverConfig(),) * 7,
+        include_group_measurements=False,
+    )
+    assert len(stages) == 8
+    assert [stage.stage_id for stage in stages[1:]] == [
+        f"route-individual-emitter-{index}" for index in range(7)
+    ]
