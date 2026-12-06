@@ -466,6 +466,66 @@ def build_rigid_front_subwoofer_adjustment_stage(
     )
 
 
+def build_rear_pair_adjustment_stage(recommendations, current_state: A10DDSPState) -> WorkflowStage:
+    """Create provisional rear-only delay instructions from an isolated pair result."""
+    from .rear_pair_delay import RearPairDelayResult
+
+    if not isinstance(recommendations, RearPairDelayResult):
+        raise TypeError("recommendations must be a RearPairDelayResult")
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
+    if recommendations.alignment_scope != "rear_pair_isolated":
+        raise ValueError("recommendations must use rear_pair_isolated scope")
+    if recommendations.source_dsp_state_fingerprint != current_state.fingerprint():
+        raise ValueError("rear-pair recommendation was calculated from a different DSP baseline")
+    if not recommendations.phase_repeatability_was_supplied:
+        raise ValueError("rear-pair recommendations require measured phase-repeatability weights")
+    if recommendations.objective_emitter_indices != (4, 5):
+        raise ValueError("rear-pair objective must contain only Tonemix L/R")
+    if len(recommendations.delay_shifts_ms) != 7 or len(recommendations.target_delays_ms) != 7:
+        raise ValueError("rear-pair result must contain seven physical-emitter values")
+    if any(not math.isfinite(v) for v in (*recommendations.delay_shifts_ms, *recommendations.target_delays_ms)):
+        raise ValueError("rear-pair result contains non-finite values")
+    if any(abs(recommendations.delay_shifts_ms[i]) > 1e-9 for i in (0, 1, 2, 3, 6)):
+        raise ValueError("rear-pair optimization must not change CDT, front R6 or subwoofer")
+    current = current_state.as_emitter_dict()
+    for i in range(7):
+        expected = current[i].delay_ms + recommendations.delay_shifts_ms[i]
+        if not math.isclose(recommendations.target_delays_ms[i], expected, rel_tol=0.0, abs_tol=1e-8):
+            raise ValueError("rear-pair target delays do not match confirmed DSP baseline plus shifts")
+        if not 0.0 <= expected <= 15.0:
+            raise ValueError("rear-pair target delay is outside A10D 0..15 ms")
+    actions = []
+    for index, channel in ((4, 5), (5, 6)):
+        target = recommendations.target_delays_ms[index]
+        previous = current[index].delay_ms
+        if not math.isclose(target, previous, rel_tol=0.0, abs_tol=1e-9):
+            actions.append(WorkflowAction(
+                f"dsp-output-{channel}-rear-pair-delay",
+                f"dsp.output_{channel}.delay_ms",
+                "dsp",
+                f"Установите итоговую задержку выхода DSP {channel} (Tonemix {'левый' if index == 4 else 'правый'}): {target:.6f} мс. Исходное подтверждённое значение {previous:.6f} мс; поправка {recommendations.delay_shifts_ms[index]:+.6f} мс. Переднюю сцену, сабвуфер, полярность и Phase Rotation не меняйте.",
+                float(target),
+            ))
+    if not actions:
+        actions.append(WorkflowAction(
+            "dsp-rear-pair-no-delay-change", "dsp.rear_pair.delay_review", "verification",
+            "Для тыловой пары не найдено улучшения, требующего изменения задержек. Сохраните текущие значения и выполните контрольную сумму Tonemix L/R.",
+            "no_delay_change",
+        ))
+    actions.append(WorkflowAction(
+        "dsp-rear-pair-isolation-review", "dsp.rear_pair.isolation_review", "verification",
+        "Проверьте, что изменялись только выходы 5 и/или 6. Задержки CDT 1–2, передних R6 3–4 и сабвуфера 7–8 должны остаться без изменений. Этап предварительный; итоговое решение принимает глобальная проверка всех семи излучателей.",
+        "rear_pair_isolation_confirmed",
+    ))
+    return WorkflowStage(
+        "apply-rear-pair-delay",
+        "Предварительное согласование тыловой пары Tonemix",
+        tuple(actions),
+    )
+
+
 def build_acoustic_crossover_metadata_stage(configurations) -> WorkflowStage:
     """Require explicit recording of the already-tuned acoustic HPF/LPF baseline.
 
