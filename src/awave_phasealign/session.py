@@ -123,6 +123,7 @@ class MeasurementSession:
         routing_fingerprint: str | None = None,
         guided_workflow: GuidedWorkflow | None = None,
         routing_stage_id: str | None = None,
+        session_logger=None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
@@ -168,6 +169,9 @@ class MeasurementSession:
         self._sweep_channel = sweep_channel
         self._routing_fingerprint = routing_fingerprint
         self._guided_workflow = guided_workflow
+        if session_logger is not None and not callable(getattr(session_logger, 'event', None)):
+            raise TypeError('session_logger must provide an event() method')
+        self._session_logger = session_logger
         self._routing_stage_id = routing_stage_id
         self._workflow = MeasurementWorkflow(
             speaker_id, required_repeats=required_repeats
@@ -178,6 +182,11 @@ class MeasurementSession:
         self._level_calibration: LevelCalibrationResult | None = None
         self._linearity_validation: SessionLinearityValidation | None = None
         self._repeatability_result: SessionRepeatabilityResult | None = None
+        if self._session_logger is not None:
+            self._session_logger.event('measurement_session_created', speaker_id=speaker_id,
+                                       context_fingerprint=context_fingerprint,
+                                       channel_group=channel_group, sweep_channel=sweep_channel,
+                                       routing_fingerprint=routing_fingerprint)
 
     @property
     def summation_context(self) -> SummationMeasurementContext | None:
@@ -272,6 +281,8 @@ class MeasurementSession:
 
     def routing_prepared(self) -> None:
         self._workflow.routing_prepared()
+        if self._session_logger is not None:
+            self._session_logger.event('routing_prepared', speaker_id=self.speaker_id)
 
     def validate_guided_routing(self) -> None:
         """Reject capture if the acknowledged route has since been changed."""
@@ -281,6 +292,10 @@ class MeasurementSession:
     def confirm_routing(self) -> None:
         self.validate_guided_routing()
         self._workflow.confirm_routing()
+        if self._session_logger is not None:
+            self._session_logger.event('routing_confirmed', speaker_id=self.speaker_id,
+                                       routing_fingerprint=self._routing_fingerprint,
+                                       guided_stage_id=self._routing_stage_id)
 
     def level_calibration_finished(self, result: LevelCalibrationResult) -> None:
         """Accept only a successful level-calibration result for this exact context."""
@@ -310,6 +325,9 @@ class MeasurementSession:
     def start_repeat_measurement(self) -> None:
         self.validate_guided_routing()
         self._workflow.start_repeat_measurement()
+        if self._session_logger is not None:
+            self._session_logger.event('repeat_measurement_started', speaker_id=self.speaker_id,
+                                       state=self.state.value)
 
     def record_capture(
         self, analysis: CaptureAnalysis, *, context_fingerprint: str
@@ -356,6 +374,8 @@ class MeasurementSession:
             raise ValueError("failure reason must be a non-empty string")
         self._workflow.capture_finished()
         self._workflow.quality_result(False)
+        if self._session_logger is not None:
+            self._session_logger.event('capture_failed', speaker_id=self.speaker_id, reason=reason)
 
     def assess_series(self, **kwargs) -> SessionRepeatabilityResult:
         """Run the actual FRF repeatability calculation and feed its result to workflow."""
@@ -371,6 +391,10 @@ class MeasurementSession:
         result = SessionRepeatabilityResult(report, report.accepted, report.reasons)
         self._repeatability_result = result
         self._workflow.repeatability_result(report.accepted)
+        if self._session_logger is not None:
+            self._session_logger.event('repeatability_assessed', speaker_id=self.speaker_id,
+                                       accepted=report.accepted, reasons=report.reasons,
+                                       measurement_count=report.measurement_count)
         return result
 
     def assess_linearity(
