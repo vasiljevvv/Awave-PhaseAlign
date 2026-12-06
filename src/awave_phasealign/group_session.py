@@ -107,6 +107,43 @@ class IndividualEmitterEvidence:
             raise ValueError("individual repeatability report uses a different frequency grid")
         object.__setattr__(self, "responses", snapshots)
 
+    @classmethod
+    def from_measurement_session(cls, session: MeasurementSession) -> "IndividualEmitterEvidence":
+        """Build evidence from a post-correction session that passed all gates."""
+        if not isinstance(session, MeasurementSession):
+            raise TypeError("session must be a MeasurementSession")
+        if session.state is not MeasurementState.RECOMMENDATION:
+            raise ValueError("individual verification session must reach RECOMMENDATION")
+        if session.channel_group not in A10D_EMITTER_CHANNEL_GROUPS:
+            raise ValueError("session must identify one physical A10D emitter channel group")
+        context = session.summation_context
+        if context is None:
+            raise ValueError("individual verification session requires a complete summation context")
+        if (session.system_context_fingerprint is not None
+                and session.system_context_fingerprint != context.system_context_fingerprint):
+            raise ValueError("individual session system context conflicts with its summation context")
+        linearity = session.linearity_validation
+        if linearity is None or not linearity.accepted or linearity.status != "accepted":
+            raise ValueError("individual verification session requires accepted multi-level linearity")
+        repeatability = session.repeatability_result
+        if repeatability is None or not repeatability.accepted or repeatability.report is None:
+            raise ValueError("individual verification session requires an accepted repeatability report")
+        if session.selected_level_dbfs is None:
+            raise ValueError("individual verification session requires a fixed calibrated playback level")
+        emitter_index = A10D_EMITTER_CHANNEL_GROUPS.index(session.channel_group)
+        return cls(
+            emitter_index=emitter_index,
+            responses=session.responses,
+            context_fingerprint=session.context_fingerprint,
+            system_context_fingerprint=context.system_context_fingerprint,
+            summation_context_fingerprint=context.fingerprint(),
+            reference_path_fingerprint=context.reference_path_fingerprint,
+            playback_level_dbfs=session.selected_level_dbfs,
+            linearity_validation=linearity,
+            repeatability_report=repeatability.report,
+            routing_confirmed=True,
+        )
+
 
 @dataclass(frozen=True)
 class GroupCaptureEvidence:
