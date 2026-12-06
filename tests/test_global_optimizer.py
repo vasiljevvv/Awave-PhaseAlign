@@ -347,6 +347,10 @@ def test_two_emitter_search_matches_exhaustive_delay_and_phase_grid_with_multipa
         delay_candidates_ms=delay_grid,
     )
 
+    from awave_phasealign.global_optimizer import _log_frequency_quadrature_weights
+    frequency_weights = _log_frequency_quadrature_weights(
+        frequencies, np.ones(len(frequencies), dtype=bool),
+    )
     denominator = np.square(np.abs(reference) + np.abs(target))
     exhaustive_scores = []
     exhaustive_states = []
@@ -354,7 +358,10 @@ def test_two_emitter_search_matches_exhaustive_delay_and_phase_grid_with_multipa
         delayed = target * np.exp(-2j * np.pi * frequencies * delay_ms / 1000.0)
         for phase_deg in range(0, 360, 6):
             summed = reference + delayed * np.exp(1j * np.deg2rad(phase_deg))
-            score = float(np.sum(np.square(np.abs(summed))) / np.sum(denominator))
+            score = float(
+                np.sum(frequency_weights * np.square(np.abs(summed)))
+                / np.sum(frequency_weights * denominator)
+            )
             exhaustive_scores.append(score)
             exhaustive_states.append((delay_ms, phase_deg))
     best_index = int(np.argmax(exhaustive_scores))
@@ -396,9 +403,13 @@ def test_multireflection_seven_emitter_search_is_deterministic_and_never_regress
         frequencies, responses, active_masks=active,
         delay_candidates_ms=delay_grid, max_iterations=30,
     )
+    from awave_phasealign.global_optimizer import _log_frequency_quadrature_weights
+    frequency_weights = _log_frequency_quadrature_weights(
+        frequencies, np.ones(len(frequencies), dtype=bool),
+    )
     baseline = float(
-        np.sum(np.square(np.abs(np.sum(responses, axis=0))))
-        / np.sum(np.square(np.sum(np.abs(responses), axis=0)))
+        np.sum(frequency_weights * np.square(np.abs(np.sum(responses, axis=0))))
+        / np.sum(frequency_weights * np.square(np.sum(np.abs(responses), axis=0)))
     )
 
     assert first.score >= baseline - 1e-12
@@ -625,9 +636,9 @@ def test_optimizer_is_invariant_to_frequency_sampling_density_per_octave():
             delay_candidates_ms=np.array([0.0]),
         )
 
-    uniform_log = np.geomspace(100.0, 10_000.0, 151)
-    dense_low = np.geomspace(100.0, 1_000.0, 121)
-    sparse_high = np.geomspace(1_000.0, 10_000.0, 31)[1:]
+    uniform_log = np.geomspace(100.0, 10_000.0, 901)
+    dense_low = np.geomspace(100.0, 1_000.0, 601)
+    sparse_high = np.geomspace(1_000.0, 10_000.0, 301)[1:]
     nonuniform_log = np.concatenate((dense_low, sparse_high))
 
     uniform_result = solve(uniform_log)
@@ -653,6 +664,64 @@ def test_log_frequency_quadrature_does_not_bridge_invalid_frequency_gaps():
     assert np.sum(weights[:10]) > 0.0
     assert np.sum(weights[-10:]) > 0.0
     assert np.sum(weights) == pytest.approx(
-        0.5 * (np.log2(frequencies[9]) - np.log2(frequencies[0]))
-        + 0.5 * (np.log2(frequencies[-1]) - np.log2(frequencies[-10]))
+        (np.log2(frequencies[9]) - np.log2(frequencies[0]))
+        + (np.log2(frequencies[-1]) - np.log2(frequencies[-10]))
     )
+
+
+def test_bidirectional_coordinate_descent_escapes_update_order_local_maximum():
+    frequencies = np.geomspace(100.0, 3_000.0, 40)
+    rng = np.random.default_rng(0)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    for emitter in (0, 1, 2):
+        for _ in range(3):
+            gain = rng.uniform(0.1, 1.0)
+            phase = rng.uniform(-np.pi, np.pi)
+            path_delay = rng.uniform(0.0, 0.01)
+            responses[emitter] += (
+                gain * np.exp(1j * phase)
+                * np.exp(-2j * np.pi * frequencies * path_delay)
+            )
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1, 2], :] = True
+    delay_grid = np.array([-1.0, 0.0, 1.0])
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=delay_grid,
+    )
+
+    from awave_phasealign.global_optimizer import _log_frequency_quadrature_weights
+    weights = _log_frequency_quadrature_weights(
+        frequencies, np.ones(len(frequencies), dtype=bool),
+    )
+    denominator = np.sum(
+        weights * np.square(np.sum(np.abs(responses[[0, 1, 2]]), axis=0))
+    )
+    phase_factors = np.exp(1j * np.deg2rad(np.arange(0, 360, 6)))
+    states = [(delay, phase) for delay in delay_grid for phase in range(0, 360, 6)]
+    best_score = -np.inf
+    best_state = None
+    for delay_0, phase_0 in states:
+        contribution_0 = (
+            responses[0] * np.exp(-2j * np.pi * frequencies * delay_0 / 1000.0)
+            * np.exp(1j * np.deg2rad(phase_0))
+        )
+        for delay_2, phase_2 in states:
+            contribution_2 = (
+                responses[2] * np.exp(-2j * np.pi * frequencies * delay_2 / 1000.0)
+                * np.exp(1j * np.deg2rad(phase_2))
+            )
+            summed = responses[1] + contribution_0 + contribution_2
+            score = float(np.sum(weights * np.square(np.abs(summed))) / denominator)
+            if score > best_score:
+                best_score = score
+                best_state = ((delay_0, phase_0), (delay_2, phase_2))
+
+    assert result.score == pytest.approx(best_score, abs=1e-12)
+    for index, expected in ((0, best_state[0]), (2, best_state[1])):
+        item = result.emitters[index]
+        net_phase = (
+            item.phase_rotation_deg + (180 if item.polarity_inverted else 0)
+        ) % 360
+        assert item.relative_delay_ms == pytest.approx(expected[0])
+        assert net_phase == expected[1]

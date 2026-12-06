@@ -361,76 +361,96 @@ def optimize_system_alignment(
     delay_values = delays
     phase_values = A10D_PHASE_STATES_DEG.astype(np.float64)
     phase_factors = np.exp(1j * np.deg2rad(phase_values))
-    relative_delays = np.zeros(7, dtype=np.float64)
-    net_phases = np.zeros(7, dtype=np.int16)
-    contributions = h.copy()
-    total_sum = np.sum(contributions, axis=0)
+    def run_coordinate_descent(emitter_order):
+        relative_delays = np.zeros(7, dtype=np.float64)
+        net_phases = np.zeros(7, dtype=np.int16)
+        contributions = h.copy()
+        total_sum = np.sum(contributions, axis=0)
+        score = current_score(total_sum)
+        evaluated = 0
+        converged = False
+        iterations = 0
 
-    def current_score(sum_response: np.ndarray) -> float:
-        score = float(np.sum(objective_weights * np.square(np.abs(sum_response))) / total_weight)
-        return min(1.0, max(0.0, score))
-
-    score = current_score(total_sum)
-    evaluated = 0
-    converged = False
-    iterations = 0
-
-    for iteration in range(1, max_iterations + 1):
-        changed = False
-        for emitter_index in range(7):
-            if emitter_index == A10D_REFERENCE_EMITTER_INDEX:
-                continue
-            if emitter_overlap_counts[emitter_index] == 0:
-                continue
-
-            base = total_sum - contributions[emitter_index]
-            best_score = score
-            best_delay = relative_delays[emitter_index]
-            best_phase = int(net_phases[emitter_index])
-            best_contribution = contributions[emitter_index]
-
-            other_delays = np.delete(relative_delays, emitter_index)
-            for candidate_delay in delay_values:
-                proposed = np.append(other_delays, candidate_delay)
-                proposed_min = min(0.0, float(np.min(proposed)))
-                proposed_max = max(0.0, float(np.max(proposed)))
-                if proposed_max - proposed_min > A10D_MAX_DELAY_MS + 1e-12:
+        for iteration in range(1, max_iterations + 1):
+            changed = False
+            for emitter_index in emitter_order:
+                if emitter_index == A10D_REFERENCE_EMITTER_INDEX:
+                    continue
+                if emitter_overlap_counts[emitter_index] == 0:
                     continue
 
-                delayed = h[emitter_index] * np.exp(
-                    -2j * np.pi * f * (candidate_delay / 1000.0)
-                )
-                cross_term = np.sum(objective_weights * np.conj(base) * delayed)
-                constant_term = float(np.sum(
-                    objective_weights * (
-                        np.square(np.abs(base)) + np.square(np.abs(delayed))
+                base = total_sum - contributions[emitter_index]
+                best_score = score
+                best_delay = relative_delays[emitter_index]
+                best_phase = int(net_phases[emitter_index])
+                best_contribution = contributions[emitter_index]
+
+                other_delays = np.delete(relative_delays, emitter_index)
+                for candidate_delay in delay_values:
+                    proposed = np.append(other_delays, candidate_delay)
+                    proposed_min = min(0.0, float(np.min(proposed)))
+                    proposed_max = max(0.0, float(np.max(proposed)))
+                    if proposed_max - proposed_min > A10D_MAX_DELAY_MS + 1e-12:
+                        continue
+
+                    delayed = h[emitter_index] * np.exp(
+                        -2j * np.pi * f * (candidate_delay / 1000.0)
                     )
-                ))
-                candidate_scores = (
-                    constant_term
-                    + 2.0 * np.real(cross_term * phase_factors)
-                ) / total_weight
-                evaluated += len(phase_values)
-                phase_index = int(np.argmax(candidate_scores))
-                candidate_score = float(candidate_scores[phase_index])
-                if candidate_score > best_score + convergence_tolerance:
-                    best_score = candidate_score
-                    best_delay = float(candidate_delay)
-                    best_phase = int(phase_values[phase_index])
-                    best_contribution = delayed * phase_factors[phase_index]
+                    cross_term = np.sum(objective_weights * np.conj(base) * delayed)
+                    constant_term = float(np.sum(
+                        objective_weights * (
+                            np.square(np.abs(base)) + np.square(np.abs(delayed))
+                        )
+                    ))
+                    candidate_scores = (
+                        constant_term
+                        + 2.0 * np.real(cross_term * phase_factors)
+                    ) / total_weight
+                    evaluated += len(phase_values)
+                    phase_index = int(np.argmax(candidate_scores))
+                    candidate_score = float(candidate_scores[phase_index])
+                    if candidate_score > best_score + convergence_tolerance:
+                        best_score = candidate_score
+                        best_delay = float(candidate_delay)
+                        best_phase = int(phase_values[phase_index])
+                        best_contribution = delayed * phase_factors[phase_index]
 
-            if best_score > score + convergence_tolerance:
-                relative_delays[emitter_index] = best_delay
-                net_phases[emitter_index] = best_phase
-                contributions[emitter_index] = best_contribution
-                total_sum = base + best_contribution
-                score = best_score
-                changed = True
+                if best_score > score + convergence_tolerance:
+                    relative_delays[emitter_index] = best_delay
+                    net_phases[emitter_index] = best_phase
+                    contributions[emitter_index] = best_contribution
+                    total_sum = base + best_contribution
+                    score = best_score
+                    changed = True
 
-        iterations = iteration
-        if not changed:
-            converged = True
-            break
+            iterations = iteration
+            if not changed:
+                converged = True
+                break
+
+        return {
+            "relative_delays": relative_delays,
+            "net_phases": net_phases,
+            "total_sum": total_sum,
+            "score": score,
+            "evaluated": evaluated,
+            "converged": converged,
+            "iterations": iterations,
+        }
+
+    # Coordinate descent can settle in different local maxima depending on
+    # emitter update order. Run both deterministic orderings and retain the
+    # better candidate; this reduces order sensitivity without claiming a
+    # globally optimal solution.
+    forward = run_coordinate_descent(range(7))
+    reverse = run_coordinate_descent(reversed(range(7)))
+    best_run = reverse if reverse["score"] > forward["score"] else forward
+    relative_delays = best_run["relative_delays"]
+    net_phases = best_run["net_phases"]
+    total_sum = best_run["total_sum"]
+    converged = best_run["converged"]
+    iterations = best_run["iterations"]
+    evaluated = forward["evaluated"] + reverse["evaluated"]
 
     common_offset = -min(0.0, float(np.min(relative_delays)))
     actual_delays = relative_delays + common_offset
@@ -477,6 +497,6 @@ def optimize_system_alignment(
         phase_model="ideal_frequency_independent_constant_phase",
         phase_model_verified=False,
         coherence_was_supplied=coherence is not None,
-        optimization_method="coordinate_descent_local_candidate",
+        optimization_method="bidirectional_coordinate_descent_local_candidate",
         alignment_scope=alignment_scope,
     )
