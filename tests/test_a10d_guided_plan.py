@@ -8,6 +8,14 @@ from awave_phasealign.a10d_guided_plan import (
     build_individual_routing_stage,
 )
 from awave_phasealign.guided_workflow import GuidedWorkflow
+from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
+
+
+def _baseline(*, user_confirmed=True):
+    return A10DDSPState(
+        tuple((index, A10DEmitterDSPState(0.0, 0, 0)) for index in range(7)),
+        user_confirmed=user_confirmed,
+    )
 
 
 def _recommendations(*, optimized=True, phase_model_verified=False):
@@ -86,14 +94,39 @@ def test_routing_plan_rejects_unknown_emitter_or_group():
         build_group_routing_stage("all_speakers_at_once")
 
 
+def test_dsp_plan_requires_complete_user_confirmed_baseline():
+    result = _recommendations()
+    with pytest.raises(RuntimeError, match="not explicitly user-confirmed"):
+        build_dsp_adjustment_stage(result, _baseline(user_confirmed=False))
+    incomplete = A10DDSPState(((1, A10DEmitterDSPState(0.0, 0, 0)),), True)
+    with pytest.raises(RuntimeError, match="incomplete"):
+        build_dsp_adjustment_stage(result, incomplete)
+
+
+def test_dsp_plan_emits_only_values_that_differ_from_confirmed_baseline():
+    result = _recommendations()
+    baseline_items = list(_baseline().emitters)
+    baseline_items[0] = (0, A10DEmitterDSPState(4.25, 180, 0))
+    baseline_items[2] = (2, A10DEmitterDSPState(6.25, 0, 12))
+    baseline = A10DDSPState(tuple(baseline_items), True)
+    stage = build_dsp_adjustment_stage(result, baseline)
+    actions = {action.key: action for action in stage.actions}
+    assert "dsp.output_1.delay_ms" not in actions
+    assert "dsp.output_1.polarity_deg" not in actions
+    assert "dsp.output_1.phase_rotation_deg" not in actions
+    assert "dsp.output_3.delay_ms" not in actions
+    assert "dsp.output_3.polarity_deg" in actions
+    assert "dsp.output_3.phase_rotation_deg" in actions
+
+
 def test_dsp_plan_maps_delay_polarity_and_rotation_to_each_physical_output():
-    stage = build_dsp_adjustment_stage(_recommendations())
+    stage = build_dsp_adjustment_stage(_recommendations(), _baseline())
     actions = {action.key: action for action in stage.actions}
     assert "dsp.output_2.delay_ms" not in actions
     assert "dsp.output_2.phase_rotation_deg" not in actions
     assert actions["dsp.output_1.delay_ms"].desired_value == 4.25
     assert actions["dsp.output_1.polarity_deg"].desired_value == 180
-    assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 0
+    assert "dsp.output_1.phase_rotation_deg" not in actions
     assert actions["dsp.output_7.delay_ms"].desired_value == 10.25
     assert actions["dsp.output_8.delay_ms"].desired_value == 10.25
     assert actions["dsp.output_7.phase_rotation_deg"].desired_value == 36
@@ -128,7 +161,7 @@ def test_dsp_plan_rejects_unoptimized_emitter_and_illegal_a10d_values():
 def test_dsp_plan_surfaces_nonconvergence_and_preserves_360_degree_limit():
     result = _recommendations()
     result.converged = False
-    stage = build_dsp_adjustment_stage(result)
+    stage = build_dsp_adjustment_stage(result, _baseline())
     actions = {action.key: action for action in stage.actions}
     assert actions["dsp.optimizer_convergence_acknowledgement"].category == "warning"
 
