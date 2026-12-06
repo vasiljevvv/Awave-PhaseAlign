@@ -1157,7 +1157,7 @@ def assess_capture_quality(
     if min(clock.marker_1.normalized_peak, clock.marker_2.normalized_peak) < min_marker_peak:
         reasons.append("timing marker correlation is too weak")
     if abs(clock.drift_ppm) > max_abs_drift_ppm:
-        reasons.append("playback/recording clock drift exceeds configured limit")
+        reasons.append("apparent playback/recording clock-ratio deviation exceeds configured limit; acoustic reference-path change cannot be excluded")
     return QualityReport(
         accepted=not reasons,
         reasons=tuple(reasons),
