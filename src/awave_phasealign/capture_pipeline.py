@@ -168,8 +168,14 @@ def execute_protocol_capture(
         # output after capture starts would consume the capture tail and could
         # truncate the final marker on slow device initialization.
         capture = backend.open_input(input_device, input_format)
+        if cancel_event is not None and cancel_event.is_set():
+            raise CaptureCancelledError("measurement cancelled while opening the microphone")
         playback = backend.open_output(output_device, output_format, signal)
+        if cancel_event is not None and cancel_event.is_set():
+            raise CaptureCancelledError("measurement cancelled while opening the output device")
         capture.start()
+        if cancel_event is not None and cancel_event.is_set():
+            raise CaptureCancelledError("measurement cancelled before playback started")
         playback.start()
         started = time.monotonic()
         while captured_frames < expected_capture_frames:
