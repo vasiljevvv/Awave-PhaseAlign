@@ -96,6 +96,17 @@ def optimize_measured_system(
                 f"session {index} ({session.speaker_id}) has not passed repeatability "
                 "and reached the recommendation state"
             )
+        linearity = session.linearity_validation
+        if linearity is None or not linearity.accepted:
+            raise RuntimeError(
+                f"session {index} ({session.speaker_id}) has not passed multi-level linearity validation"
+            )
+        if linearity.context_fingerprint != session.context_fingerprint:
+            raise ValueError(f"session {index} has stale multi-level linearity context")
+        if linearity.reference_path_fingerprint != first_context.reference_path_fingerprint:
+            raise ValueError(f"session {index} has stale multi-level linearity reference path")
+        if not linearity.threshold_basis.strip() or not linearity.threshold_basis_fingerprint.strip():
+            raise ValueError(f"session {index} has no traceable linearity threshold basis")
         if session.completed_repeats < 2 or len(session.responses) != session.completed_repeats:
             raise RuntimeError(f"session {index} does not contain a complete accepted repeat series")
         if not session.speaker_id.strip():
