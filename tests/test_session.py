@@ -441,8 +441,6 @@ def test_multi_level_linearity_requires_repeatability_at_both_levels_and_accepts
         low, high,
         low_level_calibration=_level_result(selected=-42.0),
         high_level_calibration=_level_result(selected=-30.0),
-        low_level_calibration=_level_result(selected=-42.0),
-        high_level_calibration=_level_result(selected=-30.0),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
         context_fingerprint="setup-v1",
         reference_path_fingerprint="right-cdt-v1",
@@ -477,6 +475,8 @@ def test_multi_level_linearity_rejects_level_dependent_compression():
     high = (compressed, compressed_repeat)
     result = session.assess_linearity(
         low, high,
+        low_level_calibration=_level_result(selected=-42.0),
+        high_level_calibration=_level_result(selected=-30.0),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
         context_fingerprint="setup-v1",
         reference_path_fingerprint="right-cdt-v1",
@@ -501,6 +501,8 @@ def test_multi_level_linearity_requires_two_repeats_per_level_and_matching_conte
         summation_context=_summation_context(frequencies),
     )
     kwargs = dict(
+        low_level_calibration=_level_result(selected=-42.0),
+        high_level_calibration=_level_result(selected=-30.0),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
         context_fingerprint="setup-v1",
         reference_path_fingerprint="right-cdt-v1",
