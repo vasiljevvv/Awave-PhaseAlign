@@ -16,6 +16,7 @@ from .global_optimizer import (
 from .guided_workflow import WorkflowAction, WorkflowStage
 from .summation_diagnostics import A10D_SUMMATION_GROUPS
 from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
+from .a10d_dsp_state import A10DDSPState
 
 
 # Physical emitter order: CDT-L, CDT-R, front R6-L/R, rear Tonemix-L/R, sub.
@@ -151,11 +152,18 @@ def build_group_routing_stage(group_name: str) -> WorkflowStage:
     )
 
 
-def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
-    """Translate a validated optimizer result into manual A10D DSP instructions.
+def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> WorkflowStage:
+    """Create only the DSP edits that differ from a complete, confirmed baseline.
 
-    The right CDT remains the fixed acoustic phase reference. Its polarity and Phase Rotation are never changed; when required, only the common delay offset is applied to output 2 so all relative delay recommendations are physically realizable.
+    The baseline is user-entered and user-confirmed; it is not read back from
+    the physical DSP. Unknown or partial state blocks recommendations rather
+    than assuming zero delay, normal polarity or zero Phase Rotation.
     """
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
+    current = current_state.as_emitter_dict()
+
     emitters = getattr(recommendations, "emitters", None)
     if not isinstance(emitters, tuple) or len(emitters) != 7:
         raise ValueError("recommendations must contain exactly seven ordered emitter results")
@@ -172,10 +180,25 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
             or not 0.0 <= common_offset <= 15.0):
         raise ValueError("common delay offset must be finite and within the A10D 0..15 ms range")
 
+    def add_if_changed(channel: int, field: str, desired, previous, instruction: str) -> None:
+        if isinstance(desired, (int, float)) and not isinstance(desired, bool):
+            unchanged = math.isclose(float(desired), float(previous), rel_tol=0.0, abs_tol=1e-9)
+        else:
+            unchanged = desired == previous
+        if not unchanged:
+            actions.append(WorkflowAction(
+                f"dsp-output-{channel}-{field}",
+                f"dsp.output_{channel}.{field}",
+                "dsp",
+                instruction,
+                desired,
+            ))
+
     for index, result in enumerate(emitters):
         expected_channels = A10D_EMITTER_CHANNEL_GROUPS[index]
         if tuple(getattr(result, "channel_group", ())) != expected_channels:
             raise ValueError("optimizer emitter order/channel groups do not match A10D physical outputs")
+        baseline = current[index]
         if index == A10D_REFERENCE_EMITTER_INDEX:
             if not getattr(result, "is_reference", False):
                 raise ValueError("output 2 must remain the fixed right-CDT reference")
@@ -186,14 +209,10 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
                     or not 0.0 <= reference_delay <= 15.0
                     or not math.isclose(reference_delay, common_offset, rel_tol=0.0, abs_tol=1e-9)):
                 raise ValueError("right-CDT reference delay must equal the optimizer common delay offset")
-            if common_offset > 1e-9:
-                actions.append(WorkflowAction(
-                    "dsp-output-2-common-delay",
-                    "dsp.output_2.delay_ms",
-                    "dsp",
-                    f"Установите на выходе 2 (правый CDT, акустический референс) общую базовую задержку {common_offset:.3f} мс. Это общий сдвиг всей системы, необходимый для реализации относительных задержек; полярность и Phase Rotation референса не меняйте.",
-                    float(common_offset),
-                ))
+            add_if_changed(
+                2, "delay_ms", float(common_offset), baseline.delay_ms,
+                f"Вручную установите на выходе 2 (правый CDT, акустический референс) общую базовую задержку {common_offset:.3f} мс. Это общий сдвиг всей системы; полярность и Phase Rotation референса не меняйте.",
+            )
             continue
         if index in excluded_rear:
             if getattr(result, "optimized", False):
@@ -219,29 +238,18 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
             if channel in seen_channels:
                 raise ValueError("optimizer result contains duplicate DSP output channels")
             seen_channels.add(channel)
-            actions.extend((
-                WorkflowAction(
-                    f"dsp-output-{channel}-delay",
-                    f"dsp.output_{channel}.delay_ms",
-                    "dsp",
-                    f"Вручную установите задержку выхода {channel}: {float(delay):.3f} мс. Кроссоверы и PEQ на этом этапе не меняйте",
-                    float(delay),
-                ),
-                WorkflowAction(
-                    f"dsp-output-{channel}-polarity",
-                    f"dsp.output_{channel}.polarity_deg",
-                    "dsp",
-                    f"Вручную установите отдельный переключатель полярности выхода {channel}: {polarity}°. Кроссоверы и PEQ на этом этапе не меняйте",
-                    polarity,
-                ),
-                WorkflowAction(
-                    f"dsp-output-{channel}-phase-rotation",
-                    f"dsp.output_{channel}.phase_rotation_deg",
-                    "dsp",
-                    f"Вручную установите отдельный Phase Rotation выхода {channel}: {phase}° (шаг 6°). Кроссоверы и PEQ на этом этапе не меняйте",
-                    phase,
-                ),
-            ))
+            add_if_changed(
+                channel, "delay_ms", float(delay), baseline.delay_ms,
+                f"Вручную установите задержку выхода {channel}: {float(delay):.3f} мс. Кроссоверы и PEQ на этом этапе не меняйте",
+            )
+            add_if_changed(
+                channel, "polarity_deg", polarity, baseline.polarity_deg,
+                f"Вручную установите отдельный переключатель полярности выхода {channel}: {polarity}°. Кроссоверы и PEQ на этом этапе не меняйте",
+            )
+            add_if_changed(
+                channel, "phase_rotation_deg", phase, baseline.phase_rotation_deg,
+                f"Вручную установите отдельный Phase Rotation выхода {channel}: {phase}° (шаг 6°). Кроссоверы и PEQ на этом этапе не меняйте",
+            )
     expected_channels = {1, 3, 4, 7, 8} if alignment_scope == "front_stage" else {1, 3, 4, 5, 6, 7, 8}
     if seen_channels != expected_channels:
         raise ValueError("optimizer result does not cover the expected A10D outputs for its alignment scope")
