@@ -4,6 +4,7 @@ import pytest
 
 from awave_phasealign.a10d_guided_plan import (
     build_dsp_adjustment_stage,
+    build_front_alignment_followup_stages,
     build_group_routing_stage,
     build_individual_routing_stage,
 )
@@ -380,3 +381,46 @@ def test_dsp_plan_rejects_reference_delay_inconsistent_with_common_offset():
     })
     with pytest.raises(ValueError, match="reference delay must equal"):
         build_dsp_adjustment_stage(result, _baseline())
+
+def _front_stage_recommendations():
+    result = _recommendations()
+    emitters = list(result.emitters)
+    for index in (4, 5):
+        emitters[index] = SimpleNamespace(
+            channel_group=((5,) if index == 4 else (6,)),
+            is_reference=False, optimized=False, delay_ms=0.0,
+            phase_rotation_deg=0, polarity_inverted=False,
+        )
+    return SimpleNamespace(
+        **{**vars(result), "alignment_scope": "front_stage", "emitters": tuple(emitters)}
+    )
+
+
+def test_front_alignment_followup_places_rear_fill_after_front_dsp_actions():
+    stages = build_front_alignment_followup_stages(
+        _front_stage_recommendations(), _baseline()
+    )
+    assert [stage.stage_id for stage in stages] == [
+        "apply-alignment-recommendations",
+        "optional-rear-fill-after-front-alignment",
+    ]
+    front_keys = {action.key for action in stages[0].actions}
+    rear_keys = {action.key for action in stages[1].actions}
+    assert "dsp.output_5.delay_ms" not in front_keys
+    assert "dsp.output_6.phase_rotation_deg" not in front_keys
+    assert "rear_fill.output_5.target_relative_spl_db" in rear_keys
+    assert "rear_fill.output_6.target_relative_spl_db" in rear_keys
+
+
+def test_front_alignment_followup_can_omit_rear_fill():
+    stages = build_front_alignment_followup_stages(
+        _front_stage_recommendations(), _baseline(), include_rear_fill=False
+    )
+    assert len(stages) == 1
+    assert stages[0].stage_id == "apply-alignment-recommendations"
+
+
+def test_front_alignment_followup_rejects_all_emitter_optimization_scope():
+    with pytest.raises(ValueError, match="front_stage"):
+        build_front_alignment_followup_stages(_recommendations(), _baseline())
+
