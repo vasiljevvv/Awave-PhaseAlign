@@ -79,3 +79,16 @@ def test_controller_closes_log_if_top_level_exception_recording_fails(tmp_path, 
     assert not controller.active
     assert stream.closed
     assert controller.status == "stopped"
+
+
+def test_controller_exposes_folder_picker_exception_as_error(tmp_path):
+    controller = SessionLogController()
+
+    def broken_picker():
+        raise OSError("folder dialog unavailable")
+
+    with pytest.raises(OSError, match="folder dialog unavailable"):
+        controller.start_with_chooser(broken_picker)
+    assert controller.status == "error"
+    assert "folder dialog unavailable" in controller.last_error
+    assert not list(tmp_path.iterdir())
