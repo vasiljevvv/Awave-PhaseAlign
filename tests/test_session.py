@@ -568,3 +568,36 @@ def test_multi_level_linearity_reports_inconclusive_when_repeatability_has_no_co
     assert not result.accepted
     assert result.status == "inconclusive"
     assert result.comparison is None
+
+
+
+def test_linearity_rejects_capture_evidence_with_wrong_level_or_sweep_route():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        summation_context=_summation_context(frequencies),
+    )
+    low = _linearity_captures((_frf(), _frf()), -42.0)
+    high = _linearity_captures((_frf(), _frf()), -30.0)
+    kwargs = dict(
+        low_level_calibration=_level_result(selected=-42.0),
+        high_level_calibration=_level_result(selected=-30.0),
+        low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        minimum_level_separation_db=6.0,
+        context_fingerprint="setup-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        threshold_basis="Synthetic unit-test limits only",
+        threshold_basis_fingerprint="test-basis-v1",
+        max_magnitude_delta_db=0.5, max_phase_delta_deg=5.0,
+        repeatability_min_relative_magnitude_db=-40.0,
+        repeatability_max_magnitude_std_p95_db=1.0,
+        repeatability_max_phase_std_p95_deg=15.0,
+        repeatability_max_phase_std_max_deg=45.0,
+        repeatability_min_phase_consistency_p05=0.95,
+    )
+    bad_level = (replace(high[0], playback_level_dbfs=-29.0), high[1])
+    with pytest.raises(ValueError, match="captured sweep does not match"):
+        session.assess_linearity(low, bad_level, **kwargs)
+    bad_route = (replace(high[0], sweep_channel="right"), high[1])
+    with pytest.raises(ValueError, match="same sweep channel"):
+        session.assess_linearity(low, bad_route, **kwargs)
