@@ -474,3 +474,30 @@ def test_reference_overlap_strength_is_bounded_and_level_sensitive():
 
     assert 0.0 <= result.emitters[0].reference_overlap_strength <= 1.0
     assert result.emitters[0].reference_overlap_strength == pytest.approx(1.0)
+
+
+def test_front_stage_scope_excludes_rear_emitters_from_objective_and_recommendations():
+    frequencies, responses, active, _, _ = _synthetic_system()
+    first = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        alignment_scope="front_stage",
+    )
+    changed_rear = responses.copy()
+    changed_rear[4] *= np.exp(1j * np.deg2rad(137.0)) * 4.0
+    changed_rear[5] *= np.exp(-1j * np.deg2rad(91.0)) * 0.25
+    second = optimize_system_alignment(
+        frequencies, changed_rear, active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        alignment_scope="front_stage",
+    )
+    assert first.alignment_scope == "front_stage"
+    assert first.score == pytest.approx(second.score, abs=1e-14)
+    assert first.emitters[4].optimized is False
+    assert first.emitters[5].optimized is False
+    assert first.emitters[4].overlap_bin_count == 0
+    assert first.emitters[5].overlap_bin_count == 0
+    assert first.emitters[4].delay_ms == 0.0
+    assert first.emitters[5].delay_ms == 0.0
+    for index in (0, 1, 2, 3, 6):
+        assert first.emitters[index] == second.emitters[index]
