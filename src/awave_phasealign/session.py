@@ -284,6 +284,7 @@ class MeasurementSession:
 
     def level_calibration_finished(self, result: LevelCalibrationResult) -> None:
         """Accept only a successful level-calibration result for this exact context."""
+        self.validate_guided_routing()
         if not isinstance(result, LevelCalibrationResult):
             raise TypeError("result must be a LevelCalibrationResult")
         if result.context_fingerprint != self._context_fingerprint:
@@ -307,12 +308,14 @@ class MeasurementSession:
         self._level_calibration = result
 
     def start_repeat_measurement(self) -> None:
+        self.validate_guided_routing()
         self._workflow.start_repeat_measurement()
 
     def record_capture(
         self, analysis: CaptureAnalysis, *, context_fingerprint: str
     ) -> bool:
         """Commit one analysis only when its unchanged measurement context matches."""
+        self.validate_guided_routing()
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
         if context_fingerprint != self._context_fingerprint:
