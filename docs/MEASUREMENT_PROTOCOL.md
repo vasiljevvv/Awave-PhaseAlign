@@ -184,3 +184,39 @@ omitted when either compared complex magnitude is too small.
   Routing must match the specific individual/group capture pattern in the
   accepted protocol; its expected differences between those patterns are not
   themselves a context mismatch.
+
+
+## Multi-level linearity diagnostic
+
+Before a measured complex FRF is used to validate a group sum, the same
+physical emitter must be measured at two or more calibrated sweep levels.
+Each sweep is normalized by its own exact generated digital excitation
+X(f); for a linear time-invariant path, changing the playback level scales
+both the captured response and excitation equally and leaves H(f)=Y(f)/X(f)
+unchanged.
+
+The current diagnostic compares two FRFs only when their frequency grids,
+phase/time origins, measurement-context fingerprints, and acoustic
+reference-path fingerprints match. It reports per-bin magnitude and wrapped
+phase residuals, common valid-bin coverage, and the maximum/RMS deviations.
+Bins invalid in either capture or too close to zero response are excluded.
+
+The diagnostic requires explicit magnitude and phase tolerances. They are not
+universal constants and must not be selected merely to make a test pass. Set
+them only after collecting repeated captures at fixed level and geometry:
+estimate the repeatability distribution separately from the multi-level
+difference, then allocate an explicit uncertainty margin for microphone,
+clock correction, noise, and routing. A linearity decision must be marked
+inconclusive when common valid spectral coverage is insufficient.
+
+This check is distinct from repeatability:
+- Repeatability asks whether repeated captures at one fixed level agree.
+- Linearity asks whether normalized complex FRFs agree across different
+  calibrated levels.
+- Neither check proves absence of all distortion; it only tests level
+dependence visible in the measured band, at the selected microphone
+position and operating conditions.
+
+The initial implementation is a diagnostic primitive. It is not yet wired
+into the session workflow and must not be treated as an automatic permission
+to proceed with group-summation validation.
