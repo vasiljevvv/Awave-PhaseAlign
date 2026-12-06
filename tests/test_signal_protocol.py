@@ -6,7 +6,7 @@ from awave_phasealign.signal_protocol import (
     resample_to_playback_clock, resample_nominal_sample_rate, assess_capture_quality, deconvolve_log_sweep, compute_complex_frf,
     estimate_sweep_start_sample, MarkerDetection, _sample_fractional_positions,
     _refine_marker_pair_separation, compute_complex_frf_from_sweep,
-    _fft_full_convolution,
+    _fft_full_convolution, _unwrap_phase_by_valid_runs,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 from awave_phasealign.quality import assess_ess_harmonic_levels
@@ -1638,3 +1638,25 @@ def test_protocol_signal_rejects_undeclared_audio_outside_marker_and_sweep_windo
     altered[10, 0] = 0.001
     with pytest.raises(ValueError, match="outside marker and sweep"):
         replace(protocol, stereo=altered)
+
+
+def test_phase_unwrap_restarts_at_each_contiguous_valid_frequency_run():
+    true_phase = np.array([0.0, 90.0, 170.0, 200.0, 230.0, 260.0, 350.0, 440.0])
+    transfer = np.exp(1j * np.deg2rad(true_phase))
+    valid = np.array([True, True, True, False, False, True, True, True])
+
+    phase = _unwrap_phase_by_valid_runs(transfer, valid)
+
+    np.testing.assert_allclose(phase[:3], [0.0, 90.0, 170.0], atol=1e-10)
+    # The second run starts on its own principal branch (-100°), rather than
+    # being falsely connected through the invalid gap to the first run (+260°).
+    np.testing.assert_allclose(phase[5:], [-100.0, -10.0, 80.0], atol=1e-10)
+    assert np.isnan(phase[3:5]).all()
+
+
+def test_phase_unwrap_rejects_malformed_validity_mask():
+    transfer = np.ones(8, dtype=np.complex128)
+    with pytest.raises(ValueError, match="matching 1D arrays"):
+        _unwrap_phase_by_valid_runs(transfer, np.ones(8, dtype=np.int8))
+    with pytest.raises(ValueError, match="matching 1D arrays"):
+        _unwrap_phase_by_valid_runs(transfer, np.ones(7, dtype=bool))

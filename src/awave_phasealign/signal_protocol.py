@@ -256,6 +256,29 @@ def _fft_valid_correlation(signal: np.ndarray, template: np.ndarray) -> np.ndarr
     return conv[len(template) - 1:len(signal)]
 
 
+def _unwrap_phase_by_valid_runs(
+    transfer: np.ndarray, valid_mask: np.ndarray,
+) -> np.ndarray:
+    """Unwrap phase independently inside each contiguous valid frequency run.
+
+    Phase branches across invalid gaps are intentionally not connected: the
+    missing band provides no evidence for choosing a 2π branch offset.
+    """
+    values = np.asarray(transfer, dtype=np.complex128)
+    valid = np.asarray(valid_mask)
+    if values.ndim != 1 or valid.shape != values.shape or valid.dtype != np.bool_:
+        raise ValueError("transfer and boolean valid_mask must be matching 1D arrays")
+    if not np.all(np.isfinite(values[valid])):
+        raise ValueError("valid transfer bins must contain finite complex values")
+    phase = np.full(len(values), np.nan, dtype=np.float64)
+    indices = np.flatnonzero(valid)
+    if indices.size:
+        runs = np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1)
+        for run in runs:
+            phase[run] = np.rad2deg(np.unwrap(np.angle(values[run])))
+    return phase
+
+
 def _parabolic_offset(values: np.ndarray, peak_index: int) -> float:
     if peak_index <= 0 or peak_index >= len(values) - 1:
         return 0.0
@@ -870,7 +893,7 @@ def compute_complex_frf(
     magnitude_db = np.full(len(frequencies), np.nan, dtype=np.float64)
     phase_deg = np.full(len(frequencies), np.nan, dtype=np.float64)
     magnitude_db[valid] = 20.0 * np.log10(np.maximum(np.abs(transfer[valid]), 1e-15))
-    phase_deg[valid] = np.rad2deg(np.unwrap(np.angle(transfer[valid])))
+    phase_deg[:] = _unwrap_phase_by_valid_runs(transfer, valid)
     return ComplexFrequencyResponse(
         frequencies_hz=frequencies,
         transfer=transfer,
@@ -986,7 +1009,7 @@ def compute_complex_frf_from_sweep(
     magnitude_db = np.full(len(frequencies), np.nan, dtype=np.float64)
     phase_deg = np.full(len(frequencies), np.nan, dtype=np.float64)
     magnitude_db[valid] = 20.0 * np.log10(np.maximum(np.abs(transfer[valid]), 1e-15))
-    phase_deg[valid] = np.rad2deg(np.unwrap(np.angle(transfer[valid])))
+    phase_deg[:] = _unwrap_phase_by_valid_runs(transfer, valid)
     return ComplexFrequencyResponse(
         frequencies_hz=frequencies,
         transfer=transfer,
