@@ -261,6 +261,8 @@ class MeasurementSession:
         low_level_responses: tuple[ComplexFrequencyResponse, ...],
         high_level_responses: tuple[ComplexFrequencyResponse, ...],
         *,
+        low_level_calibration: LevelCalibrationResult,
+        high_level_calibration: LevelCalibrationResult,
         low_level_dbfs: float,
         high_level_dbfs: float,
         context_fingerprint: str,
@@ -293,6 +295,26 @@ class MeasurementSession:
                 raise ValueError(f"{name} must be finite and non-positive")
         if not low_level_dbfs < high_level_dbfs:
             raise ValueError("low_level_dbfs must be lower than high_level_dbfs")
+        for label, calibration, declared_level in (
+            ("low", low_level_calibration, low_level_dbfs),
+            ("high", high_level_calibration, high_level_dbfs),
+        ):
+            if not isinstance(calibration, LevelCalibrationResult):
+                raise TypeError(f"{label}_level_calibration must be a LevelCalibrationResult")
+            if not calibration.accepted or calibration.reasons or not calibration.reports:
+                raise ValueError(f"{label}-level calibration must be accepted and contain probe evidence")
+            if calibration.context_fingerprint != self._context_fingerprint:
+                raise ValueError(f"{label}-level calibration context does not match the measurement session")
+            if calibration.selected_level_dbfs is None or not math.isclose(
+                calibration.selected_level_dbfs, declared_level, rel_tol=0.0, abs_tol=1e-6
+            ):
+                raise ValueError(f"{label}-level calibration does not match the declared excitation level")
+            calibration.reports[-1].validate()
+            if not math.isclose(
+                calibration.reports[-1].playback_level_dbfs,
+                declared_level, rel_tol=0.0, abs_tol=1e-6
+            ):
+                raise ValueError(f"{label}-level probe evidence does not match the declared excitation level")
         if not isinstance(threshold_basis, str) or not threshold_basis.strip():
             raise ValueError("threshold_basis must explain the repeatability/uncertainty derivation")
         if not isinstance(threshold_basis_fingerprint, str) or not threshold_basis_fingerprint.strip():
