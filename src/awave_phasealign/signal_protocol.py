@@ -380,6 +380,25 @@ def _refine_marker_pair_separation(
     return float(corrected_second), similarity
 
 
+def _normalized_template_score_at(
+    recording: np.ndarray,
+    template: np.ndarray,
+    start_sample: int,
+) -> float:
+    """Return normalized template fit at one integer start position."""
+    x = np.asarray(recording, dtype=np.float64)
+    t = np.asarray(template, dtype=np.float64)
+    start = int(start_sample)
+    end = start + len(t)
+    if start < 0 or end > len(x) or len(t) == 0:
+        return 0.0
+    window = x[start:end]
+    denominator = float(np.sqrt(np.dot(window, window) * np.dot(t, t)))
+    if denominator <= 1e-24:
+        return 0.0
+    return float(np.clip(abs(np.dot(window, t)) / denominator, 0.0, 1.0))
+
+
 def _scale_marker_template_for_capture_clock(
     template: np.ndarray,
     capture_samples_per_playback_sample: float,
@@ -562,8 +581,20 @@ def detect_two_markers(
     # its separation. Estimate the coarse clock scale from the integer peaks,
     # then fit both absolute arrivals with a template on that capture grid.
     coarse_clock_ratio = (second_idx - first_idx) / expected_separation_samples
-    capture_template = _scale_marker_template_for_capture_clock(
+    scaled_template = _scale_marker_template_for_capture_clock(
         template, coarse_clock_ratio,
+    )
+    # A separation change alone is ambiguous: it may be clock scale or an
+    # acoustic-path delay change. Use the scaled template only when it improves
+    # the waveform fit at both marker locations, not merely because the
+    # measured interval differs from the nominal playback interval.
+    original_fit = min(first_peak, second_peak)
+    scaled_fit = min(
+        _normalized_template_score_at(x, scaled_template, first_idx),
+        _normalized_template_score_at(x, scaled_template, second_idx),
+    )
+    capture_template = (
+        scaled_template if scaled_fit > original_fit + 1e-4 else template
     )
     p1 = _refine_template_peak(x, capture_template, first_idx)
     p2 = _refine_template_peak(x, capture_template, second_idx)
