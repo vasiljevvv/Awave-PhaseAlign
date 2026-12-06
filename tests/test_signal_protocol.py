@@ -311,6 +311,14 @@ def test_end_to_end_fractional_phase_origin_survives_reference_marker_and_multip
     )
     assert result.quality_report.accepted
     assert result.frf is not None
+    measured_relative_delay = (
+        result.deconvolution.detected_peak_sample
+        - result.deconvolution.expected_linear_peak_sample
+    )
+    assert abs(measured_relative_delay - 140.35) < 0.05, (
+        measured_relative_delay, result.sweep_start_sample,
+        result.clock_estimate.marker_1.sample_position,
+    )
     frequencies = result.frf.frequencies_hz
     expected = np.fft.rfft(target_ir, n=131_072) * np.exp(
         2j * np.pi * frequencies * 120.0 / sample_rate
