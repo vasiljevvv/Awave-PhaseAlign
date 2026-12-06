@@ -13,6 +13,8 @@ from awave_phasealign.a10d_guided_plan import (
     build_individual_routing_stage,
 )
 from awave_phasealign.guided_workflow import GuidedWorkflow
+from awave_phasealign.physical_delay import PhysicalDelaySolution
+from awave_phasealign.a10d_guided_plan import build_physical_delay_adjustment_stage
 from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
 from awave_phasealign.rigid_group_delay import RigidGroupDelayResult
 
@@ -24,6 +26,26 @@ def _baseline(*, user_confirmed=True):
     )
 
 
+
+def _physical_workflow(state):
+    delays = tuple(state.as_emitter_dict()[i].delay_ms for i in range(7))
+    solution = PhysicalDelaySolution(
+        target_delays_ms=delays,
+        relative_arrival_ms=(0.0,) * 7,
+        geometry_residual_ms=(0.0,) * 7,
+        common_offset_ms=0.0,
+        reference_emitter_index=1,
+        participating_emitter_indices=tuple(range(7)),
+        sound_speed_m_s=343.0,
+        geometry_tolerance_ms=0.0,
+    )
+    stage = build_physical_delay_adjustment_stage(solution, state)
+    workflow = GuidedWorkflow((stage,))
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    workflow.advance()
+    return workflow
+
+
 def _recommendations(*, optimized=True, phase_model_verified=False):
     channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
     emitters = tuple(
@@ -31,7 +53,7 @@ def _recommendations(*, optimized=True, phase_model_verified=False):
             channel_group=group,
             is_reference=(index == 1),
             optimized=(optimized if index != 1 else False),
-            delay_ms=(0.0 if index == 1 else 4.25 + index),
+            delay_ms=0.0,
             phase_rotation_deg=(0 if index == 1 else index * 6),
             polarity_inverted=(index % 2 == 0),
         )
@@ -100,49 +122,58 @@ def test_routing_plan_rejects_unknown_emitter_or_group():
         build_group_routing_stage("all_speakers_at_once")
 
 
-def test_dsp_plan_requires_complete_user_confirmed_baseline():
+def test_dsp_plan_requires_complete_user_confirmed_baseline_and_physical_stage():
     result = _recommendations()
     with pytest.raises(RuntimeError, match="not explicitly user-confirmed"):
-        build_dsp_adjustment_stage(result, _baseline(user_confirmed=False))
+        build_dsp_adjustment_stage(result, _baseline(user_confirmed=False), workflow=_physical_workflow(_baseline()))
     incomplete = A10DDSPState(((1, A10DEmitterDSPState(0.0, 0, 0)),), True)
     with pytest.raises(RuntimeError, match="incomplete"):
-        build_dsp_adjustment_stage(result, incomplete)
+        build_dsp_adjustment_stage(result, incomplete, workflow=_physical_workflow(_baseline()))
+    with pytest.raises(TypeError, match="confirmed physical-delay history"):
+        build_dsp_adjustment_stage(result, _baseline(), workflow=None)
 
 
-def test_dsp_plan_emits_only_values_that_differ_from_confirmed_baseline():
+def test_dsp_plan_rejects_stale_physical_delay_confirmation():
+    baseline = _baseline()
+    workflow = _physical_workflow(baseline)
+    changed_items = list(baseline.emitters)
+    changed_items[0] = (0, A10DEmitterDSPState(0.25, 0, 0))
+    changed = A10DDSPState(tuple(changed_items), True)
+    with pytest.raises(RuntimeError, match="no longer match"):
+        build_dsp_adjustment_stage(
+            _recommendations(), changed, workflow=workflow,
+        )
+
+
+def test_dsp_plan_preserves_physical_delays_and_applies_only_phase_controls():
     result = _recommendations()
     baseline_items = list(_baseline().emitters)
     baseline_items[0] = (0, A10DEmitterDSPState(4.25, 180, 0))
     baseline_items[2] = (2, A10DEmitterDSPState(6.25, 0, 6))
     baseline = A10DDSPState(tuple(baseline_items), True)
-    stage = build_dsp_adjustment_stage(result, baseline)
+    stage = build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
     actions = {action.key: action for action in stage.actions}
-    # Optimizer outputs are corrections: they are added to the measured DSP baseline.
-    assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(8.5)
+    assert not any(key.endswith(".delay_ms") for key in actions)
     assert actions["dsp.output_1.polarity_deg"].desired_value == 0
     assert "dsp.output_1.phase_rotation_deg" not in actions
-    assert actions["dsp.output_3.delay_ms"].desired_value == pytest.approx(12.5)
     assert actions["dsp.output_3.polarity_deg"].desired_value == 180
     assert actions["dsp.output_3.phase_rotation_deg"].desired_value == 18
 
 
 def test_dsp_plan_maps_delay_polarity_and_rotation_to_each_physical_output():
-    stage = build_dsp_adjustment_stage(_recommendations(), _baseline())
+    stage = build_dsp_adjustment_stage(_recommendations(), _baseline(), workflow=_physical_workflow(_baseline()))
     actions = {action.key: action for action in stage.actions}
-    assert "dsp.output_2.delay_ms" not in actions
+    assert not any(key.endswith(".delay_ms") for key in actions)
     assert "dsp.output_2.phase_rotation_deg" not in actions
-    assert actions["dsp.output_1.delay_ms"].desired_value == 4.25
     assert actions["dsp.output_1.polarity_deg"].desired_value == 180
     assert "dsp.output_1.phase_rotation_deg" not in actions
-    assert actions["dsp.output_7.delay_ms"].desired_value == 10.25
-    assert actions["dsp.output_8.delay_ms"].desired_value == 10.25
     assert actions["dsp.output_7.phase_rotation_deg"].desired_value == 36
     assert actions["dsp.phase_model_acknowledgement"].category == "warning"
 
 
 def test_dsp_plan_rejects_unoptimized_emitter_and_illegal_a10d_values():
     with pytest.raises(ValueError, match="valid alignment candidate"):
-        build_dsp_adjustment_stage(_recommendations(optimized=False), _baseline())
+        build_dsp_adjustment_stage(_recommendations(optimized=False), _baseline(), workflow=_physical_workflow(_baseline()))
 
     invalid = _recommendations()
     bad = list(invalid.emitters)
@@ -151,24 +182,24 @@ def test_dsp_plan_rejects_unoptimized_emitter_and_illegal_a10d_values():
         delay_ms=15.1, phase_rotation_deg=0, polarity_inverted=False,
     )
     invalid.emitters = tuple(bad)
-    with pytest.raises(ValueError, match="delay"):
-        build_dsp_adjustment_stage(invalid, _baseline())
+    with pytest.raises(ValueError, match="delay correction"):
+        build_dsp_adjustment_stage(invalid, _baseline(), workflow=_physical_workflow(_baseline()))
 
     invalid = _recommendations()
     bad = list(invalid.emitters)
     bad[0] = SimpleNamespace(
         channel_group=(1,), is_reference=False, optimized=True,
-        delay_ms=1.0, phase_rotation_deg=13, polarity_inverted=False,
+        delay_ms=0.0, phase_rotation_deg=13, polarity_inverted=False,
     )
     invalid.emitters = tuple(bad)
     with pytest.raises(ValueError, match="Phase Rotation"):
-        build_dsp_adjustment_stage(invalid, _baseline())
+        build_dsp_adjustment_stage(invalid, _baseline(), workflow=_physical_workflow(_baseline()))
 
 
 def test_dsp_plan_surfaces_nonconvergence_and_preserves_360_degree_limit():
     result = _recommendations()
     result.converged = False
-    stage = build_dsp_adjustment_stage(result, _baseline())
+    stage = build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
     actions = {action.key: action for action in stage.actions}
     assert actions["dsp.optimizer_convergence_acknowledgement"].category == "warning"
 
@@ -179,7 +210,7 @@ def test_dsp_plan_surfaces_nonconvergence_and_preserves_360_degree_limit():
         delay_ms=0.0, phase_rotation_deg=360, polarity_inverted=False,
     )
     result.emitters = tuple(changed)
-    stage = build_dsp_adjustment_stage(result, _baseline())
+    stage = build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
     actions = {action.key: action for action in stage.actions}
     # 360° is physically equivalent to 0°; composition uses canonical modulo-360 state.
     assert "dsp.output_1.phase_rotation_deg" not in actions
@@ -194,7 +225,7 @@ def test_dsp_plan_rejects_wrong_reference_assignment():
     )
     result.emitters = tuple(changed)
     with pytest.raises(ValueError, match="only the right CDT"):
-        build_dsp_adjustment_stage(result, _baseline())
+        build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
 
 
 def test_guided_workflow_diff_avoids_repeating_unchanged_dsp_routing_actions():
@@ -341,12 +372,9 @@ def test_front_stage_dsp_plan_skips_rear_outputs_and_marks_them_for_separate_sta
             phase_rotation_deg=0, polarity_inverted=False,
         )
     result = SimpleNamespace(**{**vars(result), "alignment_scope": "front_stage", "emitters": tuple(emitters)})
-    stage = build_dsp_adjustment_stage(result, _baseline())
+    stage = build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
     actions = {action.key: action for action in stage.actions}
-    assert "dsp.output_5.delay_ms" not in actions
-    assert "dsp.output_6.delay_ms" not in actions
-    assert "dsp.output_3.delay_ms" in actions
-    assert "dsp.output_7.delay_ms" in actions
+    assert not any(key.endswith(".delay_ms") for key in actions)
     assert actions["optimizer.rear_emitters.front_stage_weight"].desired_value == 0.0
 
 
@@ -356,54 +384,40 @@ def test_front_stage_dsp_plan_rejects_rear_result_marked_as_optimized():
     emitters[4] = SimpleNamespace(**{**vars(emitters[4]), "optimized": True})
     result = SimpleNamespace(**{**vars(result), "alignment_scope": "front_stage", "emitters": tuple(emitters)})
     with pytest.raises(ValueError, match="rear emitters"):
-        build_dsp_adjustment_stage(result, _baseline())
+        build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
 
 
-def test_dsp_plan_applies_common_delay_offset_to_reference_without_changing_its_phase_controls():
+def test_dsp_plan_rejects_common_delay_offset_after_physical_baseline():
     result = _recommendations()
-    emitters = list(result.emitters)
-    emitters[1] = SimpleNamespace(
-        channel_group=(2,), is_reference=True, optimized=False,
-        delay_ms=2.5, phase_rotation_deg=0, polarity_inverted=False,
-    )
-    result = SimpleNamespace(**{
-        **vars(result),
-        "emitters": tuple(emitters),
-        "common_delay_offset_ms": 2.5,
-    })
-
-    stage = build_dsp_adjustment_stage(result, _baseline())
-    actions = {action.key: action for action in stage.actions}
-    assert actions["dsp.output_2.delay_ms"].desired_value == 2.5
-    assert actions["dsp.output_2.delay_ms"].category == "dsp"
-    assert "dsp.output_2.phase_rotation_deg" not in actions
-    assert "dsp.output_2.polarity_deg" not in actions
+    result = SimpleNamespace(**{**vars(result), "common_delay_offset_ms": 2.5})
+    with pytest.raises(ValueError, match="cannot alter delays"):
+        build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
 
 
-def test_dsp_plan_composes_delay_and_phase_corrections_with_nonzero_baseline():
+def test_dsp_plan_composes_phase_corrections_without_moving_physical_delays():
     result = _recommendations()
     baseline_items = list(_baseline().emitters)
     baseline_items[0] = (0, A10DEmitterDSPState(3.0, 180, 30))
     baseline = A10DDSPState(tuple(baseline_items), True)
-    stage = build_dsp_adjustment_stage(result, baseline)
+    stage = build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
     actions = {action.key: action for action in stage.actions}
-    assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(7.25)
+    assert "dsp.output_1.delay_ms" not in actions
     # Baseline net phase 210° plus correction net phase 180° = 30°.
     assert actions["dsp.output_1.polarity_deg"].desired_value == 0
     # Phase Rotation is already 30° in the baseline; only polarity changes. 
     assert "dsp.output_1.phase_rotation_deg" not in actions
 
 
-def test_dsp_plan_rejects_composed_delay_over_a10d_limit():
+def test_dsp_plan_preserves_physical_delay_near_a10d_limit():
     result = _recommendations()
     baseline_items = list(_baseline().emitters)
     baseline_items[0] = (0, A10DEmitterDSPState(12.0, 0, 0))
     baseline = A10DDSPState(tuple(baseline_items), True)
-    with pytest.raises(ValueError, match="exceeds the A10D 15 ms limit"):
-        build_dsp_adjustment_stage(result, baseline)
+    stage = build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
+    assert "dsp.output_1.delay_ms" not in {a.key for a in stage.actions}
 
 
-def test_dsp_plan_composes_common_reference_delay_with_existing_reference_delay():
+def test_dsp_plan_rejects_common_reference_delay_offset():
     result = _recommendations()
     emitters = list(result.emitters)
     emitters[1] = SimpleNamespace(
@@ -417,11 +431,8 @@ def test_dsp_plan_composes_common_reference_delay_with_existing_reference_delay(
     baseline_items = list(_baseline().emitters)
     baseline_items[1] = (1, A10DEmitterDSPState(4.0, 180, 36))
     baseline = A10DDSPState(tuple(baseline_items), True)
-    stage = build_dsp_adjustment_stage(result, baseline)
-    actions = {action.key: action for action in stage.actions}
-    assert actions["dsp.output_2.delay_ms"].desired_value == pytest.approx(6.5)
-    assert "dsp.output_2.polarity_deg" not in actions
-    assert "dsp.output_2.phase_rotation_deg" not in actions
+    with pytest.raises(ValueError, match="cannot alter delays"):
+        build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
 
 
 def test_dsp_plan_rejects_common_offset_that_pushes_reference_over_fifteen_ms():
@@ -438,8 +449,8 @@ def test_dsp_plan_rejects_common_offset_that_pushes_reference_over_fifteen_ms():
     baseline_items = list(_baseline().emitters)
     baseline_items[1] = (1, A10DEmitterDSPState(13.0, 180, 36))
     baseline = A10DDSPState(tuple(baseline_items), True)
-    with pytest.raises(ValueError, match="common delay correction would exceed"):
-        build_dsp_adjustment_stage(result, baseline)
+    with pytest.raises(ValueError, match="cannot alter delays"):
+        build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
 
 
 def test_dsp_plan_rejects_reference_delay_inconsistent_with_common_offset():
@@ -448,8 +459,8 @@ def test_dsp_plan_rejects_reference_delay_inconsistent_with_common_offset():
         **vars(result),
         "common_delay_offset_ms": 2.5,
     })
-    with pytest.raises(ValueError, match="reference delay must equal"):
-        build_dsp_adjustment_stage(result, _baseline())
+    with pytest.raises(ValueError, match="cannot alter delays"):
+        build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
 
 def _front_stage_recommendations():
     result = _recommendations()
@@ -467,7 +478,7 @@ def _front_stage_recommendations():
 
 def test_front_alignment_followup_places_rear_fill_after_front_dsp_actions():
     stages = build_front_alignment_followup_stages(
-        _front_stage_recommendations(), _baseline()
+        _front_stage_recommendations(), _baseline(), workflow=_physical_workflow(_baseline())
     )
     assert [stage.stage_id for stage in stages] == [
         "apply-alignment-recommendations",
@@ -483,7 +494,7 @@ def test_front_alignment_followup_places_rear_fill_after_front_dsp_actions():
 
 def test_front_alignment_followup_can_omit_rear_fill():
     stages = build_front_alignment_followup_stages(
-        _front_stage_recommendations(), _baseline(), include_rear_fill=False
+        _front_stage_recommendations(), _baseline(), workflow=_physical_workflow(_baseline()), include_rear_fill=False
     )
     assert len(stages) == 1
     assert stages[0].stage_id == "apply-alignment-recommendations"
@@ -491,7 +502,7 @@ def test_front_alignment_followup_can_omit_rear_fill():
 
 def test_front_alignment_followup_rejects_all_emitter_optimization_scope():
     with pytest.raises(ValueError, match="front_stage"):
-        build_front_alignment_followup_stages(_recommendations(), _baseline())
+        build_front_alignment_followup_stages(_recommendations(), _baseline(), workflow=_physical_workflow(_baseline()))
 
 
 
@@ -503,7 +514,7 @@ def test_dsp_plan_surfaces_continuous_reference_overlap_without_inventing_cutoff
         item.direct_reference_overlap_low_hz = 100.0 if index == 0 else None
         item.direct_reference_overlap_high_hz = 400.0 if index == 0 else None
         item.direct_reference_overlap_span_octaves = 2.0 if index == 0 else None
-    stage = build_dsp_adjustment_stage(result, _baseline())
+    stage = build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
     diagnostic = next(
         action for action in stage.actions
         if action.key == "dsp.reference_overlap_diagnostic_acknowledgement"
@@ -524,7 +535,7 @@ def test_dsp_plan_rejects_invalid_reference_overlap_diagnostic():
         item.overlap_bin_count = 80
     result.emitters[0].reference_overlap_strength = float("nan")
     with pytest.raises(ValueError, match="overlap diagnostic"):
-        build_dsp_adjustment_stage(result, _baseline())
+        build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
 
 
 def test_dsp_plan_rejects_invalid_direct_reference_overlap_range():
@@ -539,7 +550,7 @@ def test_dsp_plan_rejects_invalid_direct_reference_overlap_range():
     result.emitters[0].direct_reference_overlap_high_hz = 100.0
     result.emitters[0].direct_reference_overlap_span_octaves = 2.0
     with pytest.raises(ValueError, match="direct overlap diagnostic"):
-        build_dsp_adjustment_stage(result, _baseline())
+        build_dsp_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
 
 
 
@@ -618,39 +629,19 @@ def test_a10d_alignment_phase_rejects_inconsistent_scope(kind, indices, provisio
 
 def test_rigid_front_subwoofer_stage_outputs_only_concrete_delay_values():
     result = RigidGroupDelayResult(
-        front_block_shift_ms=2.0,
-        subwoofer_shift_ms=1.0,
-        delay_shifts_ms=(2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 1.0),
-        target_delays_ms=(2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 1.0),
+        front_block_shift_ms=0.0,
+        subwoofer_shift_ms=0.0,
+        delay_shifts_ms=(0.0,) * 7,
+        target_delays_ms=(0.0,) * 7,
         objective_score=0.98,
         overlap_bin_count=40,
         evaluated_candidates=121,
         source_dsp_state_fingerprint=_baseline().fingerprint(),
         phase_repeatability_was_supplied=True,
     )
-    stage = build_rigid_front_subwoofer_adjustment_stage(result, _baseline())
-    actions = {action.action_id: action for action in stage.actions}
-    expected_ids = {
-        "dsp-output-1-rigid-delay", "dsp-output-2-rigid-delay",
-        "dsp-output-3-rigid-delay", "dsp-output-4-rigid-delay",
-        "dsp-output-7-rigid-delay", "dsp-output-8-rigid-delay",
-    }
-    assert {key for key in actions if key.startswith("dsp-output-")} == expected_ids
-    assert {
-        actions[action_id].key for action_id in expected_ids
-    } == {
-        "dsp.output_1.delay_ms", "dsp.output_2.delay_ms",
-        "dsp.output_3.delay_ms", "dsp.output_4.delay_ms",
-        "dsp.output_7.delay_ms", "dsp.output_8.delay_ms",
-    }
-    assert all(
-        actions[f"dsp-output-{channel}-rigid-delay"].desired_value == 2.0
-        for channel in (1, 2, 3, 4)
-    )
-    assert actions["dsp-output-7-rigid-delay"].desired_value == 1.0
-    assert actions["dsp-output-8-rigid-delay"].desired_value == 1.0
-    assert not any("output_5" in action.key or "output_6" in action.key
-                   for action in stage.actions)
+    stage = build_rigid_front_subwoofer_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
+    assert not any(action.category == "dsp" for action in stage.actions)
+    assert any(action.key == "dsp.front_subwoofer.rigid_block_review" for action in stage.actions)
 
 
 def test_rigid_front_subwoofer_stage_rejects_non_rigid_front_shifts():
@@ -666,22 +657,11 @@ def test_rigid_front_subwoofer_stage_rejects_non_rigid_front_shifts():
         phase_repeatability_was_supplied=True,
     )
     with pytest.raises(ValueError, match="identical rigid front-block shift"):
-        build_rigid_front_subwoofer_adjustment_stage(result, _baseline())
+        build_rigid_front_subwoofer_adjustment_stage(result, _baseline(), workflow=_physical_workflow(_baseline()))
 
 
 
 def test_rigid_front_subwoofer_stage_rejects_changed_dsp_baseline_after_optimization():
-    result = RigidGroupDelayResult(
-        front_block_shift_ms=1.0,
-        subwoofer_shift_ms=0.0,
-        delay_shifts_ms=(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0),
-        target_delays_ms=(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0),
-        objective_score=0.98,
-        overlap_bin_count=40,
-        evaluated_candidates=121,
-        source_dsp_state_fingerprint=_baseline().fingerprint(),
-        phase_repeatability_was_supplied=True,
-    )
     changed_state = A10DDSPState(
         tuple(
             (index, A10DEmitterDSPState(0.5 if index == 6 else 0.0, 0, 0))
@@ -689,8 +669,19 @@ def test_rigid_front_subwoofer_stage_rejects_changed_dsp_baseline_after_optimiza
         ),
         user_confirmed=True,
     )
+    result = RigidGroupDelayResult(
+        front_block_shift_ms=0.0,
+        subwoofer_shift_ms=0.0,
+        delay_shifts_ms=(0.0,) * 7,
+        target_delays_ms=tuple(changed_state.as_emitter_dict()[i].delay_ms for i in range(7)),
+        objective_score=0.98,
+        overlap_bin_count=40,
+        evaluated_candidates=121,
+        source_dsp_state_fingerprint=_baseline().fingerprint(),
+        phase_repeatability_was_supplied=True,
+    )
     with pytest.raises(ValueError, match="different DSP baseline"):
-        build_rigid_front_subwoofer_adjustment_stage(result, changed_state)
+        build_rigid_front_subwoofer_adjustment_stage(result, changed_state, workflow=_physical_workflow(changed_state))
 
 
 
@@ -700,7 +691,7 @@ def test_rear_pair_stage_emits_only_rear_outputs_and_preserves_confirmed_baselin
     baseline_items[4] = (4, A10DEmitterDSPState(3.0, 0, 0))
     baseline_items[5] = (5, A10DEmitterDSPState(4.0, 180, 6))
     baseline = A10DDSPState(tuple(baseline_items), True)
-    shifts = (0.0, 0.0, 0.0, 0.0, 1.25, -0.5, 0.0)
+    shifts = (0.0,) * 7
     targets = tuple(baseline.as_emitter_dict()[i].delay_ms + shifts[i] for i in range(7))
     result = RearPairDelayResult(
         delay_shifts_ms=shifts, target_delays_ms=targets,
@@ -708,11 +699,9 @@ def test_rear_pair_stage_emits_only_rear_outputs_and_preserves_confirmed_baselin
         source_dsp_state_fingerprint=baseline.fingerprint(),
         phase_repeatability_was_supplied=True,
     )
-    stage = build_rear_pair_adjustment_stage(result, baseline)
+    stage = build_rear_pair_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
     dsp = [a for a in stage.actions if a.category == "dsp"]
-    assert {a.key for a in dsp} == {"dsp.output_5.delay_ms", "dsp.output_6.delay_ms"}
-    assert {a.desired_value for a in dsp} == {4.25, 3.5}
-    assert all("Phase Rotation" in a.instruction for a in dsp)
+    assert dsp == []
     assert stage.provisional if hasattr(stage, "provisional") else True
 
 
@@ -721,8 +710,8 @@ def test_rear_pair_stage_rejects_stale_baseline_and_front_changes():
     from awave_phasealign.rear_pair_delay import RearPairDelayResult
     baseline = _baseline()
     result = RearPairDelayResult(
-        delay_shifts_ms=(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
-        target_delays_ms=(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        delay_shifts_ms=(0.0,) * 7,
+        target_delays_ms=(0.0,) * 7,
         objective_score=0.9, overlap_bin_count=12, evaluated_candidates=9,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         phase_repeatability_was_supplied=True,
@@ -731,11 +720,11 @@ def test_rear_pair_stage_rejects_stale_baseline_and_front_changes():
     changed_items[4] = (4, A10DEmitterDSPState(0.25, 0, 0))
     changed_baseline = A10DDSPState(tuple(changed_items), True)
     with pytest.raises(ValueError, match="different DSP baseline"):
-        build_rear_pair_adjustment_stage(result, changed_baseline)
+        build_rear_pair_adjustment_stage(result, changed_baseline, workflow=_physical_workflow(changed_baseline))
     bad = replace(result, delay_shifts_ms=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
                   target_delays_ms=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0))
-    with pytest.raises(ValueError, match="must not change"):
-        build_rear_pair_adjustment_stage(bad, baseline)
+    with pytest.raises(ValueError, match="locked"):
+        build_rear_pair_adjustment_stage(bad, baseline, workflow=_physical_workflow(baseline))
 
 
 def test_physical_delay_stage_emits_absolute_nonnegative_values_for_all_emitters():

@@ -612,12 +612,14 @@ def test_system_optimizer_defaults_to_front_stage_scope_and_can_opt_in_all_emitt
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
     observed = []
+    observed_delay_grids = []
 
     def fake_optimizer(frequency_hz, responses, *, active_masks,
                        delay_candidates_ms, phase_repeatability=None,
                        allow_polarity_inversion=True, max_iterations=20,
                        alignment_scope="all_emitters"):
         observed.append(alignment_scope)
+        observed_delay_grids.append(np.asarray(delay_candidates_ms).copy())
         return SystemAlignmentResult(
             emitters=(), score=0.0, iterations=0, converged=False,
             evaluated_candidates=0, overlap_bin_count=3,
@@ -640,6 +642,7 @@ def test_system_optimizer_defaults_to_front_stage_scope_and_can_opt_in_all_emitt
     finally:
         monkeypatch.undo()
     assert observed == ["front_stage", "all_emitters"]
+    assert all(np.array_equal(grid, np.array([0.0])) for grid in observed_delay_grids)
 
 
 
@@ -674,8 +677,8 @@ def test_system_optimizer_supports_rigid_front_subwoofer_scope_with_confirmed_ds
     assert result.source_dsp_state_fingerprint == baseline.fingerprint()
     assert result.acoustic_crossover_fingerprint
     assert isinstance(result.crossover_diagnostics, tuple)
-    assert len(set(result.delay_shifts_ms[:4])) == 1
-    assert result.delay_shifts_ms[4:6] == (0.0, 0.0)
+    assert result.delay_shifts_ms == (0.0,) * 7
+    assert result.target_delays_ms == (0.0,) * 7
 
 
 def test_system_optimizer_requires_confirmed_complete_baseline_for_rigid_scope():
@@ -755,6 +758,6 @@ def test_rear_pair_scope_uses_only_tonemix_objective_and_confirmed_state():
     assert result.alignment_scope == "rear_pair_isolated"
     assert result.objective_emitter_indices == (4, 5)
     assert result.source_dsp_state_fingerprint == baseline.fingerprint()
-    assert result.delay_shifts_ms[:4] == (0.0, 0.0, 0.0, 0.0)
-    assert result.delay_shifts_ms[6] == 0.0
+    assert result.delay_shifts_ms == (0.0,) * 7
+    assert result.target_delays_ms == tuple(float(i) * 0.25 for i in range(7))
     assert result.phase_repeatability_was_supplied

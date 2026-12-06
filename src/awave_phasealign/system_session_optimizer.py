@@ -1,4 +1,4 @@
-"""Build phase-alignment input from accepted REW-baselined measurement sessions.
+"""Build phase-alignment input from accepted REW-baselined sessions with locked physical delays.
 
 Every emitter must declare its acoustic crossover baseline. Measured FRFs,
 not nominal filter labels, remain authoritative for actual spectral overlap.
@@ -44,14 +44,19 @@ def optimize_measured_system(
     places it in RECOMMENDATION state.
 
     `alignment_scope="front_stage"` is the default: rear Tonemix channels 5/6 are
-    excluded from the phase/time objective and returned as unoptimized. Use
+    excluded from the phase objective and returned as unoptimized. Use
     `alignment_scope="all_emitters"` only for a separately intended all-source task.
-    `alignment_scope="rear_pair_isolated"` optimizes only the Tonemix L/R sum and emits delay corrections for outputs 5–6; the right CDT remains the capture timing marker but is not an acoustic objective emitter. It also requires a matching confirmed baseline.\n    `alignment_scope="rear_pair_isolated"` optimizes only the Tonemix L/R sum and emits delay corrections for outputs 5–6; the right CDT remains the capture timing marker but is not an acoustic objective emitter. It requires a matching confirmed baseline.
-    `alignment_scope="front_subwoofer_rigid"` requires a complete confirmed DSP
-    baseline whose fingerprint matches the measurement context. It evaluates
-    the bass objective (R6 L/R + sub) while moving CDT+R6 as one rigid front block
-    or moving the linked subwoofer as one emitter; no individual front channel
-    can move independently in this mode.
+    `alignment_scope="rear_pair_isolated"` evaluates the Tonemix L/R sum independently;
+    `alignment_scope="front_subwoofer_rigid"` evaluates the bass sum (R6 L/R + sub)
+    while preserving the rigid front-block grouping. These diagnostic scopes require
+    a matching confirmed DSP baseline. In every scope, the actual workflow passes
+    a zero-only delay grid after physical delays have been confirmed. The public
+    `delay_candidates_ms` argument is retained for compatibility but is not used
+    to recommend further time shifts.
+
+    Physical time alignment is performed first by the separate all-emitter geometry stage.
+    This optimizer then adjusts only polarity and discrete Phase Rotation. Delay
+    correction is locked until a measured uncertainty bound and repeat confirmation exist.
 
     REW remains responsible for the acoustic response, crossover and EQ baseline;
     this function never alters them. Every session must explicitly declare HPF
@@ -286,7 +291,7 @@ def optimize_measured_system(
             responses,
             active_masks=usable_masks,
             current_delay_ms=current_delays,
-            shift_candidates_ms=delay_candidates_ms,
+            shift_candidates_ms=np.asarray([0.0], dtype=np.float64),
             phase_repeatability=phase_repeatability_weights,
         )
         return replace(
@@ -306,7 +311,7 @@ def optimize_measured_system(
             responses,
             active_masks=usable_masks,
             current_delay_ms=current_delays,
-            shift_candidates_ms=delay_candidates_ms,
+            shift_candidates_ms=np.asarray([0.0], dtype=np.float64),
             phase_repeatability=phase_repeatability_weights,
         )
         return replace(
@@ -319,7 +324,7 @@ def optimize_measured_system(
         first_grid,
         responses,
         active_masks=usable_masks,
-        delay_candidates_ms=delay_candidates_ms,
+        delay_candidates_ms=np.asarray([0.0], dtype=np.float64),
         phase_repeatability=phase_repeatability_weights,
         allow_polarity_inversion=allow_polarity_inversion,
         max_iterations=max_iterations,

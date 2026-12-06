@@ -14,11 +14,36 @@ from .global_optimizer import (
     A10D_EMITTER_CHANNEL_GROUPS,
     A10D_REFERENCE_EMITTER_INDEX,
 )
-from .guided_workflow import WorkflowAction, WorkflowStage
+from .guided_workflow import GuidedWorkflow, WorkflowAction, WorkflowStage
 from .summation_diagnostics import A10D_SUMMATION_GROUPS
 from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 from .a10d_dsp_state import A10DDSPState
 from .physical_delay import PhysicalDelaySolution
+
+_PHYSICAL_DELAY_STAGE_ID = "apply-physical-arrival-delays"
+
+
+def require_confirmed_physical_delay_baseline(workflow: GuidedWorkflow, current_state: A10DDSPState) -> None:
+    """Require the confirmed seven-emitter geometry stage to remain current."""
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
+    if not isinstance(workflow, GuidedWorkflow):
+        raise TypeError("workflow must contain confirmed physical-delay history")
+    workflow.require_stage_confirmation(_PHYSICAL_DELAY_STAGE_ID)
+    snapshot = workflow.confirmed_snapshot.as_dict()
+    expected = current_state.to_snapshot_values()
+    for channel in range(1, 9):
+        key = f"dsp.output_{channel}.delay_ms"
+        value = snapshot.get(key)
+        if (key not in expected or isinstance(value, bool)
+                or not isinstance(value, (int, float)) or not math.isfinite(value)
+                or not math.isclose(float(value), float(expected[key]), rel_tol=0.0, abs_tol=1e-9)):
+            raise RuntimeError("current DSP delays no longer match the confirmed seven-emitter physical baseline")
+    if snapshot.get("alignment.physical_delay_geometry_review") != "all_seven_emitters_geometry_checked":
+        raise RuntimeError("seven-emitter acoustic geometry review has not been confirmed")
+
+
 
 
 # Physical emitter order: CDT-L, CDT-R, front R6-L/R, rear Tonemix-L/R, sub.
@@ -154,7 +179,7 @@ def build_group_routing_stage(group_name: str) -> WorkflowStage:
     )
 
 
-def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> WorkflowStage:
+def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState, *, workflow: GuidedWorkflow) -> WorkflowStage:
     """Compose measured alignment corrections with the confirmed absolute DSP baseline.
 
     FRFs already contain the current DSP settings. Optimizer delays and phase
@@ -164,7 +189,7 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
     """
     if not isinstance(current_state, A10DDSPState):
         raise TypeError("current_state must be an A10DDSPState")
-    current_state.require_confirmed_complete()
+    require_confirmed_physical_delay_baseline(workflow, current_state)
     current = current_state.as_emitter_dict()
 
     emitters = getattr(recommendations, "emitters", None)
@@ -231,8 +256,8 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
     if (isinstance(common_offset, bool)
             or not isinstance(common_offset, (int, float))
             or not math.isfinite(common_offset)
-            or not 0.0 <= common_offset <= 15.0):
-        raise ValueError("common delay correction must be finite and within 0..15 ms")
+            or not math.isclose(float(common_offset), 0.0, rel_tol=0.0, abs_tol=1e-12)):
+        raise ValueError("phase optimization cannot alter delays after the physical baseline is confirmed")
 
     def add_if_changed(channel: int, field: str, desired, previous, instruction: str) -> None:
         if isinstance(desired, (int, float)) and not isinstance(desired, bool):
@@ -263,12 +288,12 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
                     or not 0.0 <= correction <= 15.0
                     or not math.isclose(correction, common_offset, rel_tol=0.0, abs_tol=1e-9)):
                 raise ValueError("reference delay must equal the optimizer common offset for the right-CDT reference")
-            target_delay = baseline.delay_ms + float(common_offset)
+            target_delay = baseline.delay_ms
             if target_delay > 15.0 + 1e-9:
                 raise ValueError("common delay correction would exceed the A10D 15 ms reference limit")
             add_if_changed(
                 2, "delay_ms", min(15.0, target_delay), baseline.delay_ms,
-                f"Вручную увеличьте исходную задержку выхода 2 (правый CDT, акустический референс) на общий сдвиг {common_offset:.3f} мс; итоговая задержка {target_delay:.3f} мс. Полярность и Phase Rotation референса не меняйте.",
+                f"Задержка выхода 2 (правый CDT, акустический референс) остаётся без изменения: {target_delay:.3f} мс. Полярность и Phase Rotation референса не меняйте.",
             )
             continue
         if index in excluded_rear:
@@ -287,8 +312,8 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
         if (isinstance(delay_correction, bool)
                 or not isinstance(delay_correction, (int, float))
                 or not math.isfinite(delay_correction)
-                or not 0.0 <= delay_correction <= 15.0):
-            raise ValueError(f"invalid A10D delay correction for emitter {index}: expected 0..15 ms")
+                or not math.isclose(float(delay_correction), 0.0, rel_tol=0.0, abs_tol=1e-12)):
+            raise ValueError(f"delay correction for emitter {index} is locked; only phase/polarity optimization is permitted")
         if (type(phase_correction) is not int
                 or not 0 <= phase_correction <= 360
                 or phase_correction % 6):
@@ -296,7 +321,7 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
         if not isinstance(polarity_correction, bool):
             raise ValueError(f"invalid polarity correction for emitter {index}")
 
-        target_delay = baseline.delay_ms + float(delay_correction)
+        target_delay = baseline.delay_ms
         if target_delay > 15.0 + 1e-9:
             raise ValueError(
                 f"composed delay for emitter {index} exceeds the A10D 15 ms limit "
@@ -317,7 +342,7 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
             seen_channels.add(channel)
             add_if_changed(
                 channel, "delay_ms", min(15.0, target_delay), baseline.delay_ms,
-                f"Вручную установите итоговую задержку выхода {channel}: {target_delay:.3f} мс (исходные {baseline.delay_ms:.3f} + поправка {float(delay_correction):.3f} мс). Кроссоверы и PEQ не меняйте.",
+                f"Сохраните физически рассчитанную задержку выхода {channel}: {target_delay:.3f} мс. Временная поправка на этом этапе запрещена. Кроссоверы и PEQ не меняйте.",
             )
             if target_net_phase != baseline_net_phase:
                 add_if_changed(
@@ -357,7 +382,7 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
         ))
     return WorkflowStage(
         "apply-alignment-recommendations",
-        "Внесение рекомендаций фазового и временного согласования",
+        "Фазовое согласование без изменения физических задержек",
         tuple(actions),
     )
 
@@ -366,13 +391,12 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
 def build_rigid_front_subwoofer_adjustment_stage(
     recommendations,
     current_state: A10DDSPState,
+    *, workflow: GuidedWorkflow,
 ) -> WorkflowStage:
     """Translate a rigid front-block/subwoofer delay candidate into DSP values.
 
-    Only absolute delay controls are emitted. CDT 1-2 and R6 3-4 must receive
-    one identical block shift; linked subwoofer outputs 7-8 receive one shared
-    shift. Rear outputs 5-6 remain untouched. No phase/polarity recommendation
-    is generated by this delay-only stage.
+    The physical-delay stage is authoritative. This follow-up confirms the
+    measurement topology only; it cannot move the front block or subwoofer.
     """
     from .rigid_group_delay import RigidGroupDelayResult
 
@@ -380,7 +404,7 @@ def build_rigid_front_subwoofer_adjustment_stage(
         raise TypeError("recommendations must be a RigidGroupDelayResult")
     if not isinstance(current_state, A10DDSPState):
         raise TypeError("current_state must be an A10DDSPState")
-    current_state.require_confirmed_complete()
+    require_confirmed_physical_delay_baseline(workflow, current_state)
     if recommendations.alignment_scope != "front_subwoofer_rigid":
         raise ValueError("recommendations must use front_subwoofer_rigid scope")
     if recommendations.source_dsp_state_fingerprint != current_state.fingerprint():
@@ -403,8 +427,8 @@ def build_rigid_front_subwoofer_adjustment_stage(
         raise ValueError("rigid delay result summary does not match per-emitter shifts")
     if len(set(round(value, 9) for value in shifts[:4])) != 1:
         raise ValueError("CDT and R6 must retain one identical rigid front-block shift")
-    if any(abs(shifts[index]) > 1e-9 for index in (4, 5)):
-        raise ValueError("rear Tonemix channels must remain unchanged in front/subwoofer integration")
+    if any(not math.isclose(float(value), 0.0, rel_tol=0.0, abs_tol=1e-12) for value in shifts):
+        raise ValueError("front/subwoofer delay corrections are locked after physical baseline confirmation")
     current = current_state.as_emitter_dict()
     expected_targets = tuple(
         current[index].delay_ms + shifts[index] for index in range(7)
@@ -462,20 +486,20 @@ def build_rigid_front_subwoofer_adjustment_stage(
     ))
     return WorkflowStage(
         "apply-rigid-front-subwoofer-delay",
-        "Согласование задержек передней сцены и сабвуфера",
+        "Контроль суммы фронт + сабвуфер без изменения задержек",
         tuple(actions),
     )
 
 
-def build_rear_pair_adjustment_stage(recommendations, current_state: A10DDSPState) -> WorkflowStage:
-    """Create provisional rear-only delay instructions from an isolated pair result."""
+def build_rear_pair_adjustment_stage(recommendations, current_state: A10DDSPState, *, workflow: GuidedWorkflow) -> WorkflowStage:
+    """Validate a rear-pair measurement without changing physical delays."""
     from .rear_pair_delay import RearPairDelayResult
 
     if not isinstance(recommendations, RearPairDelayResult):
         raise TypeError("recommendations must be a RearPairDelayResult")
     if not isinstance(current_state, A10DDSPState):
         raise TypeError("current_state must be an A10DDSPState")
-    current_state.require_confirmed_complete()
+    require_confirmed_physical_delay_baseline(workflow, current_state)
     if recommendations.alignment_scope != "rear_pair_isolated":
         raise ValueError("recommendations must use rear_pair_isolated scope")
     if recommendations.source_dsp_state_fingerprint != current_state.fingerprint():
@@ -488,8 +512,8 @@ def build_rear_pair_adjustment_stage(recommendations, current_state: A10DDSPStat
         raise ValueError("rear-pair result must contain seven physical-emitter values")
     if any(not math.isfinite(v) for v in (*recommendations.delay_shifts_ms, *recommendations.target_delays_ms)):
         raise ValueError("rear-pair result contains non-finite values")
-    if any(abs(recommendations.delay_shifts_ms[i]) > 1e-9 for i in (0, 1, 2, 3, 6)):
-        raise ValueError("rear-pair optimization must not change CDT, front R6 or subwoofer")
+    if any(not math.isclose(float(value), 0.0, rel_tol=0.0, abs_tol=1e-12) for value in recommendations.delay_shifts_ms):
+        raise ValueError("rear-pair delay corrections are locked after physical baseline confirmation")
     current = current_state.as_emitter_dict()
     for i in range(7):
         expected = current[i].delay_ms + recommendations.delay_shifts_ms[i]
@@ -522,7 +546,7 @@ def build_rear_pair_adjustment_stage(recommendations, current_state: A10DDSPStat
     ))
     return WorkflowStage(
         "apply-rear-pair-delay",
-        "Предварительное согласование тыловой пары Tonemix",
+        "Контроль фазовой суммы тыловой пары Tonemix без изменения задержек",
         tuple(actions),
     )
 
@@ -765,7 +789,7 @@ def build_rear_fill_guidance_stage(
                 f"rear-fill-output-{output}-delay",
                 f"rear_fill.output_{output}.delay_assessment",
                 "rear_fill",
-                f"Для выхода {output} рассматривайте только умеренное дополнительное запаздывание тыла относительно уже согласованного фронта. Число миллисекунд не задаётся заранее: сначала используйте измеренные времена прихода, затем проверьте эффект на водительском месте. Абсолютная задержка A10D не может превышать 15 мс; если нужное значение не помещается в диапазон, программа не должна подменять его неподтверждённым числом.",
+                f"Для выхода {output} сохраните физически рассчитанную задержку. Не добавляйте дополнительное запаздывание тыла в режиме rear fill: сначала регулируйте только уровень и проверяйте локализацию на водительском месте. Тонкая временная коррекция будет разрешена лишь отдельным этапом после оценки погрешности и повторных измерений.",
                 "measurement_and_listening_required",
             ),
         ))
@@ -853,7 +877,7 @@ def build_physical_delay_adjustment_stage(
 def build_front_alignment_followup_stages(
     recommendations,
     current_state: A10DDSPState,
-    *,
+    *, workflow: GuidedWorkflow,
     include_rear_fill: bool = True,
     rear_fill_policy: RearFillPolicy = DEFAULT_REAR_FILL_POLICY,
 ) -> tuple[WorkflowStage, ...]:
@@ -869,7 +893,7 @@ def build_front_alignment_followup_stages(
         raise TypeError("include_rear_fill must be boolean")
     if getattr(recommendations, "alignment_scope", None) != "front_stage":
         raise ValueError("front alignment follow-up requires front_stage optimizer scope")
-    stages = [build_dsp_adjustment_stage(recommendations, current_state)]
+    stages = [build_dsp_adjustment_stage(recommendations, current_state, workflow=workflow)]
     if include_rear_fill:
         stages.append(build_rear_fill_guidance_stage(rear_fill_policy))
     return tuple(stages)
