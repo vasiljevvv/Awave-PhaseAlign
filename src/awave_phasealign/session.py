@@ -24,7 +24,7 @@ class LinearityCaptureEvidence:
     frf: ComplexFrequencyResponse
     playback_level_dbfs: float
     context_fingerprint: str
-    reference_path_fingerprint: str
+    reference_path_fingerprint: str | None
     sweep_channel: str
 
     def __post_init__(self) -> None:
@@ -35,12 +35,12 @@ class LinearityCaptureEvidence:
                 or not math.isfinite(self.playback_level_dbfs)
                 or self.playback_level_dbfs > 0):
             raise ValueError("playback_level_dbfs must be finite and non-positive")
-        for name, value in (
-            ("context_fingerprint", self.context_fingerprint),
-            ("reference_path_fingerprint", self.reference_path_fingerprint),
-        ):
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{name} must be a non-empty fingerprint")
+        if not isinstance(self.context_fingerprint, str) or not self.context_fingerprint.strip():
+            raise ValueError("context_fingerprint must be a non-empty fingerprint")
+        if (self.reference_path_fingerprint is not None
+                and (not isinstance(self.reference_path_fingerprint, str)
+                     or not self.reference_path_fingerprint.strip())):
+            raise ValueError("reference_path_fingerprint must be None or a non-empty fingerprint")
         if self.sweep_channel not in {"left", "right"}:
             raise ValueError("sweep_channel must be left or right")
         source = self.frf
