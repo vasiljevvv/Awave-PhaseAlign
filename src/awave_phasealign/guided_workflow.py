@@ -285,9 +285,15 @@ class GuidedWorkflow:
             journal.append(WorkflowJournalEntry(
                 stage_id, tuple(acknowledged), tuple(changed), "user_confirmed"
             ))
-        if len(journal) != index:
+        # The journal may include the current stage when the user has
+        # acknowledged it but has not yet advanced. This state must survive
+        # closing/reopening the project without repeating the acknowledgement.
+        valid_journal_lengths = {index}
+        if index < len(stages):
+            valid_journal_lengths.add(index + 1)
+        if len(journal) not in valid_journal_lengths:
             raise ValueError("saved journal length does not match stage index")
-        if [entry.stage_id for entry in journal] != expected_ids[:index]:
+        if [entry.stage_id for entry in journal] != expected_ids[:len(journal)]:
             raise ValueError("saved journal is not a valid sequential history")
         snapshot_values = snapshot.as_dict()
         for entry in journal:
