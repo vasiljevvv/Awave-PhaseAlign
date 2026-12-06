@@ -219,8 +219,8 @@ position and operating conditions.
 
 The session workflow now stores an auditable two-level validation record. Each
 level requires at least two independent FRFs and passes its own repeatability
-assessment before the level means are compared. Threshold values and a
-non-empty threshold-basis description/fingerprint are mandatory inputs; the
+assessment before the level means are compared. A minimum separation between the two calibrated levels is also mandatory.
+Threshold values and a non-empty threshold-basis description/fingerprint are mandatory inputs; the
 optimizer rejects missing, stale, rejected or inconclusive evidence. The
 current API accepts completed FRFs and their declared levels from its caller;
 connecting those records directly to the hardware capture orchestration and
