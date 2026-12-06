@@ -249,6 +249,7 @@ class GroupMeasurementSession:
         group_context: SummationMeasurementContext,
         routing_fingerprint: str,
         required_group_repeats: int = 2,
+        routing_confirmed: bool = False,
     ) -> None:
         definitions = {name: tuple(indices) for name, indices in A10D_SUMMATION_GROUPS}
         if group_name not in definitions:
@@ -261,6 +262,8 @@ class GroupMeasurementSession:
         require_compatible_summation_contexts(individual_context, group_context)
         if not isinstance(individual_evidence, Mapping):
             raise TypeError("individual_evidence must be a mapping keyed by physical emitter index")
+        if not isinstance(routing_confirmed, bool) or not routing_confirmed:
+            raise ValueError("group routing must be explicitly confirmed before measurement")
         if not isinstance(routing_fingerprint, str) or not routing_fingerprint.strip():
             raise ValueError("routing_fingerprint must identify the user-confirmed group routing")
         if (isinstance(required_group_repeats, bool) or not isinstance(required_group_repeats, int)
@@ -285,6 +288,7 @@ class GroupMeasurementSession:
                 raise ValueError("individual emitters must share the same acoustic reference time origin")
             self._individual[index] = evidence
         self.routing_fingerprint = routing_fingerprint
+        self.routing_confirmed = routing_confirmed
         self.required_group_repeats = required_group_repeats
         self._captures: list[GroupCaptureEvidence] = []
 
