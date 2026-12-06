@@ -83,6 +83,12 @@ class IndividualEmitterEvidence:
                 or not self.linearity_validation.accepted
                 or self.linearity_validation.status != "accepted"):
             raise ValueError("individual emitter requires accepted multi-level linearity evidence")
+        if (not isinstance(self.repeatability_report, RepeatabilityReport)
+                or not self.repeatability_report.accepted
+                or self.repeatability_report.measurement_count != len(self.responses)):
+            raise ValueError("individual emitter requires an accepted repeatability report for every supplied repeat")
+        if self.routing_confirmed is not True:
+            raise ValueError("individual emitter routing must be explicitly confirmed")
         if (self.linearity_validation.context_fingerprint != self.context_fingerprint
                 or self.linearity_validation.reference_path_fingerprint != self.reference_path_fingerprint):
             raise ValueError("individual linearity evidence belongs to a different capture context")
