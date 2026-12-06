@@ -108,6 +108,21 @@ def _accepted_session(
     result = session.assess_series()
     assert result.accepted
     assert session.state is MeasurementState.RECOMMENDATION
+    linearity = session.assess_linearity(
+        tuple(session.responses[:2]), tuple(session.responses[:2]),
+        low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        context_fingerprint=f"emitter-route-{speaker_id}",
+        reference_path_fingerprint=shared_context.reference_path_fingerprint,
+        threshold_basis="Synthetic optimizer-fixture limits; not production calibration",
+        threshold_basis_fingerprint="synthetic-fixture-basis-v1",
+        max_magnitude_delta_db=0.5, max_phase_delta_deg=5.0,
+        repeatability_min_relative_magnitude_db=-40.0,
+        repeatability_max_magnitude_std_p95_db=1.0,
+        repeatability_max_phase_std_p95_deg=15.0,
+        repeatability_max_phase_std_max_deg=45.0,
+        repeatability_min_phase_consistency_p05=0.95,
+    )
+    assert linearity.accepted
     return session
 
 
@@ -372,3 +387,28 @@ def test_system_optimizer_accepts_independent_emitter_sweep_levels_with_common_m
         session.summation_context.reference_marker_level_dbfs == -36.0
         for session in sessions
     )
+
+
+
+def test_system_optimizer_rejects_session_without_accepted_linearity_validation():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    sessions[4]._linearity_validation = None
+    with pytest.raises(RuntimeError, match="multi-level linearity validation"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
+def test_system_optimizer_rejects_stale_linearity_reference_path():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    evidence = sessions[2].linearity_validation
+    from dataclasses import replace
+    sessions[2]._linearity_validation = replace(
+        evidence, reference_path_fingerprint="stale-right-cdt-path"
+    )
+    with pytest.raises(ValueError, match="stale multi-level linearity reference path"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
