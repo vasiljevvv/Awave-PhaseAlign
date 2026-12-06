@@ -170,6 +170,8 @@ def test_individual_evidence_factory_requires_accepted_post_correction_session()
         summation_context=context,
         required_repeats=2,
     )
+    session.routing_prepared()
+    session.confirm_routing()
     session._series.add(response)
     session._series.add(response)
     session._workflow.state = MeasurementState.RECOMMENDATION
