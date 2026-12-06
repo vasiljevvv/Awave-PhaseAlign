@@ -499,3 +499,27 @@ def test_front_stage_scope_excludes_rear_emitters_from_objective_and_recommendat
     assert first.emitters[5].overlap_bin_count == 0
     for index in (0, 1, 2, 3, 6):
         assert first.emitters[index] == second.emitters[index]
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+def test_optimizer_is_invariant_to_extreme_common_frf_amplitude_scale(scale):
+    frequencies, responses, active, _, _ = _synthetic_system()
+    baseline = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+    )
+    scaled = optimize_system_alignment(
+        frequencies, responses * scale, active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+    )
+    assert scaled.score == pytest.approx(baseline.score, abs=1e-12)
+    assert scaled.common_delay_offset_ms == pytest.approx(
+        baseline.common_delay_offset_ms, abs=1e-12
+    )
+    assert [
+        (item.relative_delay_ms, item.phase_rotation_deg, item.polarity_inverted)
+        for item in scaled.emitters
+    ] == [
+        (item.relative_delay_ms, item.phase_rotation_deg, item.polarity_inverted)
+        for item in baseline.emitters
+    ]
