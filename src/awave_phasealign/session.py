@@ -585,12 +585,18 @@ class MeasurementSession:
 
     def recommendation_presented(self) -> None:
         self._workflow.recommendation_presented()
+        if self._session_logger is not None:
+            self._session_logger.event('dsp_recommendation_presented', speaker_id=self.speaker_id)
 
     def confirm_manual_dsp_edit(self) -> None:
         self._workflow.confirm_manual_dsp_edit()
+        if self._session_logger is not None:
+            self._session_logger.event('manual_dsp_edit_confirmed', speaker_id=self.speaker_id)
 
     def verification_result(self, passed: bool) -> None:
         self._workflow.verification_result(passed)
+        if self._session_logger is not None:
+            self._session_logger.event('verification_result', speaker_id=self.speaker_id, passed=passed)
 
     def restart_after_retry(
         self, *, context_fingerprint: str,
@@ -612,6 +618,9 @@ class MeasurementSession:
         if self._summation_context is not None and summation_context is None:
             raise ValueError("a new summation_context is required when restarting a context-bound session")
         self._workflow.restart_after_retry()
+        if self._session_logger is not None:
+            self._session_logger.event('measurement_session_restarted', speaker_id=self.speaker_id,
+                                       new_context_fingerprint=context_fingerprint)
         self._context_fingerprint = context_fingerprint
         self._summation_context = summation_context
         # A retry may follow a changed mic position, reference path or DSP state.
