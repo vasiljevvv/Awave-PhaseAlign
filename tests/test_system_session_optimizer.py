@@ -302,10 +302,10 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
 
     def fake_optimizer(frequency_hz, responses, *, active_masks,
                        delay_candidates_ms, allow_polarity_inversion=True,
-                       max_iterations=20):
+                       max_iterations=20, alignment_scope="all_emitters"):
         captured["frequency_hz"] = frequency_hz.copy()
         captured["responses"] = responses.copy()
-        captured["active_masks"] = active_masks.copy()
+        captured["active_masks"] = active_masks.copy()\n        captured["alignment_scope"] = alignment_scope
         return SystemAlignmentResult(
             emitters=(), score=0.0, iterations=0, converged=False,
             evaluated_candidates=0, overlap_bin_count=3,
@@ -320,8 +320,7 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
     )
 
     expected_mean = np.mean(np.exp(1j * np.deg2rad([0.0, 2.0, 4.0])))
-    assert result.acoustic_crossover_fingerprint is not None
-    assert len(result.crossover_diagnostics) == 1
+    assert captured["alignment_scope"] == "front_stage"\n    assert result.acoustic_crossover_fingerprint is not None\n    assert len(result.crossover_diagnostics) == 1
     assert result.crossover_diagnostics[0].filter_kind == "HPF"
     assert result.crossover_diagnostics[0].status == "no_directional_trend"
     assert np.count_nonzero(captured["active_masks"][0]) == len(frequencies) - 6
@@ -435,3 +434,38 @@ def test_system_optimizer_rejects_stale_linearity_reference_path():
         optimize_measured_system(
             sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
+
+
+def test_system_optimizer_defaults_to_front_stage_scope_and_can_opt_in_all_emitters():
+    import awave_phasealign.system_session_optimizer as integration
+
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    observed = []
+
+    def fake_optimizer(frequency_hz, responses, *, active_masks,
+                       delay_candidates_ms, allow_polarity_inversion=True,
+                       max_iterations=20, alignment_scope="all_emitters"):
+        observed.append(alignment_scope)
+        return SystemAlignmentResult(
+            emitters=(), score=0.0, iterations=0, converged=False,
+            evaluated_candidates=0, overlap_bin_count=3,
+            common_delay_offset_ms=0.0, reference_channel_group=(2,),
+            phase_model="test", phase_model_verified=False,
+            coherence_was_supplied=False, optimization_method="test",
+            alignment_scope=alignment_scope,
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        monkeypatch.setattr(integration, "optimize_system_alignment", fake_optimizer)
+        integration.optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+        integration.optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            alignment_scope="all_emitters",
+        )
+    finally:
+        monkeypatch.undo()
+    assert observed == ["front_stage", "all_emitters"]
