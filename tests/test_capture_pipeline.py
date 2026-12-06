@@ -114,7 +114,11 @@ class FakeBackend:
 
 
 def make_ready_session(summation_context=None):
-    session = MeasurementSession("front_left", context_fingerprint="ctx", summation_context=summation_context)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="ctx", summation_context=summation_context,
+        sweep_channel="left" if summation_context is not None else None,
+        routing_fingerprint="confirmed-left-route" if summation_context is not None else None,
+    )
     session.routing_prepared()
     session.confirm_routing()
     session.level_calibration_finished(LevelCalibrationResult(
@@ -694,3 +698,34 @@ def test_pipeline_cancellation_during_output_open_never_starts_playback():
     assert "playback.close" in backend.events
     assert session.state is MeasurementState.RETRY
     assert session.completed_repeats == 0
+
+
+
+def test_summation_capture_rejects_protocol_channel_different_from_session_route():
+    context = SummationMeasurementContext(
+        system_context_fingerprint="system-v1",
+        microphone_position_fingerprint="mic-fixed-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        timebase_reference_fingerprint="dual-marker-v1",
+        dsp_state_fingerprint="dsp-v1",
+        playback_level_reference_fingerprint="fixed-marker-level-v1",
+        playback_level_dbfs=-36.0,
+        signal_chain_fingerprint="usb-mic-playback-v1",
+        frequency_grid_fingerprint="frequency-grid-v1",
+    )
+    protocol = make_protocol(sweep_channel="right")
+    backend = FakeBackend(capture_rate=16_000)
+    backend.protocol = protocol
+    session = make_ready_session(context)
+    with pytest.raises(ValueError, match="differs from the session-bound"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+        )
+    assert backend.events == []
