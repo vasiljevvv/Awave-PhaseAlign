@@ -1450,3 +1450,24 @@ def test_capture_sample_rate_requires_filter_passband_margin_below_nyquist():
     ))
     with pytest.raises(ValueError, match="94%"):
         analyze_capture(np.zeros(10_000), protocol, capture_sample_rate=42_000)
+
+
+
+def test_stereo_group_protocol_uses_identical_synchronized_sweeps_and_right_markers():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3), sweep_channel="both")
+    sweep = protocol.stereo[protocol.sweep_start_sample:protocol.sweep_start_sample + protocol.sweep_length_samples]
+    assert np.array_equal(sweep[:, 0], sweep[:, 1])
+    assert np.any(sweep[:, 0]) and np.any(sweep[:, 1])
+    for marker_start in (protocol.marker_1_sample, protocol.marker_2_sample):
+        marker = protocol.stereo[marker_start:marker_start + protocol.marker_length_samples]
+        assert np.count_nonzero(marker[:, 0]) == 0
+        assert np.any(marker[:, 1])
+
+
+def test_stereo_group_analysis_rejects_mismatched_channel_excitation():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3), sweep_channel="both")
+    stereo = protocol.stereo.copy()
+    stereo[protocol.sweep_start_sample + 100, 1] *= 0.5
+    malformed = replace(protocol, stereo=stereo)
+    with pytest.raises(ValueError, match="identical synchronized excitation"):
+        analyze_capture(np.zeros(int(protocol.sample_rate * 7), dtype=np.float64), malformed)
