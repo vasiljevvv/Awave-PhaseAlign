@@ -24,12 +24,16 @@ from .summation_diagnostics import A10D_SUMMATION_GROUPS, ComplexSummationDiagno
 def _snapshot_response(response: ComplexFrequencyResponse) -> ComplexFrequencyResponse:
     if not isinstance(response, ComplexFrequencyResponse):
         raise TypeError("response must be a ComplexFrequencyResponse")
+    def immutable(values, dtype):
+        source = np.asarray(values, dtype=dtype)
+        return np.frombuffer(source.tobytes(order="C"), dtype=np.dtype(dtype)).reshape(source.shape)
+
     arrays = (
-        np.array(response.frequencies_hz, dtype=np.float64, copy=True),
-        np.array(response.transfer, dtype=np.complex128, copy=True),
-        np.array(response.magnitude_db, dtype=np.float64, copy=True),
-        np.array(response.phase_deg, dtype=np.float64, copy=True),
-        np.array(response.valid_bins, dtype=bool, copy=True),
+        immutable(response.frequencies_hz, np.float64),
+        immutable(response.transfer, np.complex128),
+        immutable(response.magnitude_db, np.float64),
+        immutable(response.phase_deg, np.float64),
+        immutable(response.valid_bins, np.bool_),
     )
     if (arrays[0].ndim != 1 or len(arrays[0]) < 3
             or any(item.shape != arrays[0].shape for item in arrays[1:])
@@ -37,8 +41,6 @@ def _snapshot_response(response: ComplexFrequencyResponse) -> ComplexFrequencyRe
             or np.any(np.diff(arrays[0]) <= 0)
             or not np.isfinite(response.time_origin_samples)):
         raise ValueError("FRF arrays or phase origin are invalid")
-    for item in arrays:
-        item.setflags(write=False)
     return ComplexFrequencyResponse(
         frequencies_hz=arrays[0], transfer=arrays[1], magnitude_db=arrays[2],
         phase_deg=arrays[3], time_origin_samples=float(response.time_origin_samples),
@@ -62,11 +64,12 @@ class IndividualEmitterEvidence:
     def __post_init__(self) -> None:
         if type(self.emitter_index) is not int or not 0 <= self.emitter_index < 7:
             raise ValueError("emitter_index must be an integer from 0 through 6")
-        if len(self.responses) < 2:
+        if not isinstance(self.responses, tuple) or len(self.responses) < 2:
             raise ValueError("at least two post-correction individual FRF repeats are required")
-        if (not self.context_fingerprint.strip() or not self.system_context_fingerprint.strip()
-                or not self.summation_context_fingerprint.strip()
-                or not self.reference_path_fingerprint.strip()):
+        if any(not isinstance(value, str) or not value.strip() for value in (
+            self.context_fingerprint, self.system_context_fingerprint,
+            self.summation_context_fingerprint, self.reference_path_fingerprint,
+        )):
             raise ValueError("individual capture, system and reference fingerprints are required")
         if not np.isfinite(self.playback_level_dbfs) or self.playback_level_dbfs > 0:
             raise ValueError("individual playback level must be finite and non-positive")
@@ -165,6 +168,8 @@ class GroupMeasurementSession:
         self._individual_context = individual_context
         self._group_context = group_context
         require_compatible_summation_contexts(individual_context, group_context)
+        if not isinstance(individual_evidence, Mapping):
+            raise TypeError("individual_evidence must be a mapping keyed by physical emitter index")
         if not isinstance(routing_fingerprint, str) or not routing_fingerprint.strip():
             raise ValueError("routing_fingerprint must identify the user-confirmed group routing")
         if (isinstance(required_group_repeats, bool) or not isinstance(required_group_repeats, int)
@@ -185,6 +190,8 @@ class GroupMeasurementSession:
                 raise ValueError("individual emitter system context does not match the shared system identity")
             if frequency_grid_fingerprint(evidence.responses[0].frequencies_hz) != individual_context.frequency_grid_fingerprint:
                 raise ValueError("individual emitter frequency grid differs from the shared context")
+            if evidence.responses[0].time_origin_samples != next(iter(self._individual.values())).responses[0].time_origin_samples if self._individual else False:
+                raise ValueError("individual emitters must share the same acoustic reference time origin")
             self._individual[index] = evidence
         self.routing_fingerprint = routing_fingerprint
         self.required_group_repeats = required_group_repeats
@@ -211,6 +218,10 @@ class GroupMeasurementSession:
             raise ValueError("group capture context differs from the shared system identity")
         if evidence.summation_context_fingerprint != self._group_context.fingerprint():
             raise ValueError("group capture summation context is stale")
+        if frequency_grid_fingerprint(evidence.response.frequencies_hz) != self._group_context.frequency_grid_fingerprint:
+            raise ValueError("group capture frequency grid differs from the shared context")
+        if self._individual and evidence.response.time_origin_samples != next(iter(self._individual.values())).responses[0].time_origin_samples:
+            raise ValueError("group capture phase origin differs from the individual acoustic reference")
         if evidence.reference_path_fingerprint != self._group_context.reference_path_fingerprint:
             raise ValueError("group capture reference path differs from the shared context")
         if evidence.active_emitter_indices != self.emitter_indices:
@@ -229,6 +240,8 @@ class GroupMeasurementSession:
                 )
         reference = self._captures[0].response if self._captures else None
         if reference is not None:
+            if not np.isclose(reference and self._captures[0].playback_level_dbfs, evidence.playback_level_dbfs, rtol=0.0, atol=1e-6):
+                raise ValueError("group repeats must use the same fixed playback level")
             if (not np.array_equal(reference.frequencies_hz, evidence.response.frequencies_hz)
                     or reference.time_origin_samples != evidence.response.time_origin_samples):
                 raise ValueError("group repeats must share the exact frequency grid and phase time origin")
