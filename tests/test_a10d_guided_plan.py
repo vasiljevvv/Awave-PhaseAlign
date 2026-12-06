@@ -141,6 +141,21 @@ def test_dsp_plan_requires_complete_user_confirmed_baseline_and_physical_stage()
         build_dsp_adjustment_stage(result, _baseline(), workflow=None)
 
 
+def test_dsp_plan_rejects_recommendations_measured_with_stale_dsp_state():
+    baseline = _baseline()
+    workflow = _physical_workflow(baseline)
+    stale_items = list(baseline.emitters)
+    stale_items[0] = (0, A10DEmitterDSPState(0.5, 0, 0))
+    stale_state = A10DDSPState(tuple(stale_items), True)
+    recommendations = _recommendations(
+        source_dsp_state_fingerprint=stale_state.fingerprint(),
+    )
+    with pytest.raises(RuntimeError, match="measurements were not captured"):
+        build_dsp_adjustment_stage(
+            recommendations, baseline, workflow=workflow,
+        )
+
+
 def test_dsp_plan_rejects_stale_physical_delay_confirmation():
     baseline = _baseline()
     workflow = _physical_workflow(baseline)
