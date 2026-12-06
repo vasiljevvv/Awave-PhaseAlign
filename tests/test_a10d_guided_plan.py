@@ -768,7 +768,7 @@ def test_final_rear_fill_requires_confirmed_final_front_subwoofer_validation():
     )
     state = _baseline()
     workflow = GuidedWorkflow((
-        build_front_subwoofer_final_validation_stage(),
+        build_front_subwoofer_final_validation_stage(state),
     ))
     with pytest.raises(RuntimeError, match="not confirmed"):
         build_final_rear_fill_stage(state, workflow=workflow)
@@ -783,10 +783,10 @@ def test_final_rear_fill_rejects_stale_dsp_state_after_front_validation():
         build_front_subwoofer_final_validation_stage,
     )
     state = _baseline()
-    workflow = GuidedWorkflow((build_front_subwoofer_final_validation_stage(),))
+    workflow = GuidedWorkflow((build_front_subwoofer_final_validation_stage(state),))
     workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
     changed = A10DDSPState(
-        tuple((i, A10DEmitterDSPState(0.5 if i == 2 else 0.0, 0, 0) for i in range(7)),
+        tuple((i, A10DEmitterDSPState(0.5 if i == 2 else 0.0, 0, 0)) for i in range(7)),
         user_confirmed=True,
     )
     with pytest.raises(RuntimeError, match="latest confirmed DSP state"):

@@ -750,18 +750,32 @@ def build_a10d_measurement_workflow_stages(
 
 
 
-def build_front_subwoofer_final_validation_stage() -> WorkflowStage:
-    """Create the explicit user gate required before rear fill can be enabled."""
+def build_front_subwoofer_final_validation_stage(
+    current_state: A10DDSPState,
+) -> WorkflowStage:
+    """Create a final validation gate tied to the exact confirmed DSP state."""
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
     return WorkflowStage(
         "confirm-final-front-subwoofer-validation",
         "Финальная проверка фронта и сабвуфера",
-        (WorkflowAction(
-            "confirm-final-front-subwoofer-validation",
-            "front_subwoofer.final_validation",
-            "confirmation",
-            "Завершите итоговую проверку CDT + передние R6 + сабвуфер: проверьте суммирование, отсутствие провалов в области стыков и устойчивость результата повторным измерением. Тыловые Tonemix пока остаются выключенными. Подтвердите этап только после завершения проверки.",
-            "front_subwoofer_final_validation_confirmed",
-        ),),
+        (
+            WorkflowAction(
+                "confirm-final-front-subwoofer-dsp-state",
+                "dsp.current_state_fingerprint",
+                "dsp_snapshot",
+                "Зафиксируйте текущее подтверждённое состояние всех выходов DSP. Не меняйте задержки, полярность и Phase Rotation во время финальной проверки.",
+                current_state.fingerprint(),
+            ),
+            WorkflowAction(
+                "confirm-final-front-subwoofer-validation",
+                "front_subwoofer.final_validation",
+                "confirmation",
+                "Завершите итоговую проверку CDT + передние R6 + сабвуфер: проверьте суммирование, отсутствие провалов в области стыков и устойчивость результата повторным измерением. Тыловые Tonemix пока остаются выключенными. Подтвердите этап только после завершения проверки.",
+                "front_subwoofer_final_validation_confirmed",
+            ),
+        ),
     )
 
 
@@ -779,21 +793,10 @@ def build_final_rear_fill_stage(
     current_state.require_confirmed_complete()
     workflow.require_stage_confirmation("confirm-final-front-subwoofer-validation")
     snapshot = workflow.confirmed_snapshot.as_dict()
-    expected = current_state.to_snapshot_values()
-    for key, desired in expected.items():
-        value = snapshot.get(key)
-        if isinstance(desired, (int, float)) and not isinstance(desired, bool):
-            matches = (
-                isinstance(value, (int, float)) and not isinstance(value, bool)
-                and math.isfinite(float(value))
-                and math.isclose(float(value), float(desired), rel_tol=0.0, abs_tol=1e-9)
-            )
-        else:
-            matches = value == desired
-        if not matches:
-            raise RuntimeError(
-                "rear fill requires the latest confirmed DSP state after final front/subwoofer validation"
-            )
+    if snapshot.get("dsp.current_state_fingerprint") != current_state.fingerprint():
+        raise RuntimeError(
+            "rear fill requires the latest confirmed DSP state after final front/subwoofer validation"
+        )
     return build_rear_fill_guidance_stage(policy, current_state=current_state)
 
 
