@@ -428,10 +428,11 @@ class GroupMeasurementSession:
 
 @dataclass(frozen=True)
 class SystemSummationReport:
-    """One report covering every defined A10D stereo-pair/crossover summation group."""
+    """One report covering seven individual emitters and every A10D summation group."""
 
     system_context_fingerprint: str
     summation_context_fingerprint: str
+    individual_evidence: tuple[IndividualEmitterEvidence, ...]
     group_results: tuple[GroupMeasurementResult, ...]
 
     def __post_init__(self) -> None:
@@ -439,14 +440,24 @@ class SystemSummationReport:
             raise ValueError("system report requires a non-empty system context fingerprint")
         if not isinstance(self.summation_context_fingerprint, str) or not self.summation_context_fingerprint.strip():
             raise ValueError("system report requires a non-empty summation context fingerprint")
+        if (not isinstance(self.individual_evidence, tuple)
+                or len(self.individual_evidence) != 7
+                or tuple(item.emitter_index for item in self.individual_evidence) != tuple(range(7))):
+            raise ValueError("system report must contain all seven individual emitters in physical channel order")
         expected = tuple(name for name, _ in A10D_SUMMATION_GROUPS)
-        if not isinstance(self.group_results, tuple) or tuple(item.group_name for item in self.group_results) != expected:
+        if (not isinstance(self.group_results, tuple)
+                or any(not isinstance(item, GroupMeasurementResult) for item in self.group_results)
+                or tuple(item.group_name for item in self.group_results) != expected):
             raise ValueError("system report must contain every A10D summation group exactly once in canonical order")
 
     @property
     def complete(self) -> bool:
         """All five group measurements were acquired and assessed; diagnostics may still be inconclusive."""
         return len(self.group_results) == len(A10D_SUMMATION_GROUPS)
+
+    @property
+    def individual_emitter_count(self) -> int:
+        return len(self.individual_evidence)
 
     @property
     def diagnostics_available(self) -> int:
@@ -480,7 +491,7 @@ def _same_individual_evidence(
         ):
             return False
     return (
-        np.array_equal(first.repeatability_report.mean_transfer, second.repeatability_report.mean_transfer)
+        np.array_equal(first.repeatability_report.mean_transfer, second.repeatability_report.mean_transfer, equal_nan=True)
         and np.array_equal(first.repeatability_report.valid_bins, second.repeatability_report.valid_bins)
         and np.array_equal(first.repeatability_report.frequencies_hz, second.repeatability_report.frequencies_hz)
     )
@@ -530,5 +541,6 @@ def build_system_summation_report(
     return SystemSummationReport(
         system_context_fingerprint=system_fingerprint,
         summation_context_fingerprint=summation_fingerprint,
+        individual_evidence=tuple(canonical_individual[index] for index in range(7)),
         group_results=results,
     )
