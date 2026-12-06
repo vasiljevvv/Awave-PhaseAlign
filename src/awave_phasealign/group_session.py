@@ -190,7 +190,7 @@ class GroupMeasurementSession:
                 raise ValueError("individual emitter system context does not match the shared system identity")
             if frequency_grid_fingerprint(evidence.responses[0].frequencies_hz) != individual_context.frequency_grid_fingerprint:
                 raise ValueError("individual emitter frequency grid differs from the shared context")
-            if evidence.responses[0].time_origin_samples != next(iter(self._individual.values())).responses[0].time_origin_samples if self._individual else False:
+            if self._individual and evidence.responses[0].time_origin_samples != next(iter(self._individual.values())).responses[0].time_origin_samples:
                 raise ValueError("individual emitters must share the same acoustic reference time origin")
             self._individual[index] = evidence
         self.routing_fingerprint = routing_fingerprint
@@ -240,7 +240,7 @@ class GroupMeasurementSession:
                 )
         reference = self._captures[0].response if self._captures else None
         if reference is not None:
-            if not np.isclose(reference and self._captures[0].playback_level_dbfs, evidence.playback_level_dbfs, rtol=0.0, atol=1e-6):
+            if not np.isclose(self._captures[0].playback_level_dbfs, evidence.playback_level_dbfs, rtol=0.0, atol=1e-6):
                 raise ValueError("group repeats must use the same fixed playback level")
             if (not np.array_equal(reference.frequencies_hz, evidence.response.frequencies_hz)
                     or reference.time_origin_samples != evidence.response.time_origin_samples):
