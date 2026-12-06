@@ -468,7 +468,9 @@ def test_multi_level_linearity_rejects_level_dependent_compression():
     low = (_frf(), _frf())
     compressed = _frf()
     compressed.transfer[:] *= 10 ** (-1.0 / 20.0)
-    high = (compressed, _frf())
+    compressed_repeat = _frf()
+    compressed_repeat.transfer[:] *= 10 ** (-1.0 / 20.0)
+    high = (compressed, compressed_repeat)
     result = session.assess_linearity(
         low, high,
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
@@ -512,3 +514,32 @@ def test_multi_level_linearity_requires_two_repeats_per_level_and_matching_conte
     with pytest.raises(ValueError, match="context does not match"):
         session.assess_linearity((_frf(), _frf()), (_frf(), _frf()),
                                  **{**kwargs, "context_fingerprint": "changed"})
+
+
+
+def test_multi_level_linearity_reports_inconclusive_when_repeatability_has_no_common_bins():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        summation_context=_summation_context(frequencies),
+    )
+    low = (_frf(valid_range=(0, 5)), _frf(valid_range=(10, 15)))
+    high = (_frf(), _frf())
+    result = session.assess_linearity(
+        low, high,
+        low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        context_fingerprint="setup-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        threshold_basis="Synthetic unit-test limits only",
+        threshold_basis_fingerprint="test-basis-v1",
+        max_magnitude_delta_db=0.5, max_phase_delta_deg=5.0,
+        repeatability_min_relative_magnitude_db=-40.0,
+        repeatability_max_magnitude_std_p95_db=1.0,
+        repeatability_max_phase_std_p95_deg=15.0,
+        repeatability_max_phase_std_max_deg=45.0,
+        repeatability_min_phase_consistency_p05=0.95,
+        min_compared_bins=12,
+    )
+    assert not result.accepted
+    assert result.status == "inconclusive"
+    assert result.comparison is None
