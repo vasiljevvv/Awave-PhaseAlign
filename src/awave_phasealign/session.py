@@ -181,6 +181,11 @@ class MeasurementSession:
         return self._workflow.state
 
     @property
+    def routing_confirmed(self) -> bool:
+        """Whether the user explicitly confirmed this session's physical routing."""
+        return self._workflow.routing_confirmed
+
+    @property
     def context_fingerprint(self) -> str:
         """Fingerprint of the unchanged routing/device/calibration context."""
         return self._context_fingerprint
