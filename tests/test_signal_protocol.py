@@ -1846,7 +1846,16 @@ def test_marker_clock_estimate_recovers_fractional_clock_scale_and_capture_offse
     capture_positions = (
         np.arange(capture_length, dtype=np.float64) - capture_offset
     ) / clock_ratio
-    recording = _sample_fractional_positions(playback, capture_positions)
+    recording = np.zeros(capture_length, dtype=np.float64)
+    # The protocol is silent in its leading/trailing guards. Avoid asking the
+    # finite-support sinc interpolator to evaluate outside its valid support.
+    interior = (
+        (capture_positions >= 32)
+        & (capture_positions <= len(playback) - 32)
+    )
+    recording[interior] = _sample_fractional_positions(
+        playback, capture_positions[interior]
+    )
 
     marker = protocol.stereo[
         protocol.marker_1_sample:
