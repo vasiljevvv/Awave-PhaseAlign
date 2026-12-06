@@ -191,6 +191,14 @@ class GroupMeasurementSession:
         self._captures: list[GroupCaptureEvidence] = []
 
     @property
+    def summation_context(self) -> SummationMeasurementContext:
+        return self._group_context
+
+    @property
+    def system_context_fingerprint(self) -> str:
+        return self._group_context.system_context_fingerprint
+
+    @property
     def remaining_repeats(self) -> int:
         return self.required_group_repeats - len(self._captures)
 
