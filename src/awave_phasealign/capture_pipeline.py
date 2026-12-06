@@ -342,6 +342,7 @@ def execute_group_protocol_capture(
     """
     if not isinstance(group_session, GroupMeasurementSession):
         raise TypeError("group_session must be a GroupMeasurementSession")
+    protocol.validate()
     if not isinstance(calibration, GroupLevelCalibrationEvidence):
         raise TypeError("calibration must be GroupLevelCalibrationEvidence")
     if calibration.context_fingerprint != context_fingerprint:
