@@ -22,6 +22,39 @@ A10D_PHASE_STATES_DEG = np.arange(0, 360, 6, dtype=np.int16)
 A10D_PHASE_STATES_DEG.setflags(write=False)
 
 
+def _log_frequency_quadrature_weights(
+    frequency_hz: np.ndarray, selected_mask: np.ndarray,
+) -> np.ndarray:
+    """Return trapezoidal integration weights over contiguous log-frequency runs.
+
+    Invalid gaps are never bridged. A single isolated valid bin has no
+    measurable bandwidth and therefore receives zero integration weight.
+    The weights integrate per octave, avoiding a sampling-density bias when
+    the same response is represented by a non-uniform frequency grid.
+    """
+    frequencies = np.asarray(frequency_hz, dtype=np.float64)
+    selected = np.asarray(selected_mask, dtype=bool)
+    if frequencies.ndim != 1 or selected.shape != frequencies.shape:
+        raise ValueError("frequency grid and selected mask must be matching 1D arrays")
+    weights = np.zeros(len(frequencies), dtype=np.float64)
+    indices = np.flatnonzero(selected)
+    if indices.size < 2:
+        return weights
+    runs = np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1)
+    log_frequency = np.log2(frequencies)
+    for run in runs:
+        if len(run) < 2:
+            continue
+        x = log_frequency[run]
+        run_weights = np.empty(len(run), dtype=np.float64)
+        run_weights[0] = 0.5 * (x[1] - x[0])
+        run_weights[-1] = 0.5 * (x[-1] - x[-2])
+        if len(run) > 2:
+            run_weights[1:-1] = 0.5 * (x[2:] - x[:-2])
+        weights[run] = run_weights
+    return weights
+
+
 @dataclass(frozen=True)
 class EmitterAlignment:
     channel_group: tuple[int, ...]
@@ -207,6 +240,9 @@ def optimize_system_alignment(
     )
     if np.count_nonzero(usable) < 3:
         raise ValueError("fewer than three usable frequency bins with emitter overlap")
+    frequency_weights = _log_frequency_quadrature_weights(f, usable)
+    if not np.any(frequency_weights > 0.0):
+        raise ValueError("usable frequency bins do not cover a contiguous frequency interval")
     reference_overlap = usable & active_response[A10D_REFERENCE_EMITTER_INDEX]
     if np.count_nonzero(reference_overlap) < 3:
         raise ValueError("right CDT reference must overlap at least three usable bins")
@@ -228,21 +264,23 @@ def optimize_system_alignment(
             if count:
                 left_mag = magnitudes[left, common]
                 right_mag = magnitudes[right, common]
-                # Bounded, level-sensitive spectral overlap. It is 1 for
-                # identical magnitude spectra and tends to 0 when one emitter
-                # contributes only a very weak tail relative to the other.
-                # Scaling before squaring avoids overflow for unusual FRF units.
+                overlap_weights = _log_frequency_quadrature_weights(f, common)
+                overlap_weights = overlap_weights[common]
+                # Bounded, level-sensitive spectral overlap integrated per
+                # octave. Disconnected valid runs are integrated separately;
+                # invalid gaps cannot inflate the apparent overlap bandwidth.
                 scale = float(max(np.max(left_mag), np.max(right_mag)))
-                if scale > 0.0 and math.isfinite(scale):
+                if scale > 0.0 and math.isfinite(scale) and np.sum(overlap_weights) > 0.0:
                     left_scaled = left_mag / scale
                     right_scaled = right_mag / scale
                     denominator = float(
-                        np.dot(left_scaled, left_scaled)
-                        + np.dot(right_scaled, right_scaled)
+                        np.dot(overlap_weights, np.square(left_scaled))
+                        + np.dot(overlap_weights, np.square(right_scaled))
                     )
                     if denominator > 0.0:
                         strength = float(
-                            2.0 * np.dot(left_scaled, right_scaled) / denominator
+                            2.0 * np.dot(overlap_weights, left_scaled * right_scaled)
+                            / denominator
                         )
                         pair_strength[left, right] = strength
                         pair_strength[right, left] = strength
@@ -315,7 +353,8 @@ def optimize_system_alignment(
     magnitudes = magnitudes[:, usable]
     reliability = reliability[usable]
     denominator = np.square(np.sum(magnitudes, axis=0))
-    total_weight = float(np.sum(denominator * reliability))
+    objective_weights = frequency_weights[usable] * reliability
+    total_weight = float(np.sum(denominator * objective_weights))
     if not math.isfinite(total_weight) or total_weight <= 0:
         raise ValueError("usable overlap bins have zero total weight")
 
@@ -328,7 +367,7 @@ def optimize_system_alignment(
     total_sum = np.sum(contributions, axis=0)
 
     def current_score(sum_response: np.ndarray) -> float:
-        score = float(np.sum(reliability * np.square(np.abs(sum_response))) / total_weight)
+        score = float(np.sum(objective_weights * np.square(np.abs(sum_response))) / total_weight)
         return min(1.0, max(0.0, score))
 
     score = current_score(total_sum)
@@ -361,9 +400,9 @@ def optimize_system_alignment(
                 delayed = h[emitter_index] * np.exp(
                     -2j * np.pi * f * (candidate_delay / 1000.0)
                 )
-                cross_term = np.sum(reliability * np.conj(base) * delayed)
+                cross_term = np.sum(objective_weights * np.conj(base) * delayed)
                 constant_term = float(np.sum(
-                    reliability * (
+                    objective_weights * (
                         np.square(np.abs(base)) + np.square(np.abs(delayed))
                     )
                 ))

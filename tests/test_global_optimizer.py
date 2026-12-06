@@ -608,3 +608,51 @@ def test_optimizer_reports_frequency_extent_of_narrow_direct_reference_overlap()
     assert result.emitters[2].direct_reference_overlap_high_hz is None
     assert result.emitters[2].direct_reference_overlap_span_octaves is None
 
+
+
+def test_optimizer_is_invariant_to_frequency_sampling_density_per_octave():
+    def solve(frequencies):
+        responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+        phase = 90.0 * np.log2(frequencies / frequencies[0]) / np.log2(
+            frequencies[-1] / frequencies[0]
+        )
+        responses[1] = 1.0
+        responses[0] = np.exp(1j * np.deg2rad(phase))
+        active = np.zeros(responses.shape, dtype=bool)
+        active[[0, 1], :] = True
+        return optimize_system_alignment(
+            frequencies, responses, active_masks=active,
+            delay_candidates_ms=np.array([0.0]),
+        )
+
+    uniform_log = np.geomspace(100.0, 10_000.0, 151)
+    dense_low = np.geomspace(100.0, 1_000.0, 121)
+    sparse_high = np.geomspace(1_000.0, 10_000.0, 31)[1:]
+    nonuniform_log = np.concatenate((dense_low, sparse_high))
+
+    uniform_result = solve(uniform_log)
+    nonuniform_result = solve(nonuniform_log)
+    uniform_emitter = uniform_result.emitters[0]
+    nonuniform_emitter = nonuniform_result.emitters[0]
+
+    assert uniform_emitter.phase_rotation_deg == nonuniform_emitter.phase_rotation_deg
+    assert uniform_emitter.polarity_inverted == nonuniform_emitter.polarity_inverted
+    assert nonuniform_result.score == pytest.approx(uniform_result.score, abs=2e-3)
+
+
+def test_log_frequency_quadrature_does_not_bridge_invalid_frequency_gaps():
+    from awave_phasealign.global_optimizer import _log_frequency_quadrature_weights
+
+    frequencies = np.geomspace(100.0, 10_000.0, 101)
+    selected = np.zeros(len(frequencies), dtype=bool)
+    selected[:10] = True
+    selected[-10:] = True
+    weights = _log_frequency_quadrature_weights(frequencies, selected)
+
+    assert np.all(weights[10:-10] == 0.0)
+    assert np.sum(weights[:10]) > 0.0
+    assert np.sum(weights[-10:]) > 0.0
+    assert np.sum(weights) == pytest.approx(
+        0.5 * (np.log2(frequencies[9]) - np.log2(frequencies[0]))
+        + 0.5 * (np.log2(frequencies[-1]) - np.log2(frequencies[-10]))
+    )
