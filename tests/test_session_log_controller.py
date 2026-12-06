@@ -17,7 +17,8 @@ def test_controller_uses_directory_selected_by_user_and_stops(tmp_path):
     path = controller.stop()
     assert path == logger.path
     assert not controller.active
-    assert controller.status == "not_started"
+    assert controller.status == "stopped"
+    assert controller.log_path == path
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert records[1]["event"] == "session_log_controller_started"
     assert records[2]["event"] == "ui_action"
