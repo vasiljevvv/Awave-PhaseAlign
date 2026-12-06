@@ -178,7 +178,30 @@ def optimize_measured_system(
         ])
         if common_valid.shape != first_grid.shape:
             raise ValueError(f"session {index} contains an invalid valid_bins shape")
-        selected = common_valid
+        repeatability = session.repeatability_result
+        if (repeatability is None or not repeatability.accepted
+                or repeatability.report is None):
+            raise RuntimeError(
+                f"session {index} has no accepted repeatability mask for its current series"
+            )
+        repeatability_grid = np.asarray(
+            repeatability.report.frequencies_hz, dtype=np.float64,
+        )
+        repeatability_mask = np.asarray(
+            repeatability.report.valid_bins,
+        )
+        if (repeatability_grid.shape != first_grid.shape
+                or not np.all(np.isfinite(repeatability_grid))
+                or not np.allclose(repeatability_grid, first_grid, rtol=0.0, atol=1e-9)):
+            raise ValueError(
+                f"session {index} repeatability report uses an incompatible frequency grid"
+            )
+        if (repeatability_mask.shape != first_grid.shape
+                or repeatability_mask.dtype != np.dtype(bool)):
+            raise ValueError(
+                f"session {index} repeatability report has an invalid valid_bins mask"
+            )
+        selected = common_valid & repeatability_mask
         if not np.any(selected):
             raise ValueError(
                 f"session {index} has no frequency bins jointly valid across repeats"

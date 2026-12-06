@@ -199,6 +199,47 @@ def test_system_optimizer_averages_extreme_finite_complex_frfs_without_overflow(
     assert result.score == pytest.approx(1.0, abs=1e-12)
 
 
+def test_system_optimizer_intersects_capture_validity_with_repeatability_mask():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    session = sessions[0]
+    report = session.repeatability_result.report
+    repeatability_mask = report.valid_bins.copy()
+    repeatability_mask[12:16] = False
+    session._repeatability_result = replace(
+        session.repeatability_result,
+        report=replace(report, valid_bins=repeatability_mask),
+    )
+
+    result = optimize_measured_system(
+        sessions, delay_candidates_ms=np.array([0.0]),
+    )
+
+    # The repeatability report's null/instability exclusions must reach the
+    # actual phase optimizer, not merely remain diagnostic metadata.
+    assert not result.usable_masks[0, 12:16].any()
+    assert result.usable_masks[0, :12].all()
+    assert result.usable_masks[0, 16:].all()
+
+
+def test_system_optimizer_rejects_stale_repeatability_frequency_grid():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    session = sessions[0]
+    report = session.repeatability_result.report
+    wrong_grid = report.frequencies_hz.copy()
+    wrong_grid[10] += 0.1
+    session._repeatability_result = replace(
+        session.repeatability_result,
+        report=replace(report, frequencies_hz=wrong_grid),
+    )
+
+    with pytest.raises(ValueError, match="repeatability report uses an incompatible frequency grid"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([0.0]),
+        )
+
+
 def test_system_optimizer_rejects_session_before_repeatability_gate():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
