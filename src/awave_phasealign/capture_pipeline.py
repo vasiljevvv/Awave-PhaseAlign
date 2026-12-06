@@ -172,6 +172,23 @@ def execute_protocol_capture(
     if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("total_timeout_s must be positive and finite")
 
+    if session_logger is not None:
+        session_logger.event(
+            "capture_preflight_passed",
+            speaker_id=session.speaker_id,
+            input_device={"name": input_device.name, "host_api": input_device.host_api,
+                          "device_index": input_device.device_index, "host_api_index": input_device.host_api_index},
+            output_device={"name": output_device.name, "host_api": output_device.host_api,
+                           "device_index": output_device.device_index, "host_api_index": output_device.host_api_index},
+            input_format={"sample_rate": input_format.sample_rate, "channels": input_format.channels,
+                          "dtype": input_format.dtype, "exclusive": input_format.exclusive},
+            output_format={"sample_rate": output_format.sample_rate, "channels": output_format.channels,
+                           "dtype": output_format.dtype, "exclusive": output_format.exclusive},
+            input_channel=input_channel, sweep_channel=protocol.sweep_channel,
+            playback_frames=playback_frames, expected_capture_frames=expected_capture_frames,
+            calibrated_sweep_level_dbfs=session.selected_level_dbfs,
+        )
+
     monitor = CaptureStreamMonitor(StreamMonitorConfig(
         sample_rate=input_format.sample_rate,
         expected_frames=expected_capture_frames,
@@ -256,6 +273,20 @@ def execute_protocol_capture(
                 continue
         capture.stop()
         integrity = monitor.finalize(capture.diagnostics, playback.diagnostics)
+        if session_logger is not None:
+            session_logger.event(
+                "capture_stream_integrity",
+                accepted=integrity.accepted, reasons=integrity.reasons,
+                block_count=integrity.block_count, total_frames=integrity.total_frames,
+                duration_s=integrity.duration_s, peak=integrity.peak,
+                clipping_fraction=integrity.clipping_fraction,
+                nonfinite_sample_count=integrity.nonfinite_sample_count,
+                max_timestamp_error_samples=integrity.max_timestamp_error_samples,
+                max_callback_gap_s=integrity.max_callback_gap_s,
+                input_overflows=integrity.input_overflows, dropped_blocks=integrity.dropped_blocks,
+                output_underflows=integrity.output_underflows,
+                playback_completed=integrity.playback_completed,
+            )
         # Close hardware streams before expensive analysis and before the
         # session accepts this repeat. A close failure must not be hidden as a
         # successful measurement.
@@ -274,6 +305,18 @@ def execute_protocol_capture(
         analysis = analyze_capture(
             recording, protocol, capture_sample_rate=input_format.sample_rate,
         )
+        if session_logger is not None:
+            session_logger.event(
+                "capture_analysis_completed",
+                quality_accepted=analysis.quality.accepted,
+                quality_reasons=analysis.quality.reasons,
+                clipping_fraction=analysis.quality.clipping_fraction,
+                marker_1_peak=analysis.quality.marker_1_peak,
+                marker_2_peak=analysis.quality.marker_2_peak,
+                drift_ppm=analysis.quality.drift_ppm,
+                frf_available=analysis.frf is not None,
+                capture_sample_rate=input_format.sample_rate,
+            )
         if commit_to_session:
             accepted = session.record_capture(
                 analysis, context_fingerprint=context_fingerprint,
@@ -392,6 +435,7 @@ def execute_group_protocol_capture(
         capture_tail_s=capture_tail_s,
         cancel_event=cancel_event,
         commit_to_session=False,
+        session_logger=session_logger,
     )
     if result.analysis.frf is None:
         raise CapturePipelineError("group capture produced no valid complex FRF", integrity=result.integrity)
