@@ -540,22 +540,35 @@ def test_dsp_plan_rejects_invalid_direct_reference_overlap_range():
 
 
 
-def test_a10d_alignment_sequence_is_pairwise_first_and_global_last():
+def test_a10d_alignment_sequence_follows_front_to_sub_integration_order():
     phases = build_a10d_alignment_sequence()
     assert [phase.phase_id for phase in phases] == [
         "cdt-stereo-pair",
         "front-midbass-stereo-pair",
+        "front-cdt-midbass-integration",
+        "front-subwoofer-integration",
         "rear-midbass-stereo-pair",
-        "subwoofer-single-emitter",
         "global-seven-emitter-refinement",
     ]
     assert [phase.emitter_indices for phase in phases] == [
-        (0, 1), (2, 3), (4, 5), (6,), tuple(range(7))
+        (0, 1), (2, 3), (0, 1, 2, 3), (0, 1, 2, 3, 6),
+        (4, 5), tuple(range(7)),
+    ]
+    assert [phase.kind for phase in phases] == [
+        "stereo_pair", "stereo_pair", "system_group", "system_group",
+        "stereo_pair", "global_system",
     ]
     assert all(phase.reference_emitter_index == 1 for phase in phases)
     assert all(phase.provisional for phase in phases[:-1])
     assert phases[-1].kind == "global_system"
     assert not phases[-1].provisional
+
+
+def test_a10d_system_group_rejects_missing_front_or_subwoofer_member():
+    with pytest.raises(ValueError, match="system groups"):
+        A10DAlignmentPhase("bad-front", "Bad front", "system_group", (0, 1, 2))
+    with pytest.raises(ValueError, match="system groups"):
+        A10DAlignmentPhase("bad-sub", "Bad sub", "system_group", (0, 1, 2, 3, 5))
 
 
 @pytest.mark.parametrize(

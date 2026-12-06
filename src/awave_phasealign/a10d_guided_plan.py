@@ -428,7 +428,7 @@ class A10DAlignmentPhase:
             raise ValueError("phase_id must be a non-empty string")
         if not isinstance(self.title, str) or not self.title.strip():
             raise ValueError("phase title must be a non-empty string")
-        if self.kind not in {"stereo_pair", "single_emitter", "global_system"}:
+        if self.kind not in {"stereo_pair", "single_emitter", "system_group", "global_system"}:
             raise ValueError("unsupported alignment phase kind")
         if not isinstance(self.emitter_indices, tuple) or not self.emitter_indices:
             raise ValueError("emitter_indices must be a non-empty tuple")
@@ -444,6 +444,12 @@ class A10DAlignmentPhase:
             raise ValueError("stereo-pair phases must contain exactly two emitters")
         if self.kind == "single_emitter" and self.emitter_indices != (6,):
             raise ValueError("the subwoofer is the only single-emitter phase")
+        if self.kind == "system_group" and self.emitter_indices not in {
+            (0, 1, 2, 3), (0, 1, 2, 3, 6),
+        }:
+            raise ValueError(
+                "system groups must be the front stage (0,1,2,3) or front plus subwoofer (0,1,2,3,6)"
+            )
         if self.kind == "global_system" and self.emitter_indices != tuple(range(7)):
             raise ValueError("the global phase must include all seven physical emitters")
         if self.provisional == (self.kind == "global_system"):
@@ -451,30 +457,34 @@ class A10DAlignmentPhase:
 
 
 def build_a10d_alignment_sequence() -> tuple[A10DAlignmentPhase, ...]:
-    """Return the approved pairwise-first sequence followed by global refinement.
+    """Return the approved staged front-to-sub alignment sequence, then global refinement.
 
-    This is workflow metadata, not an alignment solver. Pairwise outputs are
-    intermediate candidates; the final all-emitter pass may revise every one.
+    This is workflow metadata, not an alignment solver. Intermediate stages
+    are provisional; the final all-emitter pass may revise every setting.
     """
     return (
         A10DAlignmentPhase(
-            "cdt-stereo-pair", "Попарное сведение широкополосников CDT ES-02A",
+            "cdt-stereo-pair", "Согласование CDT ES-02A между собой",
             "stereo_pair", (0, 1),
         ),
         A10DAlignmentPhase(
-            "front-midbass-stereo-pair", "Попарное сведение передних Best Balance R6",
+            "front-midbass-stereo-pair", "Согласование передней пары Best Balance R6",
             "stereo_pair", (2, 3),
         ),
         A10DAlignmentPhase(
-            "rear-midbass-stereo-pair", "Попарное сведение тыловых Tonemix ICN-6MW",
+            "front-cdt-midbass-integration", "Согласование передней сцены: CDT + R6",
+            "system_group", (0, 1, 2, 3),
+        ),
+        A10DAlignmentPhase(
+            "front-subwoofer-integration", "Согласование переднего фронта с сабвуфером Recoil PW10D2",
+            "system_group", (0, 1, 2, 3, 6),
+        ),
+        A10DAlignmentPhase(
+            "rear-midbass-stereo-pair", "Согласование тыловой пары Tonemix ICN-6MW",
             "stereo_pair", (4, 5),
         ),
         A10DAlignmentPhase(
-            "subwoofer-single-emitter", "Настройка сабвуфера Recoil PW10D2 (выходы 7+8)",
-            "single_emitter", (6,),
-        ),
-        A10DAlignmentPhase(
-            "global-seven-emitter-refinement", "Финальное сведение всех семи излучателей",
+            "global-seven-emitter-refinement", "Итоговая проверка и согласование всех семи излучателей",
             "global_system", tuple(range(7)), provisional=False,
         ),
     )
@@ -505,9 +515,9 @@ def build_a10d_measurement_workflow_stages(
             for group_name in (
                 "cdt_stereo",
                 "front_midbass_stereo",
-                "rear_midbass_stereo",
-                "subwoofer_plus_front_midbass",
                 "front_midbass_plus_cdt",
+                "subwoofer_plus_front_midbass",
+                "rear_midbass_stereo",
             )
         )
     return tuple(stages)
