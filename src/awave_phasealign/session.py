@@ -183,10 +183,27 @@ class MeasurementSession:
         self._linearity_validation: SessionLinearityValidation | None = None
         self._repeatability_result: SessionRepeatabilityResult | None = None
         if self._session_logger is not None:
-            self._session_logger.event('measurement_session_created', speaker_id=speaker_id,
-                                       context_fingerprint=context_fingerprint,
-                                       channel_group=channel_group, sweep_channel=sweep_channel,
-                                       routing_fingerprint=routing_fingerprint)
+            crossover = self._acoustic_crossover
+            self._session_logger.event(
+                'measurement_session_created', speaker_id=speaker_id,
+                context_fingerprint=context_fingerprint,
+                system_context_fingerprint=system_context_fingerprint,
+                channel_group=channel_group, sweep_channel=sweep_channel,
+                routing_fingerprint=routing_fingerprint,
+                acoustic_crossover={
+                    "hpf": None if crossover is None or crossover.hpf is None else {
+                        "frequency_hz": crossover.hpf.frequency_hz,
+                        "filter_type": crossover.hpf.filter_type,
+                        "slope_db_oct": crossover.hpf.slope_db_oct,
+                    },
+                    "lpf": None if crossover is None or crossover.lpf is None else {
+                        "frequency_hz": crossover.lpf.frequency_hz,
+                        "filter_type": crossover.lpf.filter_type,
+                        "slope_db_oct": crossover.lpf.slope_db_oct,
+                    },
+                    "fingerprint": None if crossover is None else crossover.fingerprint(),
+                },
+            )
 
     @property
     def summation_context(self) -> SummationMeasurementContext | None:
@@ -282,7 +299,12 @@ class MeasurementSession:
     def routing_prepared(self) -> None:
         self._workflow.routing_prepared()
         if self._session_logger is not None:
-            self._session_logger.event('routing_prepared', speaker_id=self.speaker_id)
+            self._session_logger.event(
+                'routing_prepared', speaker_id=self.speaker_id,
+                channel_group=self._channel_group, sweep_channel=self._sweep_channel,
+                routing_fingerprint=self._routing_fingerprint,
+                guided_stage_id=self._routing_stage_id,
+            )
 
     def validate_guided_routing(self) -> None:
         """Reject capture if the acknowledged route has since been changed."""
@@ -322,9 +344,21 @@ class MeasurementSession:
         self._workflow.level_calibration_finished(result.accepted)
         self._level_calibration = result
         if self._session_logger is not None:
-            self._session_logger.event('level_calibration_finished', speaker_id=self.speaker_id,
-                                       accepted=result.accepted, selected_level_dbfs=result.selected_level_dbfs,
-                                       reasons=result.reasons, report_count=len(result.reports))
+            self._session_logger.event(
+                'level_calibration_finished', speaker_id=self.speaker_id,
+                accepted=result.accepted, selected_level_dbfs=result.selected_level_dbfs,
+                reasons=result.reasons, report_count=len(result.reports),
+                probes=[{
+                    "playback_level_dbfs": item.playback_level_dbfs,
+                    "captured_peak_dbfs": item.captured_peak_dbfs,
+                    "signal_rms_dbfs": item.signal_rms_dbfs,
+                    "noise_rms_dbfs": item.noise_rms_dbfs,
+                    "snr_db": item.snr_db,
+                    "clipping_fraction": item.clipping_fraction,
+                    "stable": item.stable,
+                    "reasons": item.reasons,
+                } for item in result.reports],
+            )
 
     def start_repeat_measurement(self) -> None:
         self.validate_guided_routing()
