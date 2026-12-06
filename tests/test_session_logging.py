@@ -16,6 +16,7 @@ def test_session_logger_writes_structured_events_and_closes(tmp_path):
     assert [item["event"] for item in records] == [
         "session_started", "device_selected", "session_ended"
     ]
+    assert all(item["schema_version"] == 1 for item in records)
     assert records[1]["details"]["input_rate"] == 48000
     assert records[-1]["details"]["status"] == "completed"
     with pytest.raises(RuntimeError, match="closed"):
