@@ -235,3 +235,54 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
         "Внесение рекомендаций фазового и временного согласования",
         tuple(actions),
     )
+
+
+def build_acoustic_crossover_metadata_stage(configurations) -> WorkflowStage:
+    """Require explicit recording of the already-tuned acoustic HPF/LPF baseline.
+
+    This stage documents the installed acoustic filters; it does not calculate,
+    recommend or modify DSP digital crossovers. None means the corresponding
+    acoustic filter is explicitly OFF.
+    """
+    from .acoustic_crossover import AcousticCrossoverConfig
+    import json
+
+    if not isinstance(configurations, tuple) or len(configurations) != 7:
+        raise ValueError("exactly seven ordered acoustic crossover configurations are required")
+    if any(not isinstance(item, AcousticCrossoverConfig) for item in configurations):
+        raise TypeError("every emitter requires an AcousticCrossoverConfig")
+
+    actions = []
+    for index, config in enumerate(configurations):
+        for kind, descriptor in (("hpf", config.hpf), ("lpf", config.lpf)):
+            if descriptor is None:
+                value = "OFF"
+                instruction = (
+                    f"Зафиксируйте акустический {kind.upper()} для "
+                    f"{_EMITTER_NAMES[index]}: фильтр физически отсутствует (OFF). "
+                    "Это описание существующей акустической настройки, не команда DSP."
+                )
+            else:
+                value = json.dumps({
+                    "frequency_hz": float(descriptor.frequency_hz),
+                    "filter_type": descriptor.filter_type.strip(),
+                    "slope_db_oct": float(descriptor.slope_db_oct),
+                }, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+                instruction = (
+                    f"Зафиксируйте фактический акустический {kind.upper()} для "
+                    f"{_EMITTER_NAMES[index]}: {descriptor.frequency_hz:g} Гц, "
+                    f"{descriptor.filter_type.strip()}, {descriptor.slope_db_oct:g} дБ/окт. "
+                    "Не меняйте цифровой кроссовер или PEQ на этом этапе."
+                )
+            actions.append(WorkflowAction(
+                f"acoustic-crossover-emitter-{index}-{kind}",
+                f"acoustic_crossover.emitter_{index}.{kind}",
+                "acoustic_crossover_metadata",
+                instruction,
+                value,
+            ))
+    return WorkflowStage(
+        "record-acoustic-crossover-baseline",
+        "Фиксация существующих акустических кроссоверов",
+        tuple(actions),
+    )
