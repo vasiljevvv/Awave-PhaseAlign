@@ -117,6 +117,7 @@ class GuidedWorkflow:
         stages: tuple[WorkflowStage, ...],
         *,
         confirmed_snapshot: DSPConfigurationSnapshot | None = None,
+        session_logger=None,
     ) -> None:
         if not isinstance(stages, tuple) or not stages:
             raise ValueError("at least one workflow stage is required")
@@ -138,6 +139,11 @@ class GuidedWorkflow:
         self._snapshot = confirmed_snapshot or DSPConfigurationSnapshot()
         self._stage_index = 0
         self._journal: list[WorkflowJournalEntry] = []
+        if session_logger is not None and not callable(getattr(session_logger, 'event', None)):
+            raise TypeError('session_logger must provide an event() method')
+        self._session_logger = session_logger
+        if self._session_logger is not None:
+            self._session_logger.event('guided_workflow_created', stage_ids=stage_ids, stage_count=len(stages))
 
     @property
     def current_stage(self) -> WorkflowStage:
@@ -203,13 +209,21 @@ class GuidedWorkflow:
             acknowledged_action_ids=tuple(sorted(supplied)),
             changed_keys=changed_keys,
         ))
+        if self._session_logger is not None:
+            self._session_logger.event('workflow_stage_confirmed', stage_id=self.current_stage.stage_id,
+                                       acknowledged_action_ids=tuple(sorted(supplied)), changed_keys=changed_keys)
 
     def advance(self) -> None:
         if self.is_complete:
             raise RuntimeError("workflow is already complete")
         if not self.current_stage_confirmed:
             raise RuntimeError("current stage must be explicitly confirmed before advancing")
+        previous = self.current_stage.stage_id
         self._stage_index += 1
+        if self._session_logger is not None:
+            self._session_logger.event('workflow_stage_advanced', previous_stage_id=previous,
+                                       next_stage_id=None if self.is_complete else self.current_stage.stage_id,
+                                       is_complete=self.is_complete)
 
     def require_stage_confirmation(self, stage_id: str) -> None:
         """Gate an operation on a previously user-confirmed stage."""
