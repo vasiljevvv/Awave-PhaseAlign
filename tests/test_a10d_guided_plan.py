@@ -291,8 +291,9 @@ def test_public_package_exports_canonical_guided_plan_builders():
 
 
 def test_front_stage_dsp_plan_skips_rear_outputs_and_marks_them_for_separate_stage():
+    from dataclasses import replace
+
     result = _recommendations()
-    result.alignment_scope = "front_stage"
     emitters = list(result.emitters)
     for index in (4, 5):
         emitters[index] = SimpleNamespace(
@@ -300,7 +301,7 @@ def test_front_stage_dsp_plan_skips_rear_outputs_and_marks_them_for_separate_sta
             is_reference=False, optimized=False, delay_ms=0.0,
             phase_rotation_deg=0, polarity_inverted=False,
         )
-    result.emitters = tuple(emitters)
+    result = replace(result, alignment_scope="front_stage", emitters=tuple(emitters))
     stage = build_dsp_adjustment_stage(result)
     actions = {action.key: action for action in stage.actions}
     assert "dsp.output_5.delay_ms" not in actions
@@ -311,7 +312,11 @@ def test_front_stage_dsp_plan_skips_rear_outputs_and_marks_them_for_separate_sta
 
 
 def test_front_stage_dsp_plan_rejects_rear_result_marked_as_optimized():
+    from dataclasses import replace
+
     result = _recommendations()
-    result.alignment_scope = "front_stage"
+    emitters = list(result.emitters)
+    emitters[4] = replace(emitters[4], optimized=True)
+    result = replace(result, alignment_scope="front_stage", emitters=tuple(emitters))
     with pytest.raises(ValueError, match="rear emitters"):
         build_dsp_adjustment_stage(result)
