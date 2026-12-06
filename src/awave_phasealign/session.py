@@ -25,6 +25,7 @@ class SessionLinearityValidation:
     reference_path_fingerprint: str
     low_level_dbfs: float
     high_level_dbfs: float
+    minimum_level_separation_db: float
     low_level_calibration: LevelCalibrationResult
     high_level_calibration: LevelCalibrationResult
     low_repeatability: RepeatabilityReport | None
@@ -267,6 +268,7 @@ class MeasurementSession:
         high_level_calibration: LevelCalibrationResult,
         low_level_dbfs: float,
         high_level_dbfs: float,
+        minimum_level_separation_db: float,
         context_fingerprint: str,
         reference_path_fingerprint: str,
         threshold_basis: str,
@@ -297,6 +299,12 @@ class MeasurementSession:
                 raise ValueError(f"{name} must be finite and non-positive")
         if not low_level_dbfs < high_level_dbfs:
             raise ValueError("low_level_dbfs must be lower than high_level_dbfs")
+        if (isinstance(minimum_level_separation_db, bool)
+                or not math.isfinite(minimum_level_separation_db)
+                or minimum_level_separation_db <= 0):
+            raise ValueError("minimum_level_separation_db must be positive and finite")
+        if high_level_dbfs - low_level_dbfs < minimum_level_separation_db:
+            raise ValueError("calibrated excitation levels do not meet the minimum separation")
         for label, calibration, declared_level in (
             ("low", low_level_calibration, low_level_dbfs),
             ("high", high_level_calibration, high_level_dbfs),
@@ -391,6 +399,7 @@ class MeasurementSession:
             reference_path_fingerprint=reference_path_fingerprint,
             low_level_dbfs=float(low_level_dbfs),
             high_level_dbfs=float(high_level_dbfs),
+            minimum_level_separation_db=float(minimum_level_separation_db),
             low_level_calibration=low_level_calibration,
             high_level_calibration=high_level_calibration,
             low_repeatability=low_repeatability,
