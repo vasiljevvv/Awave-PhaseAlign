@@ -628,11 +628,19 @@ def test_rigid_front_subwoofer_stage_outputs_only_concrete_delay_values():
         phase_repeatability_was_supplied=True,
     )
     stage = build_rigid_front_subwoofer_adjustment_stage(result, _baseline())
-    actions = {action.key: action for action in stage.actions}
-    assert {key for key in actions if key.startswith("dsp-output-")} == {
+    actions = {action.action_id: action for action in stage.actions}
+    expected_ids = {
         "dsp-output-1-rigid-delay", "dsp-output-2-rigid-delay",
         "dsp-output-3-rigid-delay", "dsp-output-4-rigid-delay",
         "dsp-output-7-rigid-delay", "dsp-output-8-rigid-delay",
+    }
+    assert {key for key in actions if key.startswith("dsp-output-")} == expected_ids
+    assert {
+        actions[action_id].key for action_id in expected_ids
+    } == {
+        "dsp.output_1.delay_ms", "dsp.output_2.delay_ms",
+        "dsp.output_3.delay_ms", "dsp.output_4.delay_ms",
+        "dsp.output_7.delay_ms", "dsp.output_8.delay_ms",
     }
     assert all(
         actions[f"dsp-output-{channel}-rigid-delay"].desired_value == 2.0

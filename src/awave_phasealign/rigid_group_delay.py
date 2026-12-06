@@ -160,7 +160,6 @@ def optimize_front_subwoofer_rigid_delay(
     best = None
     evaluated = 0
     selected_f = f[usable]
-    selected_weights = weights[usable]
     for front_shift in shifts:
         if front_shift < front_low - 1e-12 or front_shift > front_high + 1e-12:
             continue

@@ -70,3 +70,42 @@ def test_objective_requires_measured_overlap_between_both_r6_and_subwoofer():
             current_delay_ms=np.zeros(7),
             shift_candidates_ms=np.array([-1.0, 0.0, 1.0]),
         )
+
+
+
+def test_objective_score_preserves_phase_repeatability_weights():
+    from awave_phasealign.global_optimizer import _log_frequency_quadrature_weights
+
+    f = np.linspace(45.0, 180.0, 60)
+    h = np.zeros((7, len(f)), dtype=np.complex128)
+    h[2] = np.exp(-2j * np.pi * f * 1.7 / 1000.0)
+    h[3] = np.exp(-2j * np.pi * f * 2.1 / 1000.0)
+    h[6] = np.exp(-2j * np.pi * f * 4.4 / 1000.0)
+    masks = np.zeros(h.shape, dtype=bool)
+    masks[[2, 3, 6]] = True
+    repeatability = np.zeros(h.shape, dtype=float)
+    repeatability[2] = 1.0
+    repeatability[3] = np.linspace(0.2, 1.0, len(f))
+    repeatability[6] = np.linspace(1.0, 0.3, len(f))
+
+    result = optimize_front_subwoofer_rigid_delay(
+        f, h, active_masks=masks,
+        current_delay_ms=np.zeros(7),
+        shift_candidates_ms=np.array([-2.0, -1.0, 0.0, 1.0, 2.0]),
+        phase_repeatability=repeatability,
+    )
+
+    usable = np.all(repeatability[[2, 3, 6]] > 0.0, axis=0)
+    quadrature = _log_frequency_quadrature_weights(f, usable)[usable]
+    reliability = np.mean(repeatability[[2, 3, 6]][:, usable], axis=0)
+    selected_f = f[usable]
+    adjusted = np.vstack((h[2, usable], h[3, usable], h[6, usable])).copy()
+    front_factor = np.exp(-2j * np.pi * selected_f * result.front_block_shift_ms / 1000.0)
+    sub_factor = np.exp(-2j * np.pi * selected_f * result.subwoofer_shift_ms / 1000.0)
+    adjusted[:2] *= front_factor
+    adjusted[2] *= sub_factor
+    weighted = quadrature * reliability
+    expected = np.sum(weighted * np.abs(np.sum(adjusted, axis=0)) ** 2) / np.sum(
+        weighted * 9.0
+    )
+    assert result.objective_score == pytest.approx(expected, rel=1e-12, abs=1e-12)
