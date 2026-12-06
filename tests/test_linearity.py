@@ -155,3 +155,17 @@ def test_generated_sweeps_at_different_levels_produce_same_normalized_frf():
     assert report.compared_bin_count > 100
     assert report.max_abs_magnitude_delta_db < 1e-8
     assert report.max_abs_phase_delta_deg < 1e-8
+
+
+
+def test_linearity_rejects_non_monotonic_frequency_grid_and_nonfinite_phase_origin():
+    low = make_frf(np.ones(64, dtype=complex))
+    high = make_frf(np.ones(64, dtype=complex))
+    low.frequencies_hz[10] = low.frequencies_hz[9]
+    with pytest.raises(ValueError, match="identical frequency grid"):
+        compare(low, high)
+
+    low = make_frf(np.ones(64, dtype=complex), origin=float("nan"))
+    high = make_frf(np.ones(64, dtype=complex), origin=float("nan"))
+    with pytest.raises(ValueError, match="phase/time origins must be finite"):
+        compare(low, high)
