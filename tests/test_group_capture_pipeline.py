@@ -73,8 +73,10 @@ class _Playback:
 class _Backend:
     def __init__(self, protocol):
         self.protocol = protocol
+        self.opened = False
 
     def open_input(self, device, audio_format, *, queue_blocks=256):
+        self.opened = True
         total = len(self.protocol.stereo) + int(0.150 * audio_format.sample_rate)
         return _Capture(total, audio_format.sample_rate)
 
@@ -144,13 +146,13 @@ def _group_session(context):
     )
 
 
-def _calibration():
+def _calibration(level=-36.0):
     calibration = LevelCalibrationResult(
-        accepted=True, selected_level_dbfs=-36.0,
+        accepted=True, selected_level_dbfs=level,
         reports=(LevelProbeReport(
-            playback_level_dbfs=-36.0, captured_peak_dbfs=-18.0,
-            signal_rms_dbfs=-24.0, noise_rms_dbfs=-60.0,
-            snr_db=36.0, clipping_fraction=0.0, stable=True,
+            playback_level_dbfs=level, captured_peak_dbfs=level + 18.0,
+            signal_rms_dbfs=level + 12.0, noise_rms_dbfs=-60.0,
+            snr_db=level + 72.0, clipping_fraction=0.0, stable=True,
         ),),
         reasons=(), context_fingerprint="group-capture-context",
     )
@@ -206,3 +208,37 @@ def test_group_capture_pipeline_commits_only_group_evidence(monkeypatch):
         assert result.analysis.frf is combined_response
     assert group.remaining_repeats == 0
     assert group.assess().diagnostic.weighted_rms_complex_residual_fraction == 0.0
+
+
+
+def test_group_capture_rejects_unvalidated_level_before_opening_audio_devices(monkeypatch):
+    context = _context()
+    group = _group_session(context)
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=16_000,
+        pre_roll_s=0.05,
+        marker_duration_s=0.025,
+        marker_gap_s=0.05,
+        marker_post_gap_s=0.75,
+        sweep_duration_s=0.20,
+        sweep_start_hz=100.0,
+        sweep_end_hz=7_000.0,
+        marker_start_hz=3_000.0,
+        marker_end_hz=3_500.0,
+        marker_level=10 ** (-36.0 / 20.0),
+        sweep_level=10 ** (-36.0 / 20.0),
+    ), sweep_channel="both")
+    backend = _Backend(protocol)
+    with pytest.raises(ValueError, match="outside emitter 0"):
+        execute_group_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            group_session=group,
+            calibration=_calibration(-24.0),
+            context_fingerprint="group-capture-context",
+        )
+    assert not backend.opened
