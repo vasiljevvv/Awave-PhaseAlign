@@ -395,6 +395,12 @@ class MeasurementSession:
             result = SessionRepeatabilityResult(None, False, (str(exc),))
             self._repeatability_result = result
             self._workflow.repeatability_result(False)
+            if self._session_logger is not None:
+                self._session_logger.event(
+                    'repeatability_assessed', speaker_id=self.speaker_id,
+                    accepted=False, reasons=result.reasons, measurement_count=len(self._series.responses),
+                    status='inconclusive',
+                )
             return result
         result = SessionRepeatabilityResult(report, report.accepted, report.reasons)
         self._repeatability_result = result
@@ -581,6 +587,17 @@ class MeasurementSession:
             reasons=tuple(reasons),
         )
         self._linearity_validation = validation
+        if self._session_logger is not None:
+            self._session_logger.event(
+                'multi_level_linearity_assessed', speaker_id=self.speaker_id,
+                accepted=validation.accepted, status=validation.status,
+                low_level_dbfs=validation.low_level_dbfs,
+                high_level_dbfs=validation.high_level_dbfs,
+                compared_bin_count=None if validation.comparison is None else validation.comparison.compared_bin_count,
+                reasons=validation.reasons,
+                threshold_basis=validation.threshold_basis,
+                threshold_basis_fingerprint=validation.threshold_basis_fingerprint,
+            )
         return validation
 
     def recommendation_presented(self) -> None:
