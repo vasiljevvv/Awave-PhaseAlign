@@ -1,0 +1,251 @@
+"""Explicit group-measurement contract for post-alignment complex summation checks.
+
+This module is deliberately independent of audio I/O. Capture orchestration must
+produce the immutable evidence records defined here; the session only validates
+their compatibility and computes the complex-domain diagnostic.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Mapping
+
+import numpy as np
+
+from .linearity import LinearityReport
+from .session import SessionLinearityValidation
+from .signal_protocol import ComplexFrequencyResponse
+from .summation_context import (
+    SummationMeasurementContext,
+    require_compatible_summation_contexts,
+)
+from .summation_diagnostics import A10D_SUMMATION_GROUPS, ComplexSummationDiagnostic, diagnose_complex_summation
+
+
+def _snapshot_response(response: ComplexFrequencyResponse) -> ComplexFrequencyResponse:
+    if not isinstance(response, ComplexFrequencyResponse):
+        raise TypeError("response must be a ComplexFrequencyResponse")
+    arrays = (
+        np.array(response.frequencies_hz, dtype=np.float64, copy=True),
+        np.array(response.transfer, dtype=np.complex128, copy=True),
+        np.array(response.magnitude_db, dtype=np.float64, copy=True),
+        np.array(response.phase_deg, dtype=np.float64, copy=True),
+        np.array(response.valid_bins, dtype=bool, copy=True),
+    )
+    if (arrays[0].ndim != 1 or len(arrays[0]) < 3
+            or any(item.shape != arrays[0].shape for item in arrays[1:])
+            or not np.all(np.isfinite(arrays[0]))
+            or np.any(np.diff(arrays[0]) <= 0)
+            or not np.isfinite(response.time_origin_samples)):
+        raise ValueError("FRF arrays or phase origin are invalid")
+    for item in arrays:
+        item.setflags(write=False)
+    return ComplexFrequencyResponse(
+        frequencies_hz=arrays[0], transfer=arrays[1], magnitude_db=arrays[2],
+        phase_deg=arrays[3], time_origin_samples=float(response.time_origin_samples),
+        valid_bins=arrays[4],
+    )
+
+
+@dataclass(frozen=True)
+class IndividualEmitterEvidence:
+    """Post-correction individual FRF repeats and their accepted linearity gate."""
+
+    emitter_index: int
+    responses: tuple[ComplexFrequencyResponse, ...]
+    context_fingerprint: str
+    reference_path_fingerprint: str
+    playback_level_dbfs: float
+    linearity_validation: SessionLinearityValidation
+
+    def __post_init__(self) -> None:
+        if type(self.emitter_index) is not int or not 0 <= self.emitter_index < 7:
+            raise ValueError("emitter_index must be an integer from 0 through 6")
+        if len(self.responses) < 2:
+            raise ValueError("at least two post-correction individual FRF repeats are required")
+        if not self.context_fingerprint.strip() or not self.reference_path_fingerprint.strip():
+            raise ValueError("individual capture context and reference fingerprints are required")
+        if not np.isfinite(self.playback_level_dbfs) or self.playback_level_dbfs > 0:
+            raise ValueError("individual playback level must be finite and non-positive")
+        if (not isinstance(self.linearity_validation, SessionLinearityValidation)
+                or not self.linearity_validation.accepted
+                or self.linearity_validation.status != "accepted"):
+            raise ValueError("individual emitter requires accepted multi-level linearity evidence")
+        if (self.linearity_validation.context_fingerprint != self.context_fingerprint
+                or self.linearity_validation.reference_path_fingerprint != self.reference_path_fingerprint):
+            raise ValueError("individual linearity evidence belongs to a different capture context")
+        if not (self.linearity_validation.low_level_dbfs - 1e-6
+                <= self.playback_level_dbfs
+                <= self.linearity_validation.high_level_dbfs + 1e-6):
+            raise ValueError("individual playback level lies outside its validated linear range")
+        snapshots = tuple(_snapshot_response(item) for item in self.responses)
+        reference_grid = snapshots[0].frequencies_hz
+        if any(not np.array_equal(item.frequencies_hz, reference_grid) for item in snapshots[1:]):
+            raise ValueError("individual repeats must use the exact same frequency grid")
+        if any(item.time_origin_samples != snapshots[0].time_origin_samples for item in snapshots[1:]):
+            raise ValueError("individual repeats must share the same phase time origin")
+        object.__setattr__(self, "responses", snapshots)
+
+
+@dataclass(frozen=True)
+class GroupCaptureEvidence:
+    """One simultaneous group FRF and the exact confirmed excitation/routing metadata."""
+
+    response: ComplexFrequencyResponse
+    context_fingerprint: str
+    reference_path_fingerprint: str
+    playback_level_dbfs: float
+    active_emitter_indices: tuple[int, ...]
+    sweep_channel: str
+    routing_fingerprint: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "response", _snapshot_response(self.response))
+        if not self.context_fingerprint.strip() or not self.reference_path_fingerprint.strip():
+            raise ValueError("group capture context and reference fingerprints are required")
+        if not np.isfinite(self.playback_level_dbfs) or self.playback_level_dbfs > 0:
+            raise ValueError("group playback level must be finite and non-positive")
+        if self.sweep_channel not in {"left", "right", "both"}:
+            raise ValueError("sweep_channel must be left, right or both")
+        if not isinstance(self.routing_fingerprint, str) or not self.routing_fingerprint.strip():
+            raise ValueError("routing_fingerprint must be a non-empty confirmed routing identity")
+        if (not isinstance(self.active_emitter_indices, tuple)
+                or any(type(index) is not int or not 0 <= index < 7 for index in self.active_emitter_indices)
+                or len(set(self.active_emitter_indices)) != len(self.active_emitter_indices)):
+            raise ValueError("active_emitter_indices must be a tuple of unique physical indices")
+
+
+@dataclass(frozen=True)
+class GroupMeasurementResult:
+    group_name: str
+    diagnostic: ComplexSummationDiagnostic
+    group_repeat_count: int
+    group_playback_level_dbfs: float
+    routing_fingerprint: str
+    status: str = "diagnostic_available"
+
+
+class GroupMeasurementSession:
+    """Validate repeated group captures against post-correction individual FRFs.
+
+    The class does not decide whether a residual is acceptable. The diagnostic
+    is descriptive and exposes complex-sum disagreement without inventing a
+    production pass/fail threshold.
+    """
+
+    _EXPECTED_SWEEP = {
+        "cdt_stereo": "both",
+        "front_midbass_stereo": "left",
+        "rear_midbass_stereo": "left",
+        "subwoofer_plus_front_midbass": "left",
+        "front_midbass_plus_cdt": "left",
+    }
+
+    def __init__(
+        self,
+        group_name: str,
+        *,
+        individual_evidence: Mapping[int, IndividualEmitterEvidence],
+        individual_context: SummationMeasurementContext,
+        group_context: SummationMeasurementContext,
+        routing_fingerprint: str,
+        required_group_repeats: int = 2,
+    ) -> None:
+        definitions = {name: tuple(indices) for name, indices in A10D_SUMMATION_GROUPS}
+        if group_name not in definitions:
+            raise ValueError("group_name must identify a supported A10D summation group")
+        self.group_name = group_name
+        self.emitter_indices = definitions[group_name]
+        self.expected_sweep_channel = self._EXPECTED_SWEEP[group_name]
+        self._individual_context = individual_context
+        self._group_context = group_context
+        require_compatible_summation_contexts(individual_context, group_context)
+        if not isinstance(routing_fingerprint, str) or not routing_fingerprint.strip():
+            raise ValueError("routing_fingerprint must identify the user-confirmed group routing")
+        if (isinstance(required_group_repeats, bool) or not isinstance(required_group_repeats, int)
+                or required_group_repeats < 2):
+            raise ValueError("required_group_repeats must be an integer of at least two")
+        if set(individual_evidence) != set(self.emitter_indices):
+            raise ValueError("individual_evidence must contain exactly the emitters in this group")
+        self._individual: dict[int, IndividualEmitterEvidence] = {}
+        for index in self.emitter_indices:
+            evidence = individual_evidence[index]
+            if not isinstance(evidence, IndividualEmitterEvidence) or evidence.emitter_index != index:
+                raise TypeError("individual evidence keys must match their physical emitter indices")
+            if evidence.reference_path_fingerprint != individual_context.reference_path_fingerprint:
+                raise ValueError("individual emitter reference path differs from the shared context")
+            if evidence.context_fingerprint != individual_context.system_context_fingerprint:
+                raise ValueError("individual emitter context does not match the shared system identity")
+            self._individual[index] = evidence
+        self.routing_fingerprint = routing_fingerprint
+        self.required_group_repeats = required_group_repeats
+        self._captures: list[GroupCaptureEvidence] = []
+
+    @property
+    def remaining_repeats(self) -> int:
+        return self.required_group_repeats - len(self._captures)
+
+    def add_capture(self, evidence: GroupCaptureEvidence) -> None:
+        if len(self._captures) >= self.required_group_repeats:
+            raise RuntimeError("group measurement series is already complete")
+        if not isinstance(evidence, GroupCaptureEvidence):
+            raise TypeError("evidence must be a GroupCaptureEvidence")
+        if evidence.context_fingerprint != self._group_context.system_context_fingerprint:
+            raise ValueError("group capture context differs from the shared system identity")
+        if evidence.reference_path_fingerprint != self._group_context.reference_path_fingerprint:
+            raise ValueError("group capture reference path differs from the shared context")
+        if evidence.active_emitter_indices != self.emitter_indices:
+            raise ValueError("active emitter set does not match the selected group")
+        if evidence.sweep_channel != self.expected_sweep_channel:
+            raise ValueError("sweep channel does not match the physical group routing contract")
+        if evidence.routing_fingerprint != self.routing_fingerprint:
+            raise ValueError("group capture routing differs from the user-confirmed routing")
+        for index in self.emitter_indices:
+            validation = self._individual[index].linearity_validation
+            if not (validation.low_level_dbfs - 1e-6
+                    <= evidence.playback_level_dbfs
+                    <= validation.high_level_dbfs + 1e-6):
+                raise ValueError(
+                    f"group playback level is outside emitter {index}'s validated linear range"
+                )
+        reference = self._captures[0].response if self._captures else None
+        if reference is not None:
+            if (not np.array_equal(reference.frequencies_hz, evidence.response.frequencies_hz)
+                    or reference.time_origin_samples != evidence.response.time_origin_samples):
+                raise ValueError("group repeats must share the exact frequency grid and phase time origin")
+        self._captures.append(evidence)
+
+    def assess(self) -> GroupMeasurementResult:
+        if len(self._captures) != self.required_group_repeats:
+            raise RuntimeError("all required simultaneous group repeats must be completed before assessment")
+        frequency = self._captures[0].response.frequencies_hz
+        individual = np.zeros((7, len(frequency)), dtype=np.complex128)
+        individual_masks = np.zeros((7, len(frequency)), dtype=bool)
+        for index, evidence in self._individual.items():
+            responses = evidence.responses
+            common = np.logical_and.reduce([item.valid_bins for item in responses])
+            individual[index, common] = np.mean(
+                np.stack([item.transfer[common] for item in responses]), axis=0
+            )
+            individual_masks[index] = common
+        group_responses = [item.response for item in self._captures]
+        group_common = np.logical_and.reduce([item.valid_bins for item in group_responses])
+        group_mean = np.zeros(len(frequency), dtype=np.complex128)
+        group_mean[group_common] = np.mean(
+            np.stack([item.transfer[group_common] for item in group_responses]), axis=0
+        )
+        diagnostic = diagnose_complex_summation(
+            frequency, individual, individual_masks, group_mean, group_common,
+            emitter_indices=self.emitter_indices,
+            individual_context=self._individual_context,
+            group_context=self._group_context,
+        )
+        levels = [item.playback_level_dbfs for item in self._captures]
+        if any(not np.isclose(level, levels[0], rtol=0.0, atol=1e-6) for level in levels[1:]):
+            raise ValueError("all group repeats must use the same fixed playback level")
+        return GroupMeasurementResult(
+            group_name=self.group_name,
+            diagnostic=diagnostic,
+            group_repeat_count=len(self._captures),
+            group_playback_level_dbfs=levels[0],
+            routing_fingerprint=self.routing_fingerprint,
+        )
