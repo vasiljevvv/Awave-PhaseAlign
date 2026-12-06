@@ -11,11 +11,11 @@ from typing import Mapping
 
 import numpy as np
 
-from .linearity import LinearityReport
 from .session import SessionLinearityValidation
 from .signal_protocol import ComplexFrequencyResponse
 from .summation_context import (
     SummationMeasurementContext,
+    frequency_grid_fingerprint,
     require_compatible_summation_contexts,
 )
 from .summation_diagnostics import A10D_SUMMATION_GROUPS, ComplexSummationDiagnostic, diagnose_complex_summation
@@ -53,6 +53,7 @@ class IndividualEmitterEvidence:
     emitter_index: int
     responses: tuple[ComplexFrequencyResponse, ...]
     context_fingerprint: str
+    system_context_fingerprint: str
     reference_path_fingerprint: str
     playback_level_dbfs: float
     linearity_validation: SessionLinearityValidation
@@ -62,8 +63,9 @@ class IndividualEmitterEvidence:
             raise ValueError("emitter_index must be an integer from 0 through 6")
         if len(self.responses) < 2:
             raise ValueError("at least two post-correction individual FRF repeats are required")
-        if not self.context_fingerprint.strip() or not self.reference_path_fingerprint.strip():
-            raise ValueError("individual capture context and reference fingerprints are required")
+        if (not self.context_fingerprint.strip() or not self.system_context_fingerprint.strip()
+                or not self.reference_path_fingerprint.strip()):
+            raise ValueError("individual capture, system and reference fingerprints are required")
         if not np.isfinite(self.playback_level_dbfs) or self.playback_level_dbfs > 0:
             raise ValueError("individual playback level must be finite and non-positive")
         if (not isinstance(self.linearity_validation, SessionLinearityValidation)
@@ -175,6 +177,8 @@ class GroupMeasurementSession:
                 raise ValueError("individual emitter reference path differs from the shared context")
             if evidence.context_fingerprint != individual_context.system_context_fingerprint:
                 raise ValueError("individual emitter context does not match the shared system identity")
+            if frequency_grid_fingerprint(evidence.responses[0].frequencies_hz) != individual_context.frequency_grid_fingerprint:
+                raise ValueError("individual emitter frequency grid differs from the shared context")
             self._individual[index] = evidence
         self.routing_fingerprint = routing_fingerprint
         self.required_group_repeats = required_group_repeats
