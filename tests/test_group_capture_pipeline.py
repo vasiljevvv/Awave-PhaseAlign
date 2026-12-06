@@ -28,7 +28,7 @@ class _Capture:
         count = min(1024, self.remaining)
         self.remaining -= count
         block = AudioBlock(
-            np.zeros((count, 1), dtype=np.float32),
+            np.full((count, 1), 0.01, dtype=np.float32),
             adc_time_s=self.cursor / self.rate,
             callback_time_s=10.0 + self.cursor / self.rate,
             input_overflow=False,
