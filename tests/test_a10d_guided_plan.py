@@ -425,6 +425,7 @@ def test_dsp_plan_composes_phase_corrections_without_moving_physical_delays():
     baseline_items = list(_baseline().emitters)
     baseline_items[0] = (0, A10DEmitterDSPState(3.0, 180, 30))
     baseline = A10DDSPState(tuple(baseline_items), True)
+    result = SimpleNamespace(**{**vars(result), "source_dsp_state_fingerprint": baseline.fingerprint()})
     stage = build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
     actions = {action.key: action for action in stage.actions}
     assert "dsp.output_1.delay_ms" not in actions
@@ -439,6 +440,7 @@ def test_dsp_plan_preserves_physical_delay_near_a10d_limit():
     baseline_items = list(_baseline().emitters)
     baseline_items[0] = (0, A10DEmitterDSPState(12.0, 0, 0))
     baseline = A10DDSPState(tuple(baseline_items), True)
+    result = SimpleNamespace(**{**vars(result), "source_dsp_state_fingerprint": baseline.fingerprint()})
     stage = build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
     assert "dsp.output_1.delay_ms" not in {a.key for a in stage.actions}
 
@@ -457,6 +459,7 @@ def test_dsp_plan_rejects_common_reference_delay_offset():
     baseline_items = list(_baseline().emitters)
     baseline_items[1] = (1, A10DEmitterDSPState(4.0, 180, 36))
     baseline = A10DDSPState(tuple(baseline_items), True)
+    result = SimpleNamespace(**{**vars(result), "source_dsp_state_fingerprint": baseline.fingerprint()})
     with pytest.raises(ValueError, match="cannot alter delays"):
         build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
 
@@ -475,6 +478,7 @@ def test_dsp_plan_rejects_common_offset_that_pushes_reference_over_fifteen_ms():
     baseline_items = list(_baseline().emitters)
     baseline_items[1] = (1, A10DEmitterDSPState(13.0, 180, 36))
     baseline = A10DDSPState(tuple(baseline_items), True)
+    result = SimpleNamespace(**{**vars(result), "source_dsp_state_fingerprint": baseline.fingerprint()})
     with pytest.raises(ValueError, match="cannot alter delays"):
         build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
 

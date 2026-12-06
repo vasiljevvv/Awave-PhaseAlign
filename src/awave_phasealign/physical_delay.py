@@ -26,6 +26,7 @@ class PhysicalDelaySolution:
     arrival_uncertainty_ms: tuple[float, ...] = ()
     measurement_count: int = 0
     method: str = "microphone_arrival"
+    source_dsp_state_fingerprint: str | None = None
 
 
 def arrival_latency_from_capture(
@@ -128,6 +129,7 @@ def derive_acoustic_delay_targets_from_sessions(
         raise ValueError("physical delay calculation requires exactly seven emitter sessions")
     rows = []
     common_context = None
+    common_dsp_fingerprint = None
     repeat_counts = set()
     for index, (session, expected_group) in enumerate(zip(session_items, expected_groups)):
         if getattr(session, "channel_group", None) != expected_group:
@@ -135,6 +137,14 @@ def derive_acoustic_delay_targets_from_sessions(
                 f"session {index} must represent A10D physical output group {expected_group}"
             )
         context = getattr(session, "system_context_fingerprint", None)
+        summation_context = getattr(session, "summation_context", None)
+        dsp_fingerprint = getattr(summation_context, "dsp_state_fingerprint", None)
+        if not isinstance(dsp_fingerprint, str) or not dsp_fingerprint.strip():
+            raise ValueError("all seven sessions must carry the DSP-state fingerprint used for measurement")
+        if common_dsp_fingerprint is None:
+            common_dsp_fingerprint = dsp_fingerprint
+        elif dsp_fingerprint != common_dsp_fingerprint:
+            raise ValueError("seven emitter sessions were measured with different DSP-state fingerprints")
         if not isinstance(context, str) or not context.strip():
             raise ValueError("all seven sessions must share a confirmed system_context_fingerprint")
         if common_context is None:
@@ -160,6 +170,7 @@ def derive_acoustic_delay_targets_from_sessions(
         np.asarray(rows, dtype=np.float64),
         current_delay_ms,
         max_relative_uncertainty_ms=max_relative_uncertainty_ms,
+        source_dsp_state_fingerprint=common_dsp_fingerprint,
     )
 
 
@@ -171,6 +182,7 @@ def derive_acoustic_delay_targets(
     reference_emitter_index: int = 1,
     max_relative_uncertainty_ms: float,
     max_delay_ms: float = A10D_MAX_DELAY_MS,
+    source_dsp_state_fingerprint: str | None = None,
 ) -> PhysicalDelaySolution:
     """Derive A10D delays from repeated microphone arrival measurements.
 
@@ -235,4 +247,5 @@ def derive_acoustic_delay_targets(
         arrival_uncertainty_ms=tuple(float(v) for v in relative_uncertainty),
         measurement_count=int(samples.shape[1]),
         method="microphone_arrival_median_with_repeatability_bound",
+        source_dsp_state_fingerprint=source_dsp_state_fingerprint,
     )

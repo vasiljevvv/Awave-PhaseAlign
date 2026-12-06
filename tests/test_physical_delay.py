@@ -109,6 +109,7 @@ def test_delay_targets_can_be_assembled_from_seven_matching_measurement_sessions
     sessions = tuple(SimpleNamespace(
         channel_group=group,
         system_context_fingerprint="same-system-v1",
+        summation_context=SimpleNamespace(dsp_state_fingerprint="confirmed-dsp-state-v1"),
         arrival_times_ms=tuple((base[index] + delta) for delta in (0.0, 0.01, -0.01)),
         responses=(object(), object(), object()),
         repeatability_result=SimpleNamespace(accepted=True),
@@ -120,6 +121,25 @@ def test_delay_targets_can_be_assembled_from_seven_matching_measurement_sessions
     assert result.target_delays_ms == pytest.approx((2.0, 1.0, 1.5, 1.4, 0.8, 0.7, 0.0))
 
 
+def test_delay_targets_reject_sessions_with_different_dsp_state_fingerprints():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets_from_sessions
+
+    groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    sessions = tuple(SimpleNamespace(
+        channel_group=group,
+        system_context_fingerprint="same-system-v1",
+        summation_context=SimpleNamespace(dsp_state_fingerprint=f"dsp-{index}"),
+        arrival_times_ms=(1.0, 1.0, 1.0),
+        responses=(object(), object(), object()),
+        repeatability_result=SimpleNamespace(accepted=True),
+    ) for index, group in enumerate(groups))
+    with pytest.raises(ValueError, match="different DSP-state fingerprints"):
+        derive_acoustic_delay_targets_from_sessions(
+            sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
+        )
+
+
 def test_delay_targets_reject_sessions_with_different_system_contexts():
     from types import SimpleNamespace
     from awave_phasealign.physical_delay import derive_acoustic_delay_targets_from_sessions
@@ -128,6 +148,7 @@ def test_delay_targets_reject_sessions_with_different_system_contexts():
     sessions = tuple(SimpleNamespace(
         channel_group=group,
         system_context_fingerprint=f"system-{index}",
+        summation_context=SimpleNamespace(dsp_state_fingerprint="confirmed-dsp-state-v1"),
         arrival_times_ms=(1.0, 1.0, 1.0),
         responses=(object(), object(), object()),
         repeatability_result=SimpleNamespace(accepted=True),
@@ -147,6 +168,7 @@ def test_delay_targets_reject_sessions_without_passed_repeatability_gate():
     sessions = tuple(SimpleNamespace(
         channel_group=group,
         system_context_fingerprint="same-system-v1",
+        summation_context=SimpleNamespace(dsp_state_fingerprint="confirmed-dsp-state-v1"),
         arrival_times_ms=(1.0, 1.0, 1.0),
         responses=(object(), object(), object()),
         repeatability_result=SimpleNamespace(accepted=(index != 2)),

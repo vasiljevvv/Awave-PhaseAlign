@@ -893,6 +893,11 @@ def build_physical_delay_adjustment_stage(
     if not isinstance(current_state, A10DDSPState):
         raise TypeError("current_state must be an A10DDSPState")
     current_state.require_confirmed_complete()
+    if (not isinstance(solution.source_dsp_state_fingerprint, str)
+            or solution.source_dsp_state_fingerprint != current_state.fingerprint()):
+        raise RuntimeError(
+            "physical delay measurements were not captured with the currently confirmed DSP state"
+        )
     if solution.participating_emitter_indices != tuple(range(7)):
         raise ValueError("physical delay stage requires all seven emitters")
     if solution.reference_emitter_index != A10D_REFERENCE_EMITTER_INDEX:
