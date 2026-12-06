@@ -754,7 +754,7 @@ def test_physical_delay_calculation_rejects_partial_emitter_measurements():
     import pytest
     from awave_phasealign.physical_delay import derive_acoustic_delay_targets
 
-    with pytest.raises(ValueError, match="shape \(7, N\)"):
+    with pytest.raises(ValueError, match=r"shape \(7, N\)"):
         derive_acoustic_delay_targets(
             np.zeros((2, 3)), np.zeros(7), max_relative_uncertainty_ms=0.01,
         )
@@ -770,7 +770,7 @@ def test_final_rear_fill_requires_confirmed_final_front_subwoofer_validation():
     workflow = GuidedWorkflow((
         build_front_subwoofer_final_validation_stage(state),
     ))
-    with pytest.raises(RuntimeError, match="not confirmed"):
+    with pytest.raises(RuntimeError, match="not been user-confirmed"):
         build_final_rear_fill_stage(state, workflow=workflow)
     workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
     stage = build_final_rear_fill_stage(state, workflow=workflow)
