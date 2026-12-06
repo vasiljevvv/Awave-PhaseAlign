@@ -90,7 +90,7 @@ def _route_actions(stage_prefix: str, active_emitters: Iterable[int], input_chan
             (
                 f"Оставьте выход DSP {channel} включённым для текущего измерения"
                 if enabled
-                else f"Отключите/заглушите выход DSP {channel} на время текущего измерения"
+                else f"Не направляйте тестовый сигнал на выход DSP {channel} во время текущего измерения"
             ),
             enabled,
         ))
