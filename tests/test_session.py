@@ -459,6 +459,8 @@ def test_multi_level_linearity_requires_repeatability_at_both_levels_and_accepts
     assert result.high_repeatability.accepted
     assert result.comparison.accepted
     assert session.linearity_validation is result
+    assert result.low_level_calibration.selected_level_dbfs == pytest.approx(-42.0)
+    assert result.high_level_calibration.selected_level_dbfs == pytest.approx(-30.0)
 
 
 def test_multi_level_linearity_rejects_level_dependent_compression():
