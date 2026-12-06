@@ -63,3 +63,19 @@ def test_controller_records_top_level_exception_and_closes_failed_session(tmp_pa
     records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
     assert records[-2]["event"] == "unhandled_application_exception"
     assert records[-1]["details"]["status"] == "failed"
+
+
+def test_controller_closes_log_if_top_level_exception_recording_fails(tmp_path, monkeypatch):
+    controller = SessionLogController()
+    logger = controller.start_in_directory(tmp_path)
+    stream = logger._stream
+
+    def fail_exception(*args, **kwargs):
+        raise OSError("diagnostic write failed")
+
+    monkeypatch.setattr(logger, "exception", fail_exception)
+    with pytest.raises(OSError, match="diagnostic write failed"):
+        controller.handle_unhandled_exception(RuntimeError("app failure"))
+    assert not controller.active
+    assert stream.closed
+    assert controller.status == "stopped"
