@@ -80,6 +80,10 @@ def execute_protocol_capture(
     output_format.validate(max_channels=output_device.max_output_channels, allow_integer=False)
     if protocol.sweep_channel not in {"left", "right", "both"}:
         raise ValueError("protocol sweep_channel must be left, right or both")
+    if not isinstance(commit_to_session, bool):
+        raise TypeError("commit_to_session must be boolean")
+    if protocol.sweep_channel == "both" and commit_to_session:
+        raise ValueError("dual-channel group sweeps must use execute_group_protocol_capture")
     if output_format.sample_rate != protocol.sample_rate:
         raise ValueError("output rate must match protocol")
     if output_format.channels != 2 or output_format.dtype != "float32":
