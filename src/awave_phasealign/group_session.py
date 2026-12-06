@@ -207,6 +207,7 @@ class GroupCaptureEvidence:
     active_emitter_indices: tuple[int, ...]
     sweep_channel: str
     routing_fingerprint: str
+    level_calibration: GroupLevelCalibrationEvidence
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "response", _snapshot_response(self.response))
@@ -229,6 +230,18 @@ class GroupCaptureEvidence:
                 or any(type(index) is not int or not 0 <= index < 7 for index in self.active_emitter_indices)
                 or len(set(self.active_emitter_indices)) != len(self.active_emitter_indices)):
             raise ValueError("active_emitter_indices must be a non-empty tuple of unique physical indices")
+        if not isinstance(self.level_calibration, GroupLevelCalibrationEvidence):
+            raise TypeError("group capture must retain its accepted level-calibration evidence")
+        calibration = self.level_calibration
+        if (
+            calibration.context_fingerprint != self.context_fingerprint
+            or calibration.summation_context_fingerprint != self.summation_context_fingerprint
+            or calibration.active_emitter_indices != self.active_emitter_indices
+            or calibration.sweep_channel != self.sweep_channel
+            or calibration.routing_fingerprint != self.routing_fingerprint
+            or not np.isclose(calibration.calibration.selected_level_dbfs, self.playback_level_dbfs, rtol=0.0, atol=1e-6)
+        ):
+            raise ValueError("group capture does not match its retained level-calibration evidence")
 
 
 @dataclass(frozen=True)
@@ -240,6 +253,7 @@ class GroupMeasurementResult:
     group_playback_level_dbfs: float
     routing_fingerprint: str
     status: str = "diagnostic_available"
+    level_calibrations: tuple[GroupLevelCalibrationEvidence, ...] = ()
 
 
 class GroupMeasurementSession:
