@@ -97,7 +97,7 @@ def optimize_measured_system(
                 "and reached the recommendation state"
             )
         linearity = session.linearity_validation
-        if linearity is None or not linearity.accepted:
+        if linearity is None or not linearity.accepted or linearity.status != "accepted":
             raise RuntimeError(
                 f"session {index} ({session.speaker_id}) has not passed multi-level linearity validation"
             )
@@ -105,6 +105,18 @@ def optimize_measured_system(
             raise ValueError(f"session {index} has stale multi-level linearity context")
         if linearity.reference_path_fingerprint != first_context.reference_path_fingerprint:
             raise ValueError(f"session {index} has stale multi-level linearity reference path")
+        if (len(linearity.low_level_captures) < 2
+                or len(linearity.high_level_captures) < 2):
+            raise ValueError(f"session {index} linearity evidence has insufficient captured repeats")
+        for captures, expected_level in (
+            (linearity.low_level_captures, linearity.low_level_dbfs),
+            (linearity.high_level_captures, linearity.high_level_dbfs),
+        ):
+            for capture in captures:
+                if (capture.context_fingerprint != session.context_fingerprint
+                        or capture.reference_path_fingerprint != first_context.reference_path_fingerprint
+                        or not np.isclose(capture.playback_level_dbfs, expected_level, rtol=0.0, atol=1e-6)):
+                    raise ValueError(f"session {index} has stale or inconsistent captured linearity evidence")
         if not linearity.threshold_basis.strip() or not linearity.threshold_basis_fingerprint.strip():
             raise ValueError(f"session {index} has no traceable linearity threshold basis")
         if session.completed_repeats < 2 or len(session.responses) != session.completed_repeats:
