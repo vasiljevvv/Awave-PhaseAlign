@@ -287,9 +287,9 @@ def test_default_a10d_measurement_workflow_has_canonical_order_and_unique_ids():
     assert [stage.stage_id for stage in stages[8:]] == [
         "route-group-cdt_stereo",
         "route-group-front_midbass_stereo",
-        "route-group-rear_midbass_stereo",
-        "route-group-subwoofer_plus_front_midbass",
         "route-group-front_midbass_plus_cdt",
+        "route-group-subwoofer_plus_front_midbass",
+        "route-group-rear_midbass_stereo",
     ]
     assert len({stage.stage_id for stage in stages}) == len(stages)
     workflow = GuidedWorkflow(stages)
