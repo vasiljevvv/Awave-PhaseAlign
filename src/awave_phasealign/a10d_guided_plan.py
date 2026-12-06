@@ -797,30 +797,20 @@ def build_final_rear_fill_stage(
         raise RuntimeError(
             "rear fill requires the latest confirmed DSP state after final front/subwoofer validation"
         )
-    return build_rear_fill_guidance_stage(policy, current_state=current_state)
+    return build_rear_fill_guidance_stage(policy)
 
 
 def build_rear_fill_guidance_stage(
     policy: RearFillPolicy = DEFAULT_REAR_FILL_POLICY,
-    *,
-    current_state: A10DDSPState,
 ) -> WorkflowStage:
-    """Build the final, separate rear-fill stage from a confirmed A10D baseline.
+    """Build a rear-fill guidance stage without inventing a delay target.
 
-    The same non-geometric delay increment is applied to both rear channels.
-    It starts at +3 ms and is clamped to the common headroom below 15 ms.
+    Rear delay is left unset until its acoustic arrival and the front-stage
+    listening result have been measured. Any eventual setting must remain
+    inside the A10D absolute 0..15 ms range.
     """
     if not isinstance(policy, RearFillPolicy):
         raise TypeError("policy must be a RearFillPolicy")
-    if not isinstance(current_state, A10DDSPState):
-        raise TypeError("current_state must be an A10DDSPState")
-    current_state.require_confirmed_complete()
-    baseline = current_state.as_emitter_dict()
-    rear_left = float(baseline[4].delay_ms)
-    rear_right = float(baseline[5].delay_ms)
-    common_headroom = max(0.0, min(15.0 - rear_left, 15.0 - rear_right))
-    shared_offset = min(policy.initial_additional_delay_ms, common_headroom)
-    targets = {5: rear_left + shared_offset, 6: rear_right + shared_offset}
     actions = []
     for output in (5, 6):
         actions.extend((
@@ -846,22 +836,14 @@ def build_rear_fill_guidance_stage(
                 "measure_before_any_high_frequency_reduction",
             ),
             WorkflowAction(
-                f"rear-fill-output-{output}-delay",
-                f"dsp.output_{output}.delay_ms",
-                "dsp",
-                f"Установите задержку выхода DSP {output}: {targets[output]:.3f} мс. Это физическая базовая задержка {({5: rear_left, 6: rear_right}[output]):.3f} мс плюс общая дополнительная задержка rear fill +{shared_offset:.3f} мс. Дополнительная задержка намеренно негеометрическая; одинаковая прибавка сохраняет взаимное временное положение левого и правого тыла. Абсолютный предел A10D — 15 мс.",
-                targets[output],
+                f"rear-fill-output-{output}-delay-assessment",
+                f"rear_fill.output_{output}.delay_assessment",
+                "rear_fill_diagnostic",
+                f"Не назначайте задержку выхода {output} заранее. Сначала измерьте акустический приход тылового канала относительно подтверждённого фронтального базиса, затем проверьте влияние на сцену с водительского места. Итоговая задержка должна быть абсолютной, неотрицательной и не превышать 15 мс.",
+                "measurement_and_listening_required",
             ),
         ))
     actions.extend((
-        WorkflowAction(
-            "rear-fill-shared-delay-policy",
-            "rear_fill.shared_additional_delay_ms",
-            "rear_fill",
-            f"Общая дополнительная задержка обоих тыловых каналов: +{shared_offset:.3f} мс (исходная цель +{policy.initial_additional_delay_ms:.3f} мс). "
-            + ("Значение ограничено доступным запасом до 15 мс." if shared_offset + 1e-9 < policy.initial_additional_delay_ms else "Обеим сторонам назначена одинаковая прибавка."),
-            shared_offset,
-        ),
         WorkflowAction(
             "rear-fill-driver-seat-validation",
             "rear_fill.driver_seat_validation",
@@ -878,10 +860,11 @@ def build_rear_fill_guidance_stage(
         ),
     ))
     return WorkflowStage(
-        "optional-rear-fill-after-global-alignment",
+        "optional-rear-fill-after-front-alignment",
         "Финальная настройка тылового rear fill",
         tuple(actions),
     )
+
 
 def build_physical_delay_adjustment_stage(
     solution: PhysicalDelaySolution,
