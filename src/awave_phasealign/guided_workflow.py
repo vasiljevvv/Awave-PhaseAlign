@@ -261,7 +261,7 @@ class GuidedWorkflow:
         }
 
     @classmethod
-    def from_dict(cls, stages: tuple[WorkflowStage, ...], payload: dict) -> "GuidedWorkflow":
+    def from_dict(cls, stages: tuple[WorkflowStage, ...], payload: dict, *, session_logger=None) -> "GuidedWorkflow":
         if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:
             raise ValueError("unsupported guided workflow schema")
         expected_ids = [stage.stage_id for stage in stages]
@@ -273,7 +273,7 @@ class GuidedWorkflow:
         if any(not isinstance(item, list) or len(item) != 2 for item in snapshot_data):
             raise ValueError("saved snapshot entries must be two-item lists")
         snapshot = DSPConfigurationSnapshot(tuple((item[0], item[1]) for item in snapshot_data))
-        workflow = cls(stages, confirmed_snapshot=snapshot)
+        workflow = cls(stages, confirmed_snapshot=snapshot, session_logger=session_logger)
         index = payload.get("stage_index")
         if type(index) is not int or not 0 <= index <= len(stages):
             raise ValueError("saved stage_index is invalid")
@@ -331,4 +331,8 @@ class GuidedWorkflow:
                     raise ValueError("saved snapshot conflicts with latest confirmed workflow state")
         workflow._stage_index = index
         workflow._journal = journal
+        if workflow._session_logger is not None:
+            workflow._session_logger.event('guided_workflow_restored', stage_index=index,
+                                           journal_entries=len(journal),
+                                           is_complete=workflow.is_complete)
         return workflow
