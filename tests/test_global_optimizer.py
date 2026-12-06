@@ -523,3 +523,34 @@ def test_optimizer_is_invariant_to_extreme_common_frf_amplitude_scale(scale):
         (item.relative_delay_ms, item.phase_rotation_deg, item.polarity_inverted)
         for item in baseline.emitters
     ]
+
+@pytest.mark.parametrize("coherence_scale", [1e-300, 1e-320, np.nextafter(0.0, 1.0)])
+def test_optimizer_is_invariant_to_extreme_common_coherence_scale(coherence_scale):
+    frequencies = np.linspace(100.0, 1_500.0, 60)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = 1.0
+    responses[0] = np.exp(0.37j * np.arange(len(frequencies)))
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1], :] = True
+    delay_grid = np.array([-1.0, 0.0, 1.0])
+
+    baseline = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=delay_grid,
+    )
+    coherence = np.zeros(responses.shape, dtype=np.float64)
+    coherence[active] = coherence_scale
+    scaled = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=delay_grid, coherence=coherence,
+    )
+
+    assert scaled.score == pytest.approx(baseline.score, abs=1e-12)
+    assert [
+        (item.relative_delay_ms, item.phase_rotation_deg, item.polarity_inverted)
+        for item in scaled.emitters
+    ] == [
+        (item.relative_delay_ms, item.phase_rotation_deg, item.polarity_inverted)
+        for item in baseline.emitters
+    ]
+

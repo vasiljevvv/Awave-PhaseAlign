@@ -153,6 +153,18 @@ def optimize_system_alignment(
     if alignment_scope == "front_stage":
         included_emitters[[4, 5]] = False
     objective_masks = masks_input & included_emitters[:, None]
+    # Coherence is a relative reliability weight. Multiplying every supplied
+    # coherence value by the same positive constant must not change the
+    # objective, so normalize before weighted sums to preserve subnormal
+    # measurements (for example, coherence values around 1e-320).
+    if coherence is not None:
+        objective_coherence = coh_input[objective_masks]
+        coherence_scale = (
+            float(np.max(objective_coherence))
+            if objective_coherence.size else 0.0
+        )
+        if coherence_scale > 0.0:
+            coh_input = coh_input / coherence_scale
     input_magnitudes = np.abs(h_input)
     active_response = objective_masks & (input_magnitudes > np.finfo(float).tiny)
     active_response &= coh_input > 0
