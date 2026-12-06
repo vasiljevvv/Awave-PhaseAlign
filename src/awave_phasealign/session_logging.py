@@ -97,8 +97,10 @@ class SessionLogger:
 
     def __exit__(self, exc_type, exc, tb) -> bool:
         if exc is not None:
-            self.exception("unhandled_session_exception", exc)
-            self.close(status="failed")
+            try:
+                self.exception("unhandled_session_exception", exc)
+            finally:
+                self.close(status="failed")
         else:
             self.close(status="completed")
         return False
