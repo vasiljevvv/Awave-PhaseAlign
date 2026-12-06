@@ -15,6 +15,7 @@ from .global_optimizer import (
 )
 from .guided_workflow import WorkflowAction, WorkflowStage
 from .summation_diagnostics import A10D_SUMMATION_GROUPS
+from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 
 
 # Physical emitter order: CDT-L, CDT-R, front R6-L/R, rear Tonemix-L/R, sub.
@@ -319,3 +320,67 @@ def build_a10d_measurement_workflow_stages(
             )
         )
     return tuple(stages)
+
+
+def build_rear_fill_guidance_stage(
+    policy: RearFillPolicy = DEFAULT_REAR_FILL_POLICY,
+) -> WorkflowStage:
+    """Build the optional rear-fill stage, to be run only after front SQ alignment.
+
+    No fixed delay in milliseconds or crossover frequency is prescribed:
+    those depend on the measured arrival times, cabin, speaker response and
+    A10D's absolute 0–15 ms delay limit.
+    """
+    if not isinstance(policy, RearFillPolicy):
+        raise TypeError("policy must be a RearFillPolicy")
+    actions = []
+    for index, output in ((4, 5), (5, 6)):
+        actions.extend((
+            WorkflowAction(
+                f"rear-fill-output-{output}-front-alignment-mute",
+                f"dsp.output_{output}.enabled_during_front_alignment",
+                "rear_fill",
+                f"На этапе настройки передней сцены оставьте тыловой Tonemix на выходе {output} выключенным. Переднюю сцену сначала завершите без тыла.",
+                False,
+            ),
+            WorkflowAction(
+                f"rear-fill-output-{output}-relative-level",
+                f"dsp.output_{output}.rear_fill_attenuation_db",
+                "rear_fill",
+                f"После завершения фронта включите тыловой Tonemix на выходе {output} как слабый rear fill. Начальная цель — примерно -{policy.initial_attenuation_db:g} дБ относительно фронта; проверьте диапазон от -{policy.minimum_attenuation_db:g} до -{policy.maximum_attenuation_db:g} дБ по измерению и прослушиванию. Это относительный акустический уровень, а не готовое значение регулятора Gain DSP.",
+                -policy.initial_attenuation_db,
+            ),
+            WorkflowAction(
+                f"rear-fill-output-{output}-bandwidth",
+                f"dsp.output_{output}.rear_fill_bandwidth_policy",
+                "rear_fill",
+                f"Для выхода {output} уменьшите вклад высоких частот относительно фронта. Не применяйте заранее заданную частоту LPF: учитывайте измеренный отклик Tonemix и уже зафиксированные акустические HPF/LPF. Не меняйте REW-baseline без отдельной проверки.",
+                "reduced_high_frequency_content_no_fixed_cutoff",
+            ),
+            WorkflowAction(
+                f"rear-fill-output-{output}-delay",
+                f"dsp.output_{output}.rear_fill_delay_policy",
+                "rear_fill",
+                f"Для выхода {output} рассматривайте только умеренное дополнительное запаздывание тыла относительно уже согласованного фронта. Число миллисекунд не задаётся заранее: сначала используйте измеренные времена прихода, затем проверьте эффект на водительском месте. Абсолютная задержка A10D не может превышать 15 мс; если нужное значение не помещается в диапазон, программа не должна подменять его неподтверждённым числом.",
+                "measurement_and_listening_required",
+            ),
+        ))
+    actions.append(WorkflowAction(
+        "rear-fill-driver-seat-validation",
+        "rear_fill.driver_seat_validation",
+        "verification",
+        "Сравните фронт с выключенным тылом и с включённым тылом на одинаковой громкости. Тыл должен добавлять ощущение пространства, но не создавать слышимый источник за головой и не смещать вокал/образы назад. Если тыл локализуется или ухудшает фокус — уменьшите его уровень либо оставьте выключенным.",
+        "rear_fill_barely_audible_without_rear_localization",
+    ))
+    actions.append(WorkflowAction(
+        "rear-fill-front-optimizer-exclusion",
+        "optimizer.rear_emitters.front_stage_weight",
+        "optimizer_policy",
+        "Не включайте выходы 5 и 6 в целевую функцию согласования передней сцены. Тыл настраивается отдельным этапом после фиксации фронта; он не должен перетягивать на себя фазовую/временную оптимизацию.",
+        0.0,
+    ))
+    return WorkflowStage(
+        "optional-rear-fill-after-front-alignment",
+        "Дополнительная настройка тылового rear fill",
+        tuple(actions),
+    )
