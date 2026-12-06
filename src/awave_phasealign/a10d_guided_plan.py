@@ -154,8 +154,7 @@ def build_group_routing_stage(group_name: str) -> WorkflowStage:
 def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
     """Translate a validated optimizer result into manual A10D DSP instructions.
 
-    The right CDT on output 2 is the fixed acoustic reference and is not
-    modified here. Polarity and Phase Rotation remain separate controls.
+    The right CDT remains the fixed acoustic phase reference. Its polarity and Phase Rotation are never changed; when required, only the common delay offset is applied to output 2 so all relative delay recommendations are physically realizable.
     """
     emitters = getattr(recommendations, "emitters", None)
     if not isinstance(emitters, tuple) or len(emitters) != 7:
@@ -166,6 +165,13 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
     excluded_rear = {4, 5} if alignment_scope == "front_stage" else set()
     actions = []
     seen_channels: set[int] = set()
+    common_offset = getattr(recommendations, "common_delay_offset_ms", 0.0)
+    if (isinstance(common_offset, bool)
+            or not isinstance(common_offset, (int, float))
+            or not math.isfinite(common_offset)
+            or not 0.0 <= common_offset <= 15.0):
+        raise ValueError("common delay offset must be finite and within the A10D 0..15 ms range")
+
     for index, result in enumerate(emitters):
         expected_channels = A10D_EMITTER_CHANNEL_GROUPS[index]
         if tuple(getattr(result, "channel_group", ())) != expected_channels:
@@ -173,6 +179,21 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
         if index == A10D_REFERENCE_EMITTER_INDEX:
             if not getattr(result, "is_reference", False):
                 raise ValueError("output 2 must remain the fixed right-CDT reference")
+            reference_delay = getattr(result, "delay_ms", None)
+            if (isinstance(reference_delay, bool)
+                    or not isinstance(reference_delay, (int, float))
+                    or not math.isfinite(reference_delay)
+                    or not 0.0 <= reference_delay <= 15.0
+                    or not math.isclose(reference_delay, common_offset, rel_tol=0.0, abs_tol=1e-9)):
+                raise ValueError("right-CDT reference delay must equal the optimizer common delay offset")
+            if common_offset > 1e-9:
+                actions.append(WorkflowAction(
+                    "dsp-output-2-common-delay",
+                    "dsp.output_2.delay_ms",
+                    "dsp",
+                    f"Установите на выходе 2 (правый CDT, акустический референс) общую базовую задержку {common_offset:.3f} мс. Это общий сдвиг всей системы, необходимый для реализации относительных задержек; полярность и Phase Rotation референса не меняйте.",
+                    float(common_offset),
+                ))
             continue
         if index in excluded_rear:
             if getattr(result, "optimized", False):
