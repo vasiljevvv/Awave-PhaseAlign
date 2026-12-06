@@ -155,7 +155,7 @@ def test_dsp_plan_rejects_unoptimized_emitter_and_illegal_a10d_values():
     )
     invalid.emitters = tuple(bad)
     with pytest.raises(ValueError, match="Phase Rotation"):
-        build_dsp_adjustment_stage(invalid)
+        build_dsp_adjustment_stage(invalid, _baseline())
 
 
 def test_dsp_plan_surfaces_nonconvergence_and_preserves_360_degree_limit():
@@ -186,7 +186,7 @@ def test_dsp_plan_rejects_wrong_reference_assignment():
     )
     result.emitters = tuple(changed)
     with pytest.raises(ValueError, match="only the right CDT"):
-        build_dsp_adjustment_stage(result)
+        build_dsp_adjustment_stage(result, _baseline())
 
 
 def test_guided_workflow_diff_avoids_repeating_unchanged_dsp_routing_actions():
@@ -333,7 +333,7 @@ def test_front_stage_dsp_plan_skips_rear_outputs_and_marks_them_for_separate_sta
             phase_rotation_deg=0, polarity_inverted=False,
         )
     result = SimpleNamespace(**{**vars(result), "alignment_scope": "front_stage", "emitters": tuple(emitters)})
-    stage = build_dsp_adjustment_stage(result)
+    stage = build_dsp_adjustment_stage(result, _baseline())
     actions = {action.key: action for action in stage.actions}
     assert "dsp.output_5.delay_ms" not in actions
     assert "dsp.output_6.delay_ms" not in actions
@@ -348,7 +348,7 @@ def test_front_stage_dsp_plan_rejects_rear_result_marked_as_optimized():
     emitters[4] = SimpleNamespace(**{**vars(emitters[4]), "optimized": True})
     result = SimpleNamespace(**{**vars(result), "alignment_scope": "front_stage", "emitters": tuple(emitters)})
     with pytest.raises(ValueError, match="rear emitters"):
-        build_dsp_adjustment_stage(result)
+        build_dsp_adjustment_stage(result, _baseline())
 
 
 def test_dsp_plan_applies_common_delay_offset_to_reference_without_changing_its_phase_controls():
@@ -364,7 +364,7 @@ def test_dsp_plan_applies_common_delay_offset_to_reference_without_changing_its_
         "common_delay_offset_ms": 2.5,
     })
 
-    stage = build_dsp_adjustment_stage(result)
+    stage = build_dsp_adjustment_stage(result, _baseline())
     actions = {action.key: action for action in stage.actions}
     assert actions["dsp.output_2.delay_ms"].desired_value == 2.5
     assert actions["dsp.output_2.delay_ms"].category == "dsp"
@@ -379,4 +379,4 @@ def test_dsp_plan_rejects_reference_delay_inconsistent_with_common_offset():
         "common_delay_offset_ms": 2.5,
     })
     with pytest.raises(ValueError, match="reference delay must equal"):
-        build_dsp_adjustment_stage(result)
+        build_dsp_adjustment_stage(result, _baseline())
