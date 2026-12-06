@@ -8,7 +8,7 @@ from awave_phasealign.audio_backend import (
 )
 from awave_phasealign.capture_pipeline import execute_group_protocol_capture
 from awave_phasealign.group_session import (
-    GroupLevelCalibrationEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
+    EmitterExcitationRoute, GroupLevelCalibrationEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
 )
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.session import SessionLinearityValidation
@@ -138,6 +138,7 @@ def _group_session(context):
             linearity_validation=validation,
             repeatability_report=assess_repeatability((response, response)),
             routing_confirmed=True,
+            excitation_route=EmitterExcitationRoute(index, "right" if index == 1 else "left", f"emitter-{index}-route"),
         )
     return GroupMeasurementSession(
         "cdt_stereo", individual_evidence=evidence,
@@ -164,6 +165,10 @@ def _calibration(level=-36.0):
         active_emitter_indices=(0, 1),
         sweep_channel="both",
         routing_fingerprint="cdt-route-confirmed",
+        emitter_routes=(
+            EmitterExcitationRoute(0, "left", "emitter-0-route"),
+            EmitterExcitationRoute(1, "right", "emitter-1-route"),
+        ),
     )
 
 
