@@ -385,7 +385,8 @@ def test_dsp_plan_composes_delay_and_phase_corrections_with_nonzero_baseline():
     assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(7.25)
     # Baseline net phase 210° plus correction net phase 180° = 30°.
     assert actions["dsp.output_1.polarity_deg"].desired_value == 0
-    assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 30
+    # Phase Rotation is already 30° in the baseline; only polarity changes. 
+    assert "dsp.output_1.phase_rotation_deg" not in actions
 
 
 def test_dsp_plan_rejects_composed_delay_over_a10d_limit():
