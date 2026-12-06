@@ -9,7 +9,7 @@ from awave_phasealign.quality import (
     MeasurementSeries,
     SweepSnrReport,
 )
-from awave_phasealign.session import MeasurementSession
+from awave_phasealign.session import LinearityCaptureEvidence, MeasurementSession
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from awave_phasealign.signal_protocol import (
     CaptureAnalysis,
@@ -38,6 +38,17 @@ def _frf(*, phase_deg=0.0, frequencies=None, valid_range=None):
         valid_bins=valid,
     )
 
+
+
+def _linearity_captures(responses, level, *, context="setup-v1", reference="right-cdt-v1", sweep_channel="left"):
+    return tuple(
+        LinearityCaptureEvidence(
+            frf=response, playback_level_dbfs=level,
+            context_fingerprint=context, reference_path_fingerprint=reference,
+            sweep_channel=sweep_channel,
+        )
+        for response in responses
+    )
 
 def _analysis(*, phase_deg=0.0, ready=True, frequencies=None, valid_range=None, bands=((100.0, 1000.0),)):
     frf = _frf(
@@ -435,13 +446,14 @@ def test_multi_level_linearity_requires_repeatability_at_both_levels_and_accepts
         "front_left", context_fingerprint="setup-v1",
         summation_context=_summation_context(frequencies),
     )
-    low = (_frf(), _frf())
-    high = (_frf(), _frf())
+    low = _linearity_captures((_frf(), _frf()), -42.0)
+    high = _linearity_captures((_frf(), _frf()), -30.0)
     result = session.assess_linearity(
         low, high,
         low_level_calibration=_level_result(selected=-42.0),
         high_level_calibration=_level_result(selected=-30.0),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        minimum_level_separation_db=6.0,
         context_fingerprint="setup-v1",
         reference_path_fingerprint="right-cdt-v1",
         threshold_basis="Synthetic unit-test limits only; production limits require measured uncertainty budget",
@@ -469,12 +481,12 @@ def test_multi_level_linearity_rejects_level_dependent_compression():
         "front_left", context_fingerprint="setup-v1",
         summation_context=_summation_context(frequencies),
     )
-    low = (_frf(), _frf())
+    low = _linearity_captures((_frf(), _frf()), -42.0)
     compressed = _frf()
     compressed.transfer[:] *= 10 ** (-1.0 / 20.0)
     compressed_repeat = _frf()
     compressed_repeat.transfer[:] *= 10 ** (-1.0 / 20.0)
-    high = (compressed, compressed_repeat)
+    high = _linearity_captures((compressed, compressed_repeat), -30.0)
     result = session.assess_linearity(
         low, high,
         low_level_calibration=_level_result(selected=-42.0),
@@ -520,9 +532,9 @@ def test_multi_level_linearity_requires_two_repeats_per_level_and_matching_conte
         repeatability_min_phase_consistency_p05=0.95,
     )
     with pytest.raises(ValueError, match="at least two independent repeats"):
-        session.assess_linearity((_frf(),), (_frf(), _frf()), **kwargs)
+        session.assess_linearity(_linearity_captures((_frf(),), -42.0), _linearity_captures((_frf(), _frf()), -30.0), **kwargs)
     with pytest.raises(ValueError, match="context does not match"):
-        session.assess_linearity((_frf(), _frf()), (_frf(), _frf()),
+        session.assess_linearity(_linearity_captures((_frf(), _frf()), -42.0), _linearity_captures((_frf(), _frf()), -30.0),
                                  **{**kwargs, "context_fingerprint": "changed"})
 
 
@@ -533,13 +545,14 @@ def test_multi_level_linearity_reports_inconclusive_when_repeatability_has_no_co
         "front_left", context_fingerprint="setup-v1",
         summation_context=_summation_context(frequencies),
     )
-    low = (_frf(valid_range=(0, 5)), _frf(valid_range=(10, 15)))
-    high = (_frf(), _frf())
+    low = _linearity_captures((_frf(valid_range=(0, 5)), _frf(valid_range=(10, 15))), -42.0)
+    high = _linearity_captures((_frf(), _frf()), -30.0)
     result = session.assess_linearity(
         low, high,
         low_level_calibration=_level_result(selected=-42.0),
         high_level_calibration=_level_result(selected=-30.0),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        minimum_level_separation_db=6.0,
         context_fingerprint="setup-v1",
         reference_path_fingerprint="right-cdt-v1",
         threshold_basis="Synthetic unit-test limits only",
