@@ -403,3 +403,16 @@ def test_group_session_rejects_repeats_from_different_capture_contexts():
     session.add_capture(capture("group-capture-context-A"))
     with pytest.raises(ValueError, match="same calibrated capture context"):
         session.add_capture(capture("group-capture-context-B"))
+
+
+
+def test_group_calibration_rejects_emitter_route_not_driven_by_sweep_input():
+    context = _context()
+    with pytest.raises(ValueError, match="does not match the group sweep channel"):
+        _group_calibration(
+            context, (0, 1), "left", "route-mismatch",
+            emitter_routes=(
+                EmitterExcitationRoute(0, "left", "emitter-0-route"),
+                EmitterExcitationRoute(1, "right", "emitter-1-route"),
+            ),
+        )
