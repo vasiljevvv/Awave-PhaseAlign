@@ -551,9 +551,14 @@ def test_a10d_alignment_sequence_follows_front_to_sub_integration_order():
         "global-seven-emitter-refinement",
     ]
     assert [phase.emitter_indices for phase in phases] == [
-        (0, 1), (2, 3), (0, 1, 2, 3), (0, 1, 2, 3, 6),
+        (0, 1), (2, 3), (0, 1, 2, 3), (2, 3, 6),
         (4, 5), tuple(range(7)),
     ]
+    assert phases[3].adjustable_delay_groups == ((0, 1, 2, 3), (6,))
+    assert phases[3].reference_marker_moves_with_front is True
+    assert phases[3].reference_emitter_index == 1
+    assert phases[2].adjustable_delay_groups == ((0,), (2,), (3,))
+    assert phases[2].reference_marker_moves_with_front is False
     assert [phase.kind for phase in phases] == [
         "stereo_pair", "stereo_pair", "system_group", "system_group",
         "stereo_pair", "global_system",
@@ -564,11 +569,32 @@ def test_a10d_alignment_sequence_follows_front_to_sub_integration_order():
     assert not phases[-1].provisional
 
 
-def test_a10d_system_group_rejects_missing_front_or_subwoofer_member():
+def test_a10d_system_group_rejects_invalid_front_or_bass_objective():
     with pytest.raises(ValueError, match="system groups"):
         A10DAlignmentPhase("bad-front", "Bad front", "system_group", (0, 1, 2))
     with pytest.raises(ValueError, match="system groups"):
-        A10DAlignmentPhase("bad-sub", "Bad sub", "system_group", (0, 1, 2, 3, 5))
+        A10DAlignmentPhase("bad-bass", "Bad bass", "system_group", (2, 3, 5))
+
+
+def test_front_subwoofer_phase_moves_reference_only_with_rigid_front_block():
+    phase = build_a10d_alignment_sequence()[3]
+    assert phase.emitter_indices == (2, 3, 6)  # acoustic objective: R6 L/R + sub
+    assert phase.adjustable_delay_groups == ((0, 1, 2, 3), (6,))
+    assert phase.reference_marker_moves_with_front
+    with pytest.raises(ValueError, match="complete front block"):
+        A10DAlignmentPhase(
+            "front-subwoofer-integration", "Bad front/sub", "system_group",
+            (2, 3, 6), adjustable_delay_groups=((1, 2, 3), (6,)),
+            reference_marker_moves_with_front=True,
+        )
+
+
+def test_reference_marker_cannot_be_adjusted_as_an_individual_emitter():
+    with pytest.raises(ValueError, match="complete front block"):
+        A10DAlignmentPhase(
+            "other-phase", "Bad marker", "system_group", (0, 1, 2, 3),
+            adjustable_delay_groups=((1,), (0,), (2,), (3,)),
+        )
 
 
 @pytest.mark.parametrize(

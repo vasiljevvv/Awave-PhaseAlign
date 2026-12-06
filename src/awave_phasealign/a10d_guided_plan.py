@@ -422,6 +422,10 @@ class A10DAlignmentPhase:
     emitter_indices: tuple[int, ...]
     reference_emitter_index: int = 1
     provisional: bool = True
+    # Delay groups are rigidly shifted together; they may include a marker
+    # emitter that is outside the acoustic objective group.
+    adjustable_delay_groups: tuple[tuple[int, ...], ...] | None = None
+    reference_marker_moves_with_front: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.phase_id, str) or not self.phase_id.strip():
@@ -445,13 +449,44 @@ class A10DAlignmentPhase:
         if self.kind == "single_emitter" and self.emitter_indices != (6,):
             raise ValueError("the subwoofer is the only single-emitter phase")
         if self.kind == "system_group" and self.emitter_indices not in {
-            (0, 1, 2, 3), (0, 1, 2, 3, 6),
+            (0, 1, 2, 3), (2, 3, 6),
         }:
             raise ValueError(
-                "system groups must be the front stage (0,1,2,3) or front plus subwoofer (0,1,2,3,6)"
+                "system groups must be the front stage (0,1,2,3) or bass objective (2,3,6)"
             )
         if self.kind == "global_system" and self.emitter_indices != tuple(range(7)):
             raise ValueError("the global phase must include all seven physical emitters")
+        if not isinstance(self.reference_marker_moves_with_front, bool):
+            raise TypeError("reference_marker_moves_with_front must be boolean")
+        groups = self.adjustable_delay_groups
+        if groups is None:
+            groups = tuple(
+                (index,) for index in self.emitter_indices
+                if index != self.reference_emitter_index
+            )
+            object.__setattr__(self, "adjustable_delay_groups", groups)
+        if not isinstance(groups, tuple) or not groups:
+            raise ValueError("adjustable_delay_groups must be a non-empty tuple of groups")
+        flattened = []
+        for group in groups:
+            if not isinstance(group, tuple) or not group:
+                raise ValueError("each adjustable delay group must be a non-empty tuple")
+            if any(type(index) is not int or not 0 <= index < 7 for index in group):
+                raise ValueError("adjustable delay group indices must be integers from 0 through 6")
+            if len(set(group)) != len(group):
+                raise ValueError("indices within an adjustable delay group must be unique")
+            flattened.extend(group)
+        if len(set(flattened)) != len(flattened):
+            raise ValueError("an emitter cannot belong to multiple adjustable delay groups")
+        if self.reference_marker_moves_with_front:
+            if (self.phase_id != "front-subwoofer-integration"
+                    or (0, 1, 2, 3) not in groups
+                    or self.reference_emitter_index not in (0, 1, 2, 3)):
+                raise ValueError(
+                    "only the front/subwoofer phase may move the right-CDT marker with the front block"
+                )
+        elif self.reference_emitter_index in flattened:
+            raise ValueError("the reference marker may move only as part of the complete front block")
         if self.provisional == (self.kind == "global_system"):
             raise ValueError("only the final global phase may produce non-provisional settings")
 
@@ -477,7 +512,9 @@ def build_a10d_alignment_sequence() -> tuple[A10DAlignmentPhase, ...]:
         ),
         A10DAlignmentPhase(
             "front-subwoofer-integration", "Согласование переднего фронта с сабвуфером Recoil PW10D2",
-            "system_group", (0, 1, 2, 3, 6),
+            "system_group", (2, 3, 6),
+            adjustable_delay_groups=((0, 1, 2, 3), (6,)),
+            reference_marker_moves_with_front=True,
         ),
         A10DAlignmentPhase(
             "rear-midbass-stereo-pair", "Согласование тыловой пары Tonemix ICN-6MW",
