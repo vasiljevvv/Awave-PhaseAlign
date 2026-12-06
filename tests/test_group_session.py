@@ -318,3 +318,23 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
 def test_system_summation_report_rejects_missing_group_measurement():
     with pytest.raises(ValueError, match="all five"):
         build_system_summation_report({})
+
+
+
+def test_group_capture_rejects_nonfinite_complex_transfer():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    response = _frf(frequency, 1.0 + 0j)
+    response.transfer[12] = complex(float("nan"), 0.0)
+    with pytest.raises(ValueError, match="FRF arrays or phase origin"):
+        GroupCaptureEvidence(
+            response=response,
+            context_fingerprint="system-v1",
+            summation_context_fingerprint=context.fingerprint(),
+            reference_path_fingerprint="right-cdt-v1",
+            playback_level_dbfs=-36.0,
+            active_emitter_indices=(0, 1),
+            sweep_channel="both",
+            routing_fingerprint="nan-test-route",
+            level_calibration=_group_calibration(context, (0, 1), "both", "nan-test-route"),
+        )
