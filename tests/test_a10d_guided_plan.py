@@ -173,3 +173,63 @@ def test_guided_workflow_diff_avoids_repeating_unchanged_dsp_routing_actions():
     # The right-CDT reference path and output 2 state remain unchanged.
     assert "routing.reference_marker" not in pending_keys
     assert "routing.output_2.enabled" not in pending_keys
+
+
+def test_acoustic_crossover_stage_records_existing_metadata_without_dsp_edit_commands():
+    from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, AcousticFilter
+    from awave_phasealign.a10d_guided_plan import build_acoustic_crossover_metadata_stage
+
+    configurations = (
+        AcousticCrossoverConfig(
+            hpf=AcousticFilter(400, "Linkwitz-Riley", 24),
+            lpf=None,
+        ),
+        AcousticCrossoverConfig(
+            hpf=AcousticFilter(400, "Linkwitz-Riley", 24),
+            lpf=None,
+        ),
+        AcousticCrossoverConfig(
+            hpf=AcousticFilter(70, "Linkwitz-Riley", 24),
+            lpf=AcousticFilter(400, "Linkwitz-Riley", 24),
+        ),
+        AcousticCrossoverConfig(
+            hpf=AcousticFilter(70, "Linkwitz-Riley", 24),
+            lpf=AcousticFilter(400, "Linkwitz-Riley", 24),
+        ),
+        AcousticCrossoverConfig(
+            hpf=AcousticFilter(70, "Linkwitz-Riley", 24),
+            lpf=AcousticFilter(400, "Linkwitz-Riley", 24),
+        ),
+        AcousticCrossoverConfig(
+            hpf=AcousticFilter(70, "Linkwitz-Riley", 24),
+            lpf=AcousticFilter(400, "Linkwitz-Riley", 24),
+        ),
+        AcousticCrossoverConfig(
+            hpf=None,
+            lpf=AcousticFilter(70, "Linkwitz-Riley", 24),
+        ),
+    )
+    stage = build_acoustic_crossover_metadata_stage(configurations)
+    actions = {action.key: action for action in stage.actions}
+    assert len(actions) == 14
+    assert actions["acoustic_crossover.emitter_0.hpf"].desired_value == (
+        '{"filter_type":"Linkwitz-Riley","frequency_hz":400.0,"slope_db_oct":24.0}'
+    )
+    assert actions["acoustic_crossover.emitter_0.lpf"].desired_value == "OFF"
+    assert actions["acoustic_crossover.emitter_6.hpf"].desired_value == "OFF"
+    assert actions["acoustic_crossover.emitter_6.lpf"].desired_value == (
+        '{"filter_type":"Linkwitz-Riley","frequency_hz":70.0,"slope_db_oct":24.0}'
+    )
+    assert all(action.category == "acoustic_crossover_metadata" for action in stage.actions)
+    assert all("не меняйте" in action.instruction.lower() or "не меняйте цифровой" in action.instruction.lower()
+               or "не команда dsp" in action.instruction.lower() for action in stage.actions)
+
+
+def test_acoustic_crossover_stage_rejects_missing_or_untyped_emitter_metadata():
+    from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig
+    from awave_phasealign.a10d_guided_plan import build_acoustic_crossover_metadata_stage
+
+    with pytest.raises(ValueError, match="exactly seven"):
+        build_acoustic_crossover_metadata_stage(())
+    with pytest.raises(TypeError, match="AcousticCrossoverConfig"):
+        build_acoustic_crossover_metadata_stage((AcousticCrossoverConfig(),) * 6 + (None,))
