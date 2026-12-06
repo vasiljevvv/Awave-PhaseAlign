@@ -419,6 +419,7 @@ class GroupMeasurementSession:
                 group_repeat_count=len(self._captures),
                 group_playback_level_dbfs=levels[0],
                 routing_fingerprint=self.routing_fingerprint,
+                level_calibrations=tuple(item.level_calibration for item in self._captures),
                 status=("group_repeatability_inconclusive" if group_repeatability is None else "group_repeatability_rejected"),
             )
         group_mean = np.asarray(group_repeatability.mean_transfer, dtype=np.complex128)
@@ -436,6 +437,7 @@ class GroupMeasurementSession:
             group_repeat_count=len(self._captures),
             group_playback_level_dbfs=levels[0],
             routing_fingerprint=self.routing_fingerprint,
+                level_calibrations=tuple(item.level_calibration for item in self._captures),
         )
 
 
