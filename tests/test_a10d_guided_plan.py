@@ -176,7 +176,8 @@ def test_dsp_plan_surfaces_nonconvergence_and_preserves_360_degree_limit():
     result.emitters = tuple(changed)
     stage = build_dsp_adjustment_stage(result, _baseline())
     actions = {action.key: action for action in stage.actions}
-    assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 360
+    # 360° is physically equivalent to 0°; composition uses canonical modulo-360 state.
+    assert "dsp.output_1.phase_rotation_deg" not in actions
 
 
 def test_dsp_plan_rejects_wrong_reference_assignment():
