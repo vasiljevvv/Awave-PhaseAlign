@@ -16,6 +16,9 @@ import uuid
 from typing import Any
 
 
+LOG_SCHEMA_VERSION = 1
+
+
 class SessionLogger:
     """Thread-safe JSON Lines session log stored in a user-selected directory."""
 
@@ -62,6 +65,7 @@ class SessionLogger:
         if not isinstance(event, str) or not event.strip():
             raise ValueError("event name must be a non-empty string")
         record = {
+            "schema_version": LOG_SCHEMA_VERSION,
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "session_id": self.session_id,
             "event": event,
