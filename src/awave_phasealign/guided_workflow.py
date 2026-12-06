@@ -1,0 +1,285 @@
+"""Guided, user-confirmed setup workflow independent of any UI or audio backend.
+
+The module models instructions and acknowledgements only. Acknowledgement is
+not hardware read-back: the application cannot infer that the physical DSP
+state actually matches the values entered here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from typing import TypeAlias
+
+
+ConfigValue: TypeAlias = str | int | float | bool | None
+SCHEMA_VERSION = 1
+
+
+def _validate_config_value(value: ConfigValue) -> None:
+    if value is not None and not isinstance(value, (str, int, float, bool)):
+        raise TypeError("configuration values must be JSON scalar values")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("configuration float values must be finite")
+
+
+@dataclass(frozen=True)
+class DSPConfigurationSnapshot:
+    """Last user-confirmed DSP/routing state, represented as stable key/value pairs."""
+
+    values: tuple[tuple[str, ConfigValue], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.values, tuple):
+            raise TypeError("snapshot values must be a tuple")
+        seen: set[str] = set()
+        for item in self.values:
+            if not isinstance(item, tuple) or len(item) != 2:
+                raise TypeError("snapshot entries must be (key, value) tuples")
+            key, value = item
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("snapshot keys must be non-empty strings")
+            if key in seen:
+                raise ValueError(f"duplicate snapshot key: {key}")
+            seen.add(key)
+            _validate_config_value(value)
+
+    def as_dict(self) -> dict[str, ConfigValue]:
+        return dict(self.values)
+
+    def with_updates(self, updates: dict[str, ConfigValue]) -> "DSPConfigurationSnapshot":
+        merged = self.as_dict()
+        for key, value in updates.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("configuration keys must be non-empty strings")
+            _validate_config_value(value)
+            merged[key] = value
+        return DSPConfigurationSnapshot(tuple(sorted(merged.items())))
+
+
+@dataclass(frozen=True)
+class WorkflowAction:
+    """One explicit physical operation required before a workflow stage can proceed."""
+
+    action_id: str
+    key: str
+    category: str
+    instruction: str
+    desired_value: ConfigValue
+
+    def __post_init__(self) -> None:
+        for name in ("action_id", "key", "category", "instruction"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        _validate_config_value(self.desired_value)
+
+
+@dataclass(frozen=True)
+class WorkflowStage:
+    stage_id: str
+    title: str
+    actions: tuple[WorkflowAction, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.stage_id, str) or not self.stage_id.strip():
+            raise ValueError("stage_id must be a non-empty string")
+        if not isinstance(self.title, str) or not self.title.strip():
+            raise ValueError("stage title must be a non-empty string")
+        if not isinstance(self.actions, tuple):
+            raise TypeError("stage actions must be a tuple")
+        ids = [action.action_id for action in self.actions]
+        if len(ids) != len(set(ids)):
+            raise ValueError("action IDs must be unique within a stage")
+        keys = [action.key for action in self.actions]
+        if len(keys) != len(set(keys)):
+            raise ValueError("configuration keys must be unique within a stage")
+        if any(not isinstance(action, WorkflowAction) for action in self.actions):
+            raise TypeError("stage actions must contain WorkflowAction instances")
+
+
+@dataclass(frozen=True)
+class WorkflowJournalEntry:
+    stage_id: str
+    acknowledged_action_ids: tuple[str, ...]
+    changed_keys: tuple[str, ...]
+    acknowledgement: str = "user_confirmed"
+
+
+class GuidedWorkflow:
+    """Sequential guided setup with differential instructions and explicit gates.
+
+    The caller supplies stage content; presentation, DSP communication and
+    measurement execution remain outside this domain object.
+    """
+
+    def __init__(
+        self,
+        stages: tuple[WorkflowStage, ...],
+        *,
+        confirmed_snapshot: DSPConfigurationSnapshot | None = None,
+    ) -> None:
+        if not isinstance(stages, tuple) or not stages:
+            raise ValueError("at least one workflow stage is required")
+        if any(not isinstance(stage, WorkflowStage) for stage in stages):
+            raise TypeError("stages must contain WorkflowStage instances")
+        stage_ids = [stage.stage_id for stage in stages]
+        if len(stage_ids) != len(set(stage_ids)):
+            raise ValueError("stage IDs must be unique")
+        all_action_ids = [
+            action.action_id for stage in stages for action in stage.actions
+        ]
+        if len(all_action_ids) != len(set(all_action_ids)):
+            raise ValueError("action IDs must be globally unique")
+        if confirmed_snapshot is not None and not isinstance(
+            confirmed_snapshot, DSPConfigurationSnapshot
+        ):
+            raise TypeError("confirmed_snapshot must be a DSPConfigurationSnapshot")
+        self._stages = stages
+        self._snapshot = confirmed_snapshot or DSPConfigurationSnapshot()
+        self._stage_index = 0
+        self._journal: list[WorkflowJournalEntry] = []
+
+    @property
+    def current_stage(self) -> WorkflowStage:
+        return self._stages[self._stage_index]
+
+    @property
+    def confirmed_snapshot(self) -> DSPConfigurationSnapshot:
+        return self._snapshot
+
+    @property
+    def journal(self) -> tuple[WorkflowJournalEntry, ...]:
+        return tuple(self._journal)
+
+    @property
+    def is_complete(self) -> bool:
+        return self._stage_index == len(self._stages)
+
+    @property
+    def pending_actions(self) -> tuple[WorkflowAction, ...]:
+        if self.is_complete:
+            return ()
+        known = self._snapshot.as_dict()
+        return tuple(
+            action for action in self.current_stage.actions
+            if known.get(action.key, object()) != action.desired_value
+        )
+
+    @property
+    def current_stage_confirmed(self) -> bool:
+        return bool(
+            self._journal
+            and self._journal[-1].stage_id == self.current_stage.stage_id
+        ) if not self.is_complete else True
+
+    def confirm_current_stage(self, acknowledged_action_ids: tuple[str, ...]) -> None:
+        """Record explicit user acknowledgement of every currently required change."""
+        if self.is_complete:
+            raise RuntimeError("workflow is already complete")
+        if not isinstance(acknowledged_action_ids, tuple):
+            raise TypeError("acknowledged_action_ids must be a tuple")
+        if any(not isinstance(item, str) for item in acknowledged_action_ids):
+            raise TypeError("acknowledged action IDs must be strings")
+        if len(acknowledged_action_ids) != len(set(acknowledged_action_ids)):
+            raise ValueError("acknowledged action IDs must be unique")
+        required = {action.action_id for action in self.pending_actions}
+        supplied = set(acknowledged_action_ids)
+        if supplied != required:
+            missing = sorted(required - supplied)
+            unexpected = sorted(supplied - required)
+            raise RuntimeError(
+                f"stage confirmation mismatch; missing={missing}, unexpected={unexpected}"
+            )
+        updates = {action.key: action.desired_value for action in self.current_stage.actions}
+        changed_keys = tuple(sorted(
+            key for key, value in updates.items()
+            if self._snapshot.as_dict().get(key, object()) != value
+        ))
+        self._snapshot = self._snapshot.with_updates(updates)
+        self._journal.append(WorkflowJournalEntry(
+            stage_id=self.current_stage.stage_id,
+            acknowledged_action_ids=tuple(sorted(supplied)),
+            changed_keys=changed_keys,
+        ))
+
+    def advance(self) -> None:
+        if self.is_complete:
+            raise RuntimeError("workflow is already complete")
+        if not self.current_stage_confirmed:
+            raise RuntimeError("current stage must be explicitly confirmed before advancing")
+        self._stage_index += 1
+
+    def require_stage_confirmation(self, stage_id: str) -> None:
+        """Gate an operation on a previously user-confirmed stage."""
+        if not isinstance(stage_id, str) or not stage_id.strip():
+            raise ValueError("stage_id must be a non-empty string")
+        if not any(entry.stage_id == stage_id for entry in self._journal):
+            raise RuntimeError(f"required stage has not been user-confirmed: {stage_id}")
+
+    def to_dict(self) -> dict:
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "stage_ids": [stage.stage_id for stage in self._stages],
+            "stage_index": self._stage_index,
+            "confirmed_snapshot": [
+                [key, value] for key, value in self._snapshot.values
+            ],
+            "journal": [
+                {
+                    "stage_id": entry.stage_id,
+                    "acknowledged_action_ids": list(entry.acknowledged_action_ids),
+                    "changed_keys": list(entry.changed_keys),
+                    "acknowledgement": entry.acknowledgement,
+                }
+                for entry in self._journal
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, stages: tuple[WorkflowStage, ...], payload: dict) -> "GuidedWorkflow":
+        if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:
+            raise ValueError("unsupported guided workflow schema")
+        expected_ids = [stage.stage_id for stage in stages]
+        if payload.get("stage_ids") != expected_ids:
+            raise ValueError("workflow stage definitions do not match saved project state")
+        snapshot_data = payload.get("confirmed_snapshot")
+        if not isinstance(snapshot_data, list):
+            raise ValueError("saved confirmed_snapshot must be a list")
+        snapshot = DSPConfigurationSnapshot(tuple(
+            (item[0], item[1]) for item in snapshot_data
+            if isinstance(item, list) and len(item) == 2
+        ))
+        workflow = cls(stages, confirmed_snapshot=snapshot)
+        index = payload.get("stage_index")
+        if type(index) is not int or not 0 <= index <= len(stages):
+            raise ValueError("saved stage_index is invalid")
+        journal_data = payload.get("journal")
+        if not isinstance(journal_data, list):
+            raise ValueError("saved journal must be a list")
+        stage_by_id = {stage.stage_id: stage for stage in stages}
+        journal: list[WorkflowJournalEntry] = []
+        for raw in journal_data:
+            if not isinstance(raw, dict):
+                raise ValueError("saved journal entry must be an object")
+            stage_id = raw.get("stage_id")
+            acknowledged = raw.get("acknowledged_action_ids")
+            changed = raw.get("changed_keys")
+            if stage_id not in stage_by_id or not isinstance(acknowledged, list) or not isinstance(changed, list):
+                raise ValueError("saved journal entry is invalid")
+            stage = stage_by_id[stage_id]
+            valid_ids = {action.action_id for action in stage.actions}
+            valid_keys = {action.key for action in stage.actions}
+            if (any(item not in valid_ids for item in acknowledged)
+                    or any(item not in valid_keys for item in changed)
+                    or raw.get("acknowledgement") != "user_confirmed"):
+                raise ValueError("saved journal entry does not match workflow definition")
+            journal.append(WorkflowJournalEntry(
+                stage_id, tuple(acknowledged), tuple(changed), "user_confirmed"
+            ))
+        if len(journal) != index:
+            raise ValueError("saved journal length does not match stage index")
+        if [entry.stage_id for entry in journal] != expected_ids[:index]:
+            raise ValueError("saved journal is not a valid sequential history")
+        workflow._stage_index = index
+        workflow._journal = journal
+        return workflow
