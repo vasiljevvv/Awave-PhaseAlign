@@ -1836,14 +1836,6 @@ def test_marker_pair_timing_with_noise_spectrum_and_shared_multipath(
 
 @pytest.mark.parametrize("clock_ratio", [0.9996, 1.0, 1.0004])
 @pytest.mark.parametrize("capture_offset", [137.25, 811.75])
-def test_scaled_marker_template_must_improve_each_marker_independently():
-    # A better worst-case score is not enough: one marker must not get a worse
-    # fit merely because the other marker improves by a larger amount.
-    assert not _both_marker_fits_improved((0.99, 0.90), (0.91, 0.92))
-    assert _both_marker_fits_improved((0.90, 0.90), (0.91, 0.92))
-    assert not _both_marker_fits_improved((0.90, 0.90), (0.91, 0.90001))
-
-
 def test_marker_clock_estimate_recovers_fractional_clock_scale_and_capture_offset(
     clock_ratio, capture_offset,
 ):
@@ -1893,6 +1885,15 @@ def test_marker_clock_estimate_recovers_fractional_clock_scale_and_capture_offse
     assert abs(estimate.capture_samples_per_playback_sample - clock_ratio) < 2e-6
     assert abs(estimate.drift_ppm - (clock_ratio - 1.0) * 1_000_000) < 2.0
     assert min(detected[0].normalized_peak, detected[1].normalized_peak) > 0.20
+
+
+def test_scaled_marker_template_must_improve_each_marker_independently():
+    # A better worst-case score is not enough: one marker must not get a worse
+    # fit merely because the other marker improves by a larger amount.
+    assert not _both_marker_fits_improved((0.99, 0.90), (0.91, 0.92))
+    assert _both_marker_fits_improved((0.90, 0.90), (0.91, 0.92))
+    assert not _both_marker_fits_improved((0.90, 0.90), (0.91, 0.90001))
+
 
 def test_marker_detector_rejects_noise_without_a_reference_marker():
     protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
