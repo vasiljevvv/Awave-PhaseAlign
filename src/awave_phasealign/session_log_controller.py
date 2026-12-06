@@ -24,6 +24,8 @@ class SessionLogController:
         self._logger: SessionLogger | None = None
         self._last_error: str | None = None
         self._selection_cancelled = False
+        self._stopped = False
+        self._last_log_path: Path | None = None
 
     @property
     def active(self) -> bool:
@@ -31,7 +33,7 @@ class SessionLogController:
 
     @property
     def log_path(self) -> Path | None:
-        return None if self._logger is None else self._logger.path
+        return self._logger.path if self._logger is not None else self._last_log_path
 
     @property
     def last_error(self) -> str | None:
@@ -49,6 +51,8 @@ class SessionLogController:
             return "error"
         if self._selection_cancelled:
             return "cancelled"
+        if self._stopped:
+            return "stopped"
         return "not_started"
 
     def start_with_chooser(self, choose_directory: DirectoryChooser) -> SessionLogger | None:
@@ -59,6 +63,7 @@ class SessionLogController:
             raise TypeError("choose_directory must be a callable directory chooser")
         self._last_error = None
         self._selection_cancelled = False
+        self._stopped = False
         selected = choose_directory()
         if selected is None or (isinstance(selected, str) and not selected.strip()):
             self._selection_cancelled = True
@@ -69,6 +74,7 @@ class SessionLogController:
             self._last_error = f"{type(exc).__name__}: {exc}"
             raise
         self._logger = logger
+        self._last_log_path = logger.path
         logger.event("session_log_controller_started", selected_directory=str(Path(selected).expanduser()))
         return logger
 
@@ -80,12 +86,14 @@ class SessionLogController:
             raise ValueError("a user-selected log directory is required")
         self._last_error = None
         self._selection_cancelled = False
+        self._stopped = False
         try:
             logger = SessionLogger.start(directory)
         except (OSError, TypeError, ValueError) as exc:
             self._last_error = f"{type(exc).__name__}: {exc}"
             raise
         self._logger = logger
+        self._last_log_path = logger.path
         logger.event("session_log_controller_started", selected_directory=str(Path(directory).expanduser()))
         return logger
 
@@ -108,6 +116,8 @@ class SessionLogController:
             raise
         finally:
             self._logger = None
+            self._stopped = True
+            self._stopped = True
         return path
 
     def handle_unhandled_exception(self, error: BaseException) -> None:
