@@ -5,6 +5,7 @@ from awave_phasealign.group_session import (
     GroupCaptureEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
 )
 from awave_phasealign.session import SessionLinearityValidation
+from awave_phasealign.quality import assess_repeatability
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 
@@ -59,6 +60,8 @@ def _individual(index, frequency, transfer):
         reference_path_fingerprint="right-cdt-v1",
         playback_level_dbfs=-36.0,
         linearity_validation=validation,
+        repeatability_report=assess_repeatability((response, response)),
+        routing_confirmed=True,
     )
 
 
@@ -76,6 +79,7 @@ def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
         individual_context=context, group_context=context,
         routing_fingerprint="cdt-left-right-confirmed",
         required_group_repeats=2,
+        routing_confirmed=True,
     )
     combined = left + right
     for _ in range(2):
@@ -107,6 +111,7 @@ def test_group_session_rejects_wrong_active_emitters_or_sweep_route():
         "cdt_stereo", individual_evidence=individual,
         individual_context=context, group_context=context,
         routing_fingerprint="cdt-confirmed",
+        routing_confirmed=True,
     )
     bad = GroupCaptureEvidence(
         response=_frf(frequency, 1.4 + 0j),
