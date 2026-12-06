@@ -12,6 +12,8 @@ from awave_phasealign.quality import assess_repeatability
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from awave_phasealign.summation_diagnostics import A10D_SUMMATION_GROUPS
+from awave_phasealign.a10d_guided_plan import build_group_routing_stage
+from awave_phasealign.guided_workflow import GuidedWorkflow
 
 
 def _context():
@@ -476,3 +478,30 @@ def test_group_measurement_retains_actual_capture_but_blocks_sum_on_route_mismat
     assert result.diagnostic is None
     assert result.status == "emitter_excitation_route_mismatch"
     assert result.route_mismatched_emitters == (1,)
+
+
+def test_group_session_requires_guided_routing_acknowledgement():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    individual = {
+        0: _individual(0, frequency, 0.8 + 0.1j),
+        1: _individual(1, frequency, 0.6 - 0.1j),
+    }
+    stage = build_group_routing_stage("cdt_stereo")
+    guided = GuidedWorkflow((stage,))
+    arguments = dict(
+        group_name="cdt_stereo",
+        individual_evidence=individual,
+        individual_context=context,
+        group_context=context,
+        routing_fingerprint="guided-cdt-route",
+        routing_confirmed=True,
+        guided_workflow=guided,
+        routing_stage_id=stage.stage_id,
+    )
+    with pytest.raises(RuntimeError, match="not been user-confirmed"):
+        GroupMeasurementSession(**arguments)
+    guided.confirm_current_stage(tuple(action.action_id for action in guided.pending_actions))
+    session = GroupMeasurementSession(**arguments)
+    assert session.routing_confirmed
+    assert session.routing_stage_id == stage.stage_id
