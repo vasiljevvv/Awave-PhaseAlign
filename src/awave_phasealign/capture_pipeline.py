@@ -14,7 +14,7 @@ import time
 import numpy as np
 
 from .audio_backend import AudioBackend, AudioDevice, AudioFormat, AudioBlock
-from .session import MeasurementSession
+from .session import LinearityCaptureEvidence, MeasurementSession
 from .signal_protocol import ProtocolSignal, CaptureAnalysis, analyze_capture
 from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
 from .workflow import MeasurementState
@@ -38,6 +38,7 @@ class CapturePipelineResult:
     integrity: StreamIntegrityReport
     context_fingerprint: str
     input_channel: int
+    linearity_evidence: LinearityCaptureEvidence
 
 
 def execute_protocol_capture(
@@ -262,6 +263,16 @@ def execute_protocol_capture(
         return CapturePipelineResult(
             analysis=analysis, integrity=integrity,
             context_fingerprint=context_fingerprint, input_channel=input_channel,
+            linearity_evidence=LinearityCaptureEvidence(
+                frf=analysis.frf,
+                playback_level_dbfs=session.selected_level_dbfs,
+                context_fingerprint=context_fingerprint,
+                reference_path_fingerprint=(
+                    session.summation_context.reference_path_fingerprint
+                    if session.summation_context is not None else ""
+                ),
+                sweep_channel=protocol.sweep_channel,
+            ),
         )
     except Exception as exc:
         # Keep the workflow recoverable: a failed hardware/analysis attempt
