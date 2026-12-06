@@ -227,5 +227,5 @@ def test_group_session_with_unstable_repeats_does_not_publish_sum_diagnostic():
             routing_fingerprint="cdt-confirmed",
         ))
     result = session.assess()
-    assert result.status == "group_repeatability_rejected_or_inconclusive"
+    assert result.status == "group_repeatability_rejected"
     assert result.diagnostic is None
