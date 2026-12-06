@@ -168,6 +168,27 @@ class ClockEstimate:
     marker_2: MarkerDetection
 
 
+def timing_uncertainty_phase_degrees(
+    frequency_hz: float,
+    timing_uncertainty_samples: float,
+    sample_rate: float,
+) -> float:
+    """Convert an absolute timing-error bound into phase-error degrees.
+
+    This is a deterministic sensitivity bound, not an estimate of actual
+    measurement uncertainty. The caller must supply a timing bound established
+    from repeat measurements or a validated capture-quality model.
+    """
+    values = (frequency_hz, timing_uncertainty_samples, sample_rate)
+    if not all(np.isfinite(value) for value in values):
+        raise ValueError("frequency, timing uncertainty and sample rate must be finite")
+    if frequency_hz <= 0 or timing_uncertainty_samples < 0 or sample_rate <= 0:
+        raise ValueError("frequency and sample rate must be positive; timing uncertainty non-negative")
+    if frequency_hz > sample_rate / 2:
+        raise ValueError("frequency must not exceed Nyquist")
+    return float(360.0 * frequency_hz * timing_uncertainty_samples / sample_rate)
+
+
 @dataclass(frozen=True)
 class QualityReport:
     accepted: bool

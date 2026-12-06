@@ -1701,3 +1701,43 @@ def test_later_frf_mask_rejects_non_boolean_or_mismatched_mask():
         _apply_additional_frf_validity_mask(frf, np.ones(8, dtype=np.int8))
     with pytest.raises(ValueError, match="matching shapes"):
         _apply_additional_frf_validity_mask(frf, np.ones(7, dtype=bool))
+
+
+
+@pytest.mark.parametrize(
+    "frequency, uncertainty_samples, sample_rate, expected",
+    [
+        (1_000.0, 1.0, 48_000.0, 7.5),
+        (10_000.0, 0.25, 48_000.0, 18.75),
+        (20_000.0, 0.0, 48_000.0, 0.0),
+    ],
+)
+def test_timing_uncertainty_maps_to_phase_error_bound(
+    frequency, uncertainty_samples, sample_rate, expected
+):
+    from awave_phasealign.signal_protocol import timing_uncertainty_phase_degrees
+
+    assert timing_uncertainty_phase_degrees(
+        frequency, uncertainty_samples, sample_rate
+    ) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "frequency, uncertainty_samples, sample_rate",
+    [
+        (0.0, 1.0, 48_000.0),
+        (24_001.0, 1.0, 48_000.0),
+        (1_000.0, -0.1, 48_000.0),
+        (1_000.0, 1.0, 0.0),
+        (float("nan"), 1.0, 48_000.0),
+    ],
+)
+def test_timing_uncertainty_rejects_invalid_inputs(
+    frequency, uncertainty_samples, sample_rate
+):
+    from awave_phasealign.signal_protocol import timing_uncertainty_phase_degrees
+
+    with pytest.raises(ValueError):
+        timing_uncertainty_phase_degrees(
+            frequency, uncertainty_samples, sample_rate
+        )
