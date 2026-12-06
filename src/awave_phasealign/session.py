@@ -25,6 +25,8 @@ class SessionLinearityValidation:
     reference_path_fingerprint: str
     low_level_dbfs: float
     high_level_dbfs: float
+    low_level_calibration: LevelCalibrationResult
+    high_level_calibration: LevelCalibrationResult
     low_repeatability: RepeatabilityReport | None
     high_repeatability: RepeatabilityReport | None
     comparison: LinearityReport | None
@@ -389,6 +391,8 @@ class MeasurementSession:
             reference_path_fingerprint=reference_path_fingerprint,
             low_level_dbfs=float(low_level_dbfs),
             high_level_dbfs=float(high_level_dbfs),
+            low_level_calibration=low_level_calibration,
+            high_level_calibration=high_level_calibration,
             low_repeatability=low_repeatability,
             high_repeatability=high_repeatability,
             comparison=comparison,
