@@ -85,9 +85,12 @@ class SessionLogger:
         with self._lock:
             if self._closed:
                 return
-            self.event("session_ended", status=status)
-            self._stream.close()
-            self._closed = True
+            try:
+                self.event("session_ended", status=status)
+            finally:
+                # Close the file even when the final fsync/write fails (e.g. disk full).
+                self._stream.close()
+                self._closed = True
 
     def __enter__(self) -> "SessionLogger":
         return self
