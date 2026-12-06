@@ -622,7 +622,7 @@ class A10DAlignmentPhase:
             raise ValueError("phase_id must be a non-empty string")
         if not isinstance(self.title, str) or not self.title.strip():
             raise ValueError("phase title must be a non-empty string")
-        if self.kind not in {"stereo_pair", "single_emitter", "system_group", "global_system"}:
+        if self.kind not in {"stereo_pair", "single_emitter", "system_group", "global_system", "global_front_system"}:
             raise ValueError("unsupported alignment phase kind")
         if not isinstance(self.emitter_indices, tuple) or not self.emitter_indices:
             raise ValueError("emitter_indices must be a non-empty tuple")
@@ -646,6 +646,8 @@ class A10DAlignmentPhase:
             )
         if self.kind == "global_system" and self.emitter_indices != tuple(range(7)):
             raise ValueError("the global phase must include all seven physical emitters")
+        if self.kind == "global_front_system" and self.emitter_indices != (0, 1, 2, 3, 6):
+            raise ValueError("the final front-stage phase must include CDT, front R6 and subwoofer only")
         if not isinstance(self.reference_marker_moves_with_front, bool):
             raise TypeError("reference_marker_moves_with_front must be boolean")
         groups = self.adjustable_delay_groups
@@ -677,15 +679,16 @@ class A10DAlignmentPhase:
                 )
         elif self.reference_emitter_index in flattened:
             raise ValueError("the reference marker may move only as part of the complete front block")
-        if self.provisional == (self.kind == "global_system"):
+        is_final_global = self.kind in {"global_system", "global_front_system"}
+        if self.provisional == is_final_global:
             raise ValueError("only the final global phase may produce non-provisional settings")
 
 
 def build_a10d_alignment_sequence() -> tuple[A10DAlignmentPhase, ...]:
-    """Return the approved staged front-to-sub alignment sequence, then global refinement.
+    """Return the ordered front/sub alignment sequence; rear fill is separate.
 
-    This is workflow metadata, not an alignment solver. Intermediate stages
-    are provisional; the final all-emitter pass may revise every setting.
+    Rear Tonemix outputs are not a front-stage tuning pair. They retain their
+    physical baseline and are excluded from every front-stage objective.
     """
     return (
         A10DAlignmentPhase(
@@ -707,12 +710,8 @@ def build_a10d_alignment_sequence() -> tuple[A10DAlignmentPhase, ...]:
             reference_marker_moves_with_front=True,
         ),
         A10DAlignmentPhase(
-            "rear-midbass-stereo-pair", "Согласование тыловой пары Tonemix ICN-6MW",
-            "stereo_pair", (4, 5),
-        ),
-        A10DAlignmentPhase(
-            "global-seven-emitter-refinement", "Итоговая проверка и согласование всех семи излучателей",
-            "global_system", tuple(range(7)), provisional=False,
+            "global-front-subwoofer-refinement", "Итоговая оптимизация фронта и сабвуфера",
+            "global_front_system", (0, 1, 2, 3, 6), provisional=False,
         ),
     )
 
@@ -748,6 +747,57 @@ def build_a10d_measurement_workflow_stages(
             )
         )
     return tuple(stages)
+
+
+
+def build_front_subwoofer_final_validation_stage(
+    current_state: A10DDSPState,
+) -> WorkflowStage:
+    """Create a final validation gate tied to the exact confirmed DSP state."""
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
+    return WorkflowStage(
+        "confirm-final-front-subwoofer-validation",
+        "Финальная проверка фронта и сабвуфера",
+        (
+            WorkflowAction(
+                "confirm-final-front-subwoofer-dsp-state",
+                "dsp.current_state_fingerprint",
+                "dsp_snapshot",
+                "Зафиксируйте текущее подтверждённое состояние всех выходов DSP. Не меняйте задержки, полярность и Phase Rotation во время финальной проверки.",
+                current_state.fingerprint(),
+            ),
+            WorkflowAction(
+                "confirm-final-front-subwoofer-validation",
+                "front_subwoofer.final_validation",
+                "confirmation",
+                "Завершите итоговую проверку CDT + передние R6 + сабвуфер: проверьте суммирование, отсутствие провалов в области стыков и устойчивость результата повторным измерением. Тыловые Tonemix пока остаются выключенными. Подтвердите этап только после завершения проверки.",
+                "front_subwoofer_final_validation_confirmed",
+            ),
+        ),
+    )
+
+
+def build_final_rear_fill_stage(
+    current_state: A10DDSPState,
+    *,
+    workflow: GuidedWorkflow,
+    policy: RearFillPolicy = DEFAULT_REAR_FILL_POLICY,
+) -> WorkflowStage:
+    """Build rear fill only after the final front/subwoofer validation is confirmed."""
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    if not isinstance(workflow, GuidedWorkflow):
+        raise TypeError("workflow must be a GuidedWorkflow")
+    current_state.require_confirmed_complete()
+    workflow.require_stage_confirmation("confirm-final-front-subwoofer-validation")
+    snapshot = workflow.confirmed_snapshot.as_dict()
+    if snapshot.get("dsp.current_state_fingerprint") != current_state.fingerprint():
+        raise RuntimeError(
+            "rear fill requires the latest confirmed DSP state after final front/subwoofer validation"
+        )
+    return build_rear_fill_guidance_stage(policy, current_state=current_state)
 
 
 def build_rear_fill_guidance_stage(
@@ -828,7 +878,7 @@ def build_rear_fill_guidance_stage(
         ),
     ))
     return WorkflowStage(
-        "optional-rear-fill-after-front-alignment",
+        "optional-rear-fill-after-global-alignment",
         "Финальная настройка тылового rear fill",
         tuple(actions),
     )
@@ -897,23 +947,22 @@ def build_front_alignment_followup_stages(
     recommendations,
     current_state: A10DDSPState,
     *, workflow: GuidedWorkflow,
-    include_rear_fill: bool = True,
+    include_rear_fill: bool = False,
     rear_fill_policy: RearFillPolicy = DEFAULT_REAR_FILL_POLICY,
 ) -> tuple[WorkflowStage, ...]:
     """Build the ordered post-optimization stages for a front-stage SQ system.
 
-    The differential front alignment instructions are always first. The
-    optional rear-fill guidance is appended only after those instructions,
-    so the rear speakers cannot participate in or precede front-stage tuning.
-    This is a stage factory: callers add these stages only after the front
-    measurements have been accepted and the optimizer has produced a result.
+    This factory applies front-stage DSP recommendations only. Rear fill is
+    deliberately a separate terminal stage and cannot be appended here: the
+    final front/subwoofer validation must happen first.
     """
     if not isinstance(include_rear_fill, bool):
         raise TypeError("include_rear_fill must be boolean")
+    if include_rear_fill:
+        raise ValueError(
+            "rear fill must be added only after final front/subwoofer validation"
+        )
     if getattr(recommendations, "alignment_scope", None) != "front_stage":
         raise ValueError("front alignment follow-up requires front_stage optimizer scope")
-    stages = [build_dsp_adjustment_stage(recommendations, current_state, workflow=workflow)]
-    if include_rear_fill:
-        stages.append(build_rear_fill_guidance_stage(rear_fill_policy, current_state=current_state))
-    return tuple(stages)
+    return (build_dsp_adjustment_stage(recommendations, current_state, workflow=workflow),)
 

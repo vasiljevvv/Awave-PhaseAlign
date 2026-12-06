@@ -27,7 +27,7 @@ def test_default_rear_fill_policy_is_conservative_and_excluded_from_front_object
 def test_rear_fill_uses_shared_non_geometric_three_ms_offset_and_exact_dsp_values():
     state = confirmed_state([1.0, 0.0, 2.0, 2.5, 4.0, 5.0, 3.0])
     stage = build_rear_fill_guidance_stage(current_state=state)
-    assert stage.stage_id == "optional-rear-fill-after-front-alignment"
+    assert stage.stage_id == "optional-rear-fill-after-global-alignment"
     actions = {action.key: action for action in stage.actions}
     for output, base in ((5, 4.0), (6, 5.0)):
         assert actions[f"dsp.output_{output}.enabled_during_front_alignment"].desired_value is False
