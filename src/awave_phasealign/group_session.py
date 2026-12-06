@@ -23,6 +23,7 @@ from .summation_context import (
     require_compatible_summation_contexts,
 )
 from .summation_diagnostics import A10D_SUMMATION_GROUPS, ComplexSummationDiagnostic, diagnose_complex_summation
+from .guided_workflow import GuidedWorkflow
 
 
 def _snapshot_response(response: ComplexFrequencyResponse) -> ComplexFrequencyResponse:
@@ -328,6 +329,8 @@ class GroupMeasurementSession:
         routing_fingerprint: str,
         required_group_repeats: int = 2,
         routing_confirmed: bool = False,
+        guided_workflow: GuidedWorkflow | None = None,
+        routing_stage_id: str | None = None,
     ) -> None:
         definitions = {name: tuple(indices) for name, indices in A10D_SUMMATION_GROUPS}
         if group_name not in definitions:
@@ -342,6 +345,16 @@ class GroupMeasurementSession:
             raise TypeError("individual_evidence must be a mapping keyed by physical emitter index")
         if not isinstance(routing_confirmed, bool) or not routing_confirmed:
             raise ValueError("group routing must be explicitly confirmed before measurement")
+        if guided_workflow is not None and not isinstance(guided_workflow, GuidedWorkflow):
+            raise TypeError("guided_workflow must be a GuidedWorkflow when supplied")
+        if (guided_workflow is None) != (routing_stage_id is None):
+            raise ValueError("guided_workflow and routing_stage_id must be supplied together")
+        if routing_stage_id is not None and (
+            not isinstance(routing_stage_id, str) or not routing_stage_id.strip()
+        ):
+            raise ValueError("routing_stage_id must be a non-empty stage identifier")
+        if guided_workflow is not None:
+            guided_workflow.require_stage_confirmation(routing_stage_id)
         if not isinstance(routing_fingerprint, str) or not routing_fingerprint.strip():
             raise ValueError("routing_fingerprint must identify the user-confirmed group routing")
         if (isinstance(required_group_repeats, bool) or not isinstance(required_group_repeats, int)
@@ -367,6 +380,8 @@ class GroupMeasurementSession:
             self._individual[index] = evidence
         self.routing_fingerprint = routing_fingerprint
         self.routing_confirmed = routing_confirmed
+        self.guided_workflow = guided_workflow
+        self.routing_stage_id = routing_stage_id
         self.required_group_repeats = required_group_repeats
         self._captures: list[GroupCaptureEvidence] = []
 
