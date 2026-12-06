@@ -737,13 +737,14 @@ def test_bidirectional_coordinate_descent_escapes_update_order_local_maximum():
         assert net_phase == expected[1]
 
 
-def test_optimizer_rejects_three_isolated_bins_as_a_spectral_overlap_edge():
+@pytest.mark.parametrize("target_bins", [(3, 17, 34), (3, 4, 34)])
+def test_optimizer_rejects_overlap_without_three_contiguous_weighted_bins(target_bins):
     frequencies = np.geomspace(100.0, 10_000.0, 40)
     responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
     active = np.zeros(responses.shape, dtype=bool)
     active[1, :] = True  # fixed right-CDT reference
     active[2, :] = True  # a broad emitter keeps the objective grid continuous
-    active[0, [3, 17, 34]] = True  # three isolated bins are not a usable band
+    active[0, list(target_bins)] = True  # no three-bin continuous overlap run
     responses[0] = 1.0
     responses[1] = 1.0
     responses[2] = 1.0

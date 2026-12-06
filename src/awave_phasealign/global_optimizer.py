@@ -125,7 +125,8 @@ def optimize_system_alignment(
     three common usable bins per graph edge.
 
     The objective is measured-magnitude-weighted phase-summation efficiency over
-    bins where at least two measured emitters overlap. If measured coherence is
+    bins where at least two measured emitters overlap, integrated per octave
+    with trapezoidal weights on contiguous valid runs. If measured coherence is
     explicitly supplied it also weights reliability; no coherence is fabricated:
         |sum(H_i)|^2 / (sum(|H_i|))^2
     It does not optimize tonal balance, EQ, crossover shape, or loudness.
@@ -255,6 +256,7 @@ def optimize_system_alignment(
     if insufficient:
         raise ValueError("each emitter included in an overlap must have at least three usable bins")
     pair_overlap = np.zeros((7, 7), dtype=np.int64)
+    pair_contiguous_overlap = np.zeros((7, 7), dtype=np.int64)
     pair_strength = np.zeros((7, 7), dtype=np.float64)
     for left in range(7):
         for right in range(left + 1, 7):
@@ -265,8 +267,11 @@ def optimize_system_alignment(
             if count:
                 left_mag = magnitudes[left, common]
                 right_mag = magnitudes[right, common]
-                overlap_weights = _log_frequency_quadrature_weights(f, common)
-                overlap_weights = overlap_weights[common]
+                full_overlap_weights = _log_frequency_quadrature_weights(f, common)
+                overlap_weights = full_overlap_weights[common]
+                contiguous_count = int(np.count_nonzero(overlap_weights > 0.0))
+                pair_contiguous_overlap[left, right] = contiguous_count
+                pair_contiguous_overlap[right, left] = contiguous_count
                 # Bounded, level-sensitive spectral overlap integrated per
                 # octave. Disconnected valid runs are integrated separately;
                 # invalid gaps cannot inflate the apparent overlap bandwidth.
@@ -295,7 +300,7 @@ def optimize_system_alignment(
     while pending:
         current = pending.pop()
         for neighbor in range(7):
-            if (pair_overlap[current, neighbor] >= 3
+            if (pair_contiguous_overlap[current, neighbor] >= 3
                     and pair_strength[current, neighbor] > 0.0
                     and neighbor not in connected):
                 connected.add(neighbor)
@@ -311,7 +316,7 @@ def optimize_system_alignment(
             if reference_strength[left] <= 0.0:
                 continue
             for right in range(7):
-                if (pair_overlap[left, right] < 3
+                if (pair_contiguous_overlap[left, right] < 3
                         or pair_strength[left, right] <= 0.0):
                     continue
                 candidate = min(
@@ -374,6 +379,7 @@ def optimize_system_alignment(
             / total_weight
         )
         return min(1.0, max(0.0, score))
+
     def run_coordinate_descent(emitter_order):
         relative_delays = np.zeros(7, dtype=np.float64)
         net_phases = np.zeros(7, dtype=np.int16)
