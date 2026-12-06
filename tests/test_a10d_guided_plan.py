@@ -488,3 +488,30 @@ def test_front_alignment_followup_rejects_all_emitter_optimization_scope():
     with pytest.raises(ValueError, match="front_stage"):
         build_front_alignment_followup_stages(_recommendations(), _baseline())
 
+
+
+def test_dsp_plan_surfaces_continuous_reference_overlap_without_inventing_cutoff():
+    result = _recommendations()
+    for index, item in enumerate(result.emitters):
+        item.reference_overlap_strength = (2e-5 if index == 0 else 0.8)
+        item.overlap_bin_count = 80
+    stage = build_dsp_adjustment_stage(result, _baseline())
+    diagnostic = next(
+        action for action in stage.actions
+        if action.key == "dsp.reference_overlap_diagnostic_acknowledgement"
+    )
+    assert diagnostic.category == "diagnostic"
+    assert "strength=2e-05" in diagnostic.instruction
+    assert "не является вероятностью достоверности" in diagnostic.instruction
+    assert "не имеет универсального порога допуска" in diagnostic.instruction
+    assert diagnostic.desired_value == "overlap_diagnostics_reviewed"
+
+
+def test_dsp_plan_rejects_invalid_reference_overlap_diagnostic():
+    result = _recommendations()
+    for item in result.emitters:
+        item.reference_overlap_strength = 0.5
+        item.overlap_bin_count = 80
+    result.emitters[0].reference_overlap_strength = float("nan")
+    with pytest.raises(ValueError, match="overlap diagnostic"):
+        build_dsp_adjustment_stage(result, _baseline())
