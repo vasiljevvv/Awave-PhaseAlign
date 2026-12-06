@@ -276,7 +276,14 @@ def test_end_to_end_fractional_phase_origin_survives_reference_marker_and_multip
     taps = np.arange(512, dtype=np.float64)
 
     def fractional_path(delay, amplitude=1.0):
-        impulse = np.sinc(taps - delay) * np.kaiser(len(taps), 8.6)
+        distance = taps - delay
+        normalized = distance / 128.0
+        inside = np.abs(normalized) < 1.0
+        window = np.zeros_like(distance)
+        window[inside] = (
+            np.i0(8.6 * np.sqrt(1.0 - normalized[inside] ** 2)) / np.i0(8.6)
+        )
+        impulse = np.sinc(distance) * window
         impulse *= amplitude / np.sum(impulse)
         return impulse
 
