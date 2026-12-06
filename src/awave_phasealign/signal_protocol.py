@@ -1065,6 +1065,11 @@ def analyze_capture(
         raise ValueError("recording must be a non-empty finite mono signal")
     if protocol.sample_rate <= 0 or protocol.sweep_channel not in {"left", "right", "both"}:
         raise ValueError("protocol metadata is invalid")
+    if protocol.sweep_channel == "both":
+        start = protocol.sweep_start_sample
+        end = start + protocol.sweep_length_samples
+        if start < 0 or end > len(protocol.stereo) or not np.array_equal(protocol.stereo[start:end, 0], protocol.stereo[start:end, 1]):
+            raise ValueError("a stereo group sweep requires identical synchronized excitation on left and right")
     if capture_sample_rate is None:
         capture_rate = int(protocol.sample_rate)
     elif (isinstance(capture_sample_rate, bool)
