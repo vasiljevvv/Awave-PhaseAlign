@@ -525,16 +525,19 @@ def test_group_session_rejects_route_acknowledgement_overwritten_after_confirmat
     )
     guided = GuidedWorkflow((route_stage, later_stage))
     guided.confirm_current_stage(tuple(a.action_id for a in guided.pending_actions))
+    session = GroupMeasurementSession(
+        "cdt_stereo",
+        individual_evidence=individual,
+        individual_context=context,
+        group_context=context,
+        routing_fingerprint="guided-cdt-route",
+        routing_confirmed=True,
+        guided_workflow=guided,
+        routing_stage_id=route_stage.stage_id,
+    )
     guided.advance()
     guided.confirm_current_stage(("change-input",))
     with pytest.raises(RuntimeError, match="configuration has since changed"):
-        GroupMeasurementSession(
-            "cdt_stereo",
-            individual_evidence=individual,
-            individual_context=context,
-            group_context=context,
-            routing_fingerprint="guided-cdt-route",
-            routing_confirmed=True,
-            guided_workflow=guided,
-            routing_stage_id=route_stage.stage_id,
-        )
+        session.validate_capture_level(-36.0)
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        session.add_capture(None)
