@@ -29,7 +29,7 @@ def test_rear_fill_guidance_is_a_separate_post_front_stage():
             "measurement_and_listening_required"
         )
     assert actions["optimizer.rear_emitters.front_stage_weight"].desired_value == 0.0
-    assert "15 мс" in actions["rear_fill.output_5.delay_assessment"].instruction
+    assert "15 мс" not in actions["rear_fill.output_5.delay_assessment"].instruction
     assert "не задаётся заранее" in actions["rear_fill.output_5.delay_assessment"].instruction
 
 

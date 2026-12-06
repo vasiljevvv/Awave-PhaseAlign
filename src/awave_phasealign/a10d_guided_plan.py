@@ -24,7 +24,7 @@ _PHYSICAL_DELAY_STAGE_ID = "apply-physical-arrival-delays"
 
 
 def require_confirmed_physical_delay_baseline(workflow: GuidedWorkflow, current_state: A10DDSPState) -> None:
-    """Require the confirmed seven-emitter geometry stage to remain current."""
+    """Require the confirmed seven-emitter microphone-delay stage to remain current."""
     if not isinstance(current_state, A10DDSPState):
         raise TypeError("current_state must be an A10DDSPState")
     current_state.require_confirmed_complete()
@@ -818,12 +818,12 @@ def build_physical_delay_adjustment_stage(
     solution: PhysicalDelaySolution,
     current_state: A10DDSPState,
 ) -> WorkflowStage:
-    """Create absolute DSP delay instructions from geometry-checked arrivals.
+    """Create absolute DSP delay instructions from repeated microphone arrival measurements.
 
     This stage covers all seven physical emitters, including the linked
     subwoofer outputs 7+8. It deliberately does not use phase-optimizer delay
-    candidates: the absolute targets come only from the shared-timeline direct
-    arrival measurements and the acoustic-centre geometry check.
+    candidates: the absolute targets come from repeated shared-timeline microphone arrivals.
+    Speaker distances and manual geometry measurements are not required.
     """
     if not isinstance(solution, PhysicalDelaySolution):
         raise TypeError("solution must be a PhysicalDelaySolution")
@@ -857,14 +857,14 @@ def build_physical_delay_adjustment_stage(
                 f"physical-delay-output-{channel}",
                 f"dsp.output_{channel}.delay_ms",
                 "dsp",
-                instruction + " Значение рассчитано по измеренному времени прихода и геометрии; отрицательные значения не используются. Полярность, Phase Rotation, кроссоверы и PEQ на этом этапе не меняйте.",
+                instruction + " Значение рассчитано по повторным акустическим измерениям микрофона; ручные расстояния не требуются. Полярность, Phase Rotation, кроссоверы и PEQ на этом этапе не меняйте.",
                 float(target),
             ))
     actions.append(WorkflowAction(
         "physical-delay-geometry-review",
         "alignment.physical_delay_geometry_review",
         "verification",
-        "Проверьте, что расчёт использовал расстояния от акустических центров всех семи излучателей до микрофона, а времена прихода получены на общей временной шкале. Если геометрическая проверка не прошла, физические задержки не применяйте.",
+        "Проверьте повторяемость измерений всех семи излучателей и подтвердите, что правый CDT использовался как общий акустический временной маркер. Расстояния вручную измерять не нужно.",
         "all_seven_emitters_geometry_checked",
     ))
     return WorkflowStage(
