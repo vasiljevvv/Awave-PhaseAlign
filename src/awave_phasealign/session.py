@@ -152,6 +152,7 @@ class MeasurementSession:
         )
         self._level_calibration: LevelCalibrationResult | None = None
         self._linearity_validation: SessionLinearityValidation | None = None
+        self._repeatability_result: SessionRepeatabilityResult | None = None
 
     @property
     def summation_context(self) -> SummationMeasurementContext | None:
@@ -198,6 +199,11 @@ class MeasurementSession:
     def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
         """Read-only snapshot of accepted FRFs; callers cannot mutate the series."""
         return tuple(self._series.responses)
+
+    @property
+    def repeatability_result(self) -> SessionRepeatabilityResult | None:
+        """Actual repeatability result for the current unchanged-DSP series."""
+        return self._repeatability_result
 
     @property
     def linearity_validation(self) -> SessionLinearityValidation | None:
@@ -286,6 +292,7 @@ class MeasurementSession:
             self._series.add(analysis.frf)
 
         self._linearity_validation = None
+        self._repeatability_result = None
         self._workflow.capture_finished()
         self._workflow.quality_result(ready)
         if ready:
@@ -308,10 +315,14 @@ class MeasurementSession:
         try:
             report = self._series.assess(**kwargs)
         except ValueError as exc:
+            result = SessionRepeatabilityResult(None, False, (str(exc),))
+            self._repeatability_result = result
             self._workflow.repeatability_result(False)
-            return SessionRepeatabilityResult(None, False, (str(exc),))
+            return result
+        result = SessionRepeatabilityResult(report, report.accepted, report.reasons)
+        self._repeatability_result = result
         self._workflow.repeatability_result(report.accepted)
-        return SessionRepeatabilityResult(report, report.accepted, report.reasons)
+        return result
 
     def assess_linearity(
         self,
