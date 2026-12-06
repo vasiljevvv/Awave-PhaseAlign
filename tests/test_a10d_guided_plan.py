@@ -7,6 +7,7 @@ from awave_phasealign.a10d_guided_plan import (
     build_group_routing_stage,
     build_individual_routing_stage,
 )
+from awave_phasealign.guided_workflow import GuidedWorkflow
 
 
 def _recommendations(*, optimized=True, phase_model_verified=False):
@@ -153,3 +154,22 @@ def test_dsp_plan_rejects_wrong_reference_assignment():
     result.emitters = tuple(changed)
     with pytest.raises(ValueError, match="only the right CDT"):
         build_dsp_adjustment_stage(result)
+
+
+def test_guided_workflow_diff_avoids_repeating_unchanged_dsp_routing_actions():
+    stages = (
+        build_individual_routing_stage(0),
+        build_individual_routing_stage(1),
+    )
+    workflow = GuidedWorkflow(stages)
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    workflow.advance()
+    pending_keys = {action.key for action in workflow.pending_actions}
+    assert pending_keys == {
+        "routing.playback_input",
+        "routing.output_1.enabled",
+        "routing.emitter_1.identity",
+    }
+    # The right-CDT reference path and output 2 state remain unchanged.
+    assert "routing.reference_marker" not in pending_keys
+    assert "routing.output_2.enabled" not in pending_keys
