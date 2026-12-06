@@ -34,7 +34,7 @@ def optimize_measured_system(
     max_iterations: int = 20,
     alignment_scope: str = "front_stage",
     current_dsp_state: A10DDSPState | None = None,
-) -> SystemAlignmentResult | RigidGroupDelayResult:
+) -> SystemAlignmentResult | RigidGroupDelayResult | RearPairDelayResult:
     """Optimize measured A10D emitters in physical order (front-stage by default).
 
     sessions order: outputs 1, 2 (fixed right-CDT reference), 3, 4, 5, 6,
