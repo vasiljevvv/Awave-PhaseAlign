@@ -136,9 +136,7 @@ class IndividualEmitterEvidence:
         object.__setattr__(self, "responses", snapshots)
 
     @classmethod
-    def from_measurement_session(
-        cls, session: MeasurementSession, *, excitation_route: EmitterExcitationRoute,
-    ) -> "IndividualEmitterEvidence":
+    def from_measurement_session(cls, session: MeasurementSession) -> "IndividualEmitterEvidence":
         """Build evidence from a post-correction session that passed all gates."""
         if not isinstance(session, MeasurementSession):
             raise TypeError("session must be a MeasurementSession")
@@ -162,6 +160,8 @@ class IndividualEmitterEvidence:
             raise ValueError("individual verification session requires an accepted repeatability report")
         if session.selected_level_dbfs is None:
             raise ValueError("individual verification session requires a fixed calibrated playback level")
+        if session.sweep_channel is None or session.routing_fingerprint is None:
+            raise ValueError("individual verification session must retain its confirmed excitation route")
         emitter_index = A10D_EMITTER_CHANNEL_GROUPS.index(session.channel_group)
         return cls(
             emitter_index=emitter_index,
@@ -174,7 +174,9 @@ class IndividualEmitterEvidence:
             linearity_validation=linearity,
             repeatability_report=repeatability.report,
             routing_confirmed=True,
-            excitation_route=excitation_route,
+            excitation_route=EmitterExcitationRoute(
+                emitter_index, session.sweep_channel, session.routing_fingerprint,
+            ),
         )
 
 
