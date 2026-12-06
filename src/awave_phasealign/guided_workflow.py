@@ -143,7 +143,20 @@ class GuidedWorkflow:
             raise TypeError('session_logger must provide an event() method')
         self._session_logger = session_logger
         if self._session_logger is not None:
-            self._session_logger.event('guided_workflow_created', stage_ids=stage_ids, stage_count=len(stages))
+            self._session_logger.event(
+                'guided_workflow_created', stage_ids=stage_ids, stage_count=len(stages),
+                stages=[{
+                    "stage_id": stage.stage_id,
+                    "title": stage.title,
+                    "actions": [{
+                        "action_id": action.action_id,
+                        "key": action.key,
+                        "category": action.category,
+                        "instruction": action.instruction,
+                        "desired_value": action.desired_value,
+                    } for action in stage.actions],
+                } for stage in stages],
+            )
 
     @property
     def current_stage(self) -> WorkflowStage:
@@ -210,8 +223,12 @@ class GuidedWorkflow:
             changed_keys=changed_keys,
         ))
         if self._session_logger is not None:
-            self._session_logger.event('workflow_stage_confirmed', stage_id=self.current_stage.stage_id,
-                                       acknowledged_action_ids=tuple(sorted(supplied)), changed_keys=changed_keys)
+            confirmed_values = self._snapshot.as_dict()
+            self._session_logger.event(
+                'workflow_stage_confirmed', stage_id=self.current_stage.stage_id,
+                acknowledged_action_ids=tuple(sorted(supplied)), changed_keys=changed_keys,
+                confirmed_values={key: confirmed_values[key] for key in updates},
+            )
 
     def advance(self) -> None:
         if self.is_complete:
