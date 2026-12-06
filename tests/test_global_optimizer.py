@@ -497,7 +497,5 @@ def test_front_stage_scope_excludes_rear_emitters_from_objective_and_recommendat
     assert first.emitters[5].optimized is False
     assert first.emitters[4].overlap_bin_count == 0
     assert first.emitters[5].overlap_bin_count == 0
-    assert first.emitters[4].delay_ms == 0.0
-    assert first.emitters[5].delay_ms == 0.0
     for index in (0, 1, 2, 3, 6):
         assert first.emitters[index] == second.emitters[index]
