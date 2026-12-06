@@ -269,7 +269,7 @@ def execute_protocol_capture(
                 context_fingerprint=context_fingerprint,
                 reference_path_fingerprint=(
                     session.summation_context.reference_path_fingerprint
-                    if session.summation_context is not None else ""
+                    if session.summation_context is not None else None
                 ),
                 sweep_channel=protocol.sweep_channel,
             ),
