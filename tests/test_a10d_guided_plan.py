@@ -112,12 +112,13 @@ def test_dsp_plan_emits_only_values_that_differ_from_confirmed_baseline():
     baseline = A10DDSPState(tuple(baseline_items), True)
     stage = build_dsp_adjustment_stage(result, baseline)
     actions = {action.key: action for action in stage.actions}
-    assert "dsp.output_1.delay_ms" not in actions
-    assert "dsp.output_1.polarity_deg" not in actions
+    # Optimizer outputs are corrections: they are added to the measured DSP baseline.
+    assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(8.5)
+    assert actions["dsp.output_1.polarity_deg"].desired_value == 0
     assert "dsp.output_1.phase_rotation_deg" not in actions
-    assert "dsp.output_3.delay_ms" not in actions
-    assert "dsp.output_3.polarity_deg" in actions
-    assert "dsp.output_3.phase_rotation_deg" in actions
+    assert actions["dsp.output_3.delay_ms"].desired_value == pytest.approx(12.5)
+    assert actions["dsp.output_3.polarity_deg"].desired_value == 180
+    assert actions["dsp.output_3.phase_rotation_deg"].desired_value == 18
 
 
 def test_dsp_plan_maps_delay_polarity_and_rotation_to_each_physical_output():
@@ -371,6 +372,49 @@ def test_dsp_plan_applies_common_delay_offset_to_reference_without_changing_its_
     assert actions["dsp.output_2.delay_ms"].category == "dsp"
     assert "dsp.output_2.phase_rotation_deg" not in actions
     assert "dsp.output_2.polarity_deg" not in actions
+
+
+def test_dsp_plan_composes_delay_and_phase_corrections_with_nonzero_baseline():
+    result = _recommendations()
+    baseline_items = list(_baseline().emitters)
+    baseline_items[0] = (0, A10DEmitterDSPState(3.0, 180, 30))
+    baseline = A10DDSPState(tuple(baseline_items), True)
+    stage = build_dsp_adjustment_stage(result, baseline)
+    actions = {action.key: action for action in stage.actions}
+    assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(7.25)
+    # Baseline net phase 210° plus correction net phase 180° = 30°.
+    assert actions["dsp.output_1.polarity_deg"].desired_value == 0
+    assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 30
+
+
+def test_dsp_plan_rejects_composed_delay_over_a10d_limit():
+    result = _recommendations()
+    baseline_items = list(_baseline().emitters)
+    baseline_items[0] = (0, A10DEmitterDSPState(12.0, 0, 0))
+    baseline = A10DDSPState(tuple(baseline_items), True)
+    with pytest.raises(ValueError, match="exceeds the A10D 15 ms limit"):
+        build_dsp_adjustment_stage(result, baseline)
+
+
+def test_dsp_plan_composes_common_reference_delay_with_existing_reference_delay():
+    result = _recommendations()
+    emitters = list(result.emitters)
+    emitters[1] = SimpleNamespace(
+        channel_group=(2,), is_reference=True, optimized=False,
+        delay_ms=2.5, phase_rotation_deg=0, polarity_inverted=False,
+    )
+    result = SimpleNamespace(**{
+        **vars(result), "emitters": tuple(emitters),
+        "common_delay_offset_ms": 2.5,
+    })
+    baseline_items = list(_baseline().emitters)
+    baseline_items[1] = (1, A10DEmitterDSPState(4.0, 180, 36))
+    baseline = A10DDSPState(tuple(baseline_items), True)
+    stage = build_dsp_adjustment_stage(result, baseline)
+    actions = {action.key: action for action in stage.actions}
+    assert actions["dsp.output_2.delay_ms"].desired_value == pytest.approx(6.5)
+    assert "dsp.output_2.polarity_deg" not in actions
+    assert "dsp.output_2.phase_rotation_deg" not in actions
 
 
 def test_dsp_plan_rejects_reference_delay_inconsistent_with_common_offset():
