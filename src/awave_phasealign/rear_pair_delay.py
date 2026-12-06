@@ -115,7 +115,17 @@ def optimize_rear_pair_delay(
             score = min(1.0, max(0.0, score))
             evaluated += 1
             changed = int(abs(float(left_shift)) > 1e-12) + int(abs(float(right_shift)) > 1e-12)
-            tie = (changed, abs(float(left_shift)) + abs(float(right_shift)), abs(float(left_shift)), abs(float(right_shift)))
+            # Preserve the rear pair's mean arrival time relative to the front-stage marker.
+            # When several differential corrections yield the same acoustic sum,
+            # prefer a zero-mean pair shift before minimizing the number/magnitude
+            # of changed channels.
+            tie = (
+                abs(float(left_shift) + float(right_shift)),
+                changed,
+                abs(float(left_shift)) + abs(float(right_shift)),
+                abs(float(left_shift)),
+                abs(float(right_shift)),
+            )
             candidate = (score, tie, float(left_shift), float(right_shift))
             if best is None or score > best[0] + 1e-12 or (abs(score - best[0]) <= 1e-12 and tie < best[1]):
                 best = candidate

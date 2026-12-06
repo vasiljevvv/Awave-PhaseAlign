@@ -33,10 +33,10 @@ def test_rear_pair_optimizer_only_changes_tonemix_and_uses_repeatability_weights
     assert result.phase_repeatability_was_supplied
     assert result.delay_shifts_ms[:4] == (0.0, 0.0, 0.0, 0.0)
     assert result.delay_shifts_ms[6] == 0.0
-    assert result.delay_shifts_ms[4] == pytest.approx(-2.0)
-    assert result.delay_shifts_ms[5] == pytest.approx(0.0)
-    assert result.target_delays_ms[4] == pytest.approx(1.0)
-    assert result.target_delays_ms[5] == pytest.approx(4.0)
+    assert result.delay_shifts_ms[4] == pytest.approx(-1.0)
+    assert result.delay_shifts_ms[5] == pytest.approx(1.0)
+    assert result.target_delays_ms[4] == pytest.approx(2.0)
+    assert result.target_delays_ms[5] == pytest.approx(5.0)
     assert result.objective_score == pytest.approx(1.0, abs=1e-10)
     assert result.overlap_bin_count == 96
     assert result.evaluated_candidates > 0
