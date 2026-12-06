@@ -273,9 +273,13 @@ class MeasurementSession:
     def routing_prepared(self) -> None:
         self._workflow.routing_prepared()
 
-    def confirm_routing(self) -> None:
+    def validate_guided_routing(self) -> None:
+        """Reject capture if the acknowledged route has since been changed."""
         if self._guided_workflow is not None:
             self._guided_workflow.require_stage_confirmation(self._routing_stage_id)
+
+    def confirm_routing(self) -> None:
+        self.validate_guided_routing()
         self._workflow.confirm_routing()
 
     def level_calibration_finished(self, result: LevelCalibrationResult) -> None:
