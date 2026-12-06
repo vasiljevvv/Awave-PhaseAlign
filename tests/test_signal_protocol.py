@@ -325,7 +325,7 @@ def test_fractional_sweep_origin_preserves_fractional_multipath_phase():
         + fractional_path(310.65, 0.3)
     )
     integer_origin_recording = np.pad(
-        np.convolve(excitation, system_ir), (500, 1200)
+        np.convolve(excitation, system_ir), (500, 1500)
     )
     fractional_origin = 500.375
     recording = _sample_fractional_positions(
