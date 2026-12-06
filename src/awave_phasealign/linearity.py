@@ -81,11 +81,15 @@ def compare_level_responses(
     if any(x.shape != f0.shape for x in (h0, h1, v0, v1)):
         raise ValueError("FRF arrays must have matching one-dimensional shapes")
     if (not np.all(np.isfinite(f0)) or np.any(f0 < 0)
+            or np.any(np.diff(f0) <= 0)
             or not np.all(np.isfinite(h0[v0].real))
             or not np.all(np.isfinite(h0[v0].imag))
             or not np.all(np.isfinite(h1[v1].real))
             or not np.all(np.isfinite(h1[v1].imag))):
         raise ValueError("valid FRF bins must contain finite values")
+    if (not np.isfinite(low_level_frf.time_origin_samples)
+            or not np.isfinite(high_level_frf.time_origin_samples)):
+        raise ValueError("FRF phase/time origins must be finite")
     if (low_level_frf.time_origin_samples != high_level_frf.time_origin_samples):
         raise ValueError("multi-level FRFs must share the same phase/time origin")
 
