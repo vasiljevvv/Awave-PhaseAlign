@@ -442,6 +442,7 @@ class SystemSummationReport:
             raise ValueError("system report requires a non-empty summation context fingerprint")
         if (not isinstance(self.individual_evidence, tuple)
                 or len(self.individual_evidence) != 7
+                or any(not isinstance(item, IndividualEmitterEvidence) for item in self.individual_evidence)
                 or tuple(item.emitter_index for item in self.individual_evidence) != tuple(range(7))):
             raise ValueError("system report must contain all seven individual emitters in physical channel order")
         expected = tuple(name for name, _ in A10D_SUMMATION_GROUPS)
@@ -485,7 +486,7 @@ def _same_individual_evidence(
     for left, right in zip(first.responses, second.responses):
         if (
             not np.array_equal(left.frequencies_hz, right.frequencies_hz)
-            or not np.array_equal(left.transfer, right.transfer)
+            or not np.array_equal(left.transfer, right.transfer, equal_nan=True)
             or not np.array_equal(left.valid_bins, right.valid_bins)
             or left.time_origin_samples != right.time_origin_samples
         ):
