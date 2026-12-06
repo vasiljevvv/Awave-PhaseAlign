@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
+from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, AcousticFilter
 from awave_phasealign.quality import (
     FrequencyBandSnr,
     FrequencyDependentSnrReport,
@@ -685,3 +686,37 @@ def test_measurement_session_rechecks_guided_route_before_capture_if_workflow_ch
         session.level_calibration_finished(None)
     with pytest.raises(RuntimeError, match="configuration has since changed"):
         session.start_repeat_measurement()
+
+
+def test_session_log_captures_route_crossover_and_level_probe_metadata(tmp_path):
+    logger = SessionLogger.start(tmp_path)
+    crossover = AcousticCrossoverConfig(
+        hpf=AcousticFilter(400.0, "Linkwitz-Riley", 24.0),
+        lpf=None,
+    )
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        channel_group=(3,), sweep_channel="left",
+        routing_fingerprint="route-front-left-v1",
+        acoustic_crossover=crossover,
+        session_logger=logger,
+    )
+    session.routing_prepared()
+    session.confirm_routing()
+    session.level_calibration_finished(_level_result(selected=-36.0))
+    logger.close()
+
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    created = next(item for item in records if item["event"] == "measurement_session_created")
+    assert created["details"]["channel_group"] == [3]
+    assert created["details"]["sweep_channel"] == "left"
+    assert created["details"]["acoustic_crossover"]["hpf"] == {
+        "frequency_hz": 400.0,
+        "filter_type": "Linkwitz-Riley",
+        "slope_db_oct": 24.0,
+    }
+    prepared = next(item for item in records if item["event"] == "routing_prepared")
+    assert prepared["details"]["routing_fingerprint"] == "route-front-left-v1"
+    calibration = next(item for item in records if item["event"] == "level_calibration_finished")
+    assert calibration["details"]["probes"][0]["playback_level_dbfs"] == -36.0
+    assert calibration["details"]["probes"][0]["snr_db"] == 36.0
