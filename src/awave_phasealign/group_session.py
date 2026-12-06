@@ -304,6 +304,27 @@ class GroupMeasurementSession:
     def system_context_fingerprint(self) -> str:
         return self._group_context.system_context_fingerprint
 
+    def validate_capture_level(self, playback_level_dbfs: float) -> None:
+        """Preflight a proposed group sweep level before any audio is played."""
+        if (isinstance(playback_level_dbfs, bool)
+                or not isinstance(playback_level_dbfs, (int, float))
+                or not np.isfinite(playback_level_dbfs)
+                or playback_level_dbfs > 0):
+            raise ValueError("group playback level must be finite and non-positive")
+        if self._captures and not np.isclose(
+            self._captures[0].playback_level_dbfs, playback_level_dbfs,
+            rtol=0.0, atol=1e-6,
+        ):
+            raise ValueError("group repeats must use the same fixed playback level")
+        for index in self.emitter_indices:
+            validation = self._individual[index].linearity_validation
+            if not (validation.low_level_dbfs - 1e-6
+                    <= playback_level_dbfs
+                    <= validation.high_level_dbfs + 1e-6):
+                raise ValueError(
+                    f"group playback level is outside emitter {index}'s validated linear range"
+                )
+
     @property
     def remaining_repeats(self) -> int:
         return self.required_group_repeats - len(self._captures)
@@ -329,14 +350,7 @@ class GroupMeasurementSession:
             raise ValueError("sweep channel does not match the physical group routing contract")
         if evidence.routing_fingerprint != self.routing_fingerprint:
             raise ValueError("group capture routing differs from the user-confirmed routing")
-        for index in self.emitter_indices:
-            validation = self._individual[index].linearity_validation
-            if not (validation.low_level_dbfs - 1e-6
-                    <= evidence.playback_level_dbfs
-                    <= validation.high_level_dbfs + 1e-6):
-                raise ValueError(
-                    f"group playback level is outside emitter {index}'s validated linear range"
-                )
+        self.validate_capture_level(evidence.playback_level_dbfs)
         reference = self._captures[0].response if self._captures else None
         if reference is not None:
             if not np.isclose(self._captures[0].playback_level_dbfs, evidence.playback_level_dbfs, rtol=0.0, atol=1e-6):
