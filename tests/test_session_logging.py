@@ -53,3 +53,27 @@ def test_session_logger_context_manager_marks_failed_session(tmp_path):
     records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
     assert records[-2]["event"] == "unhandled_session_exception"
     assert records[-1]["details"]["status"] == "failed"
+
+
+def test_logged_operation_records_start_completion_and_failure(tmp_path):
+    from awave_phasealign.session_logging import logged_operation
+
+    logger = SessionLogger.start(tmp_path)
+
+    @logged_operation("synthetic_operation")
+    def succeeds(*, session_logger=None):
+        return 42
+
+    @logged_operation("synthetic_failure")
+    def fails(*, session_logger=None):
+        raise LookupError("operation failure")
+
+    assert succeeds(session_logger=logger) == 42
+    with pytest.raises(LookupError, match="operation failure"):
+        fails(session_logger=logger)
+    logger.close()
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    names = [(item["event"], item["details"].get("operation")) for item in records]
+    assert ("operation_started", "synthetic_operation") in names
+    assert ("operation_completed", "synthetic_operation") in names
+    assert ("operation_failed", "synthetic_failure") in names
