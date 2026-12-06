@@ -651,3 +651,42 @@ def test_pipeline_user_cancellation_stops_playback_and_does_not_commit_repeat():
     assert session.state is MeasurementState.RETRY
     assert session.completed_repeats == 0
     assert session.responses == ()
+
+
+
+def test_pipeline_cancellation_during_output_open_never_starts_playback():
+    from threading import Event
+
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000)
+    backend.protocol = protocol
+    session = make_ready_session()
+    cancel_event = Event()
+    original_open_output = backend.open_output
+
+    def cancel_during_output_open(device, audio_format, samples):
+        playback = original_open_output(device, audio_format, samples)
+        cancel_event.set()
+        return playback
+
+    backend.open_output = cancel_during_output_open
+
+    with pytest.raises(CapturePipelineError, match="cancelled while opening the output"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+            cancel_event=cancel_event,
+        )
+
+    assert "capture.start" not in backend.events
+    assert "playback.start" not in backend.events
+    assert "capture.close" in backend.events
+    assert "playback.close" in backend.events
+    assert session.state is MeasurementState.RETRY
+    assert session.completed_repeats == 0
