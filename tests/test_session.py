@@ -671,3 +671,8 @@ def test_measurement_session_rechecks_guided_route_before_capture_if_workflow_ch
     guided.confirm_current_stage(("right",))
     with pytest.raises(RuntimeError, match="configuration has since changed"):
         session.validate_guided_routing()
+    # Direct session APIs must reject stale routing too, not only the capture pipeline.
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        session.level_calibration_finished(None)
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        session.start_repeat_measurement()
