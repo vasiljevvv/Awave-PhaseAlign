@@ -312,18 +312,13 @@ def test_end_to_end_fractional_phase_origin_survives_reference_marker_and_multip
     assert result.quality_report.accepted
     assert result.frf is not None
     frequencies = result.frf.frequencies_hz
-    relative_direct_delay = 260.35 - 120.0
-    relative_echo_delay = 430.65 - 120.0
-    expected = (
-        np.exp(-2j * np.pi * frequencies * relative_direct_delay / sample_rate)
-        + 0.3 * np.exp(-2j * np.pi * frequencies * relative_echo_delay / sample_rate)
+    expected = np.fft.rfft(target_ir, n=131_072) * np.exp(
+        2j * np.pi * frequencies * 120.0 / sample_rate
     )
     valid = result.frf.valid_bins & (frequencies >= 500) & (frequencies <= 14_000)
     assert np.count_nonzero(valid) > 100
-    relative_error = np.abs(result.frf.transfer[valid] - expected[valid]) / np.maximum(
-        np.abs(expected[valid]), 0.05
-    )
-    assert np.max(relative_error) < 0.04
+    absolute_error = np.abs(result.frf.transfer[valid] - expected[valid])
+    assert np.max(absolute_error) < 0.04
 
 
 def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
