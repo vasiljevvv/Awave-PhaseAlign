@@ -1789,4 +1789,5 @@ def test_marker_detector_rejects_noise_without_a_reference_marker():
             expected_separation_samples=8_000,
             expected_first_marker_sample=5_000,
             first_marker_search_radius_samples=1_000,
+            min_normalized_peak=0.20,
         )
