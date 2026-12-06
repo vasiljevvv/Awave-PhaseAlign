@@ -19,7 +19,7 @@ class RearFillPolicy:
     initial_attenuation_db: float = 15.0
     minimum_attenuation_db: float = 10.0
     maximum_attenuation_db: float = 20.0
-    high_frequency_content: str = "reduced_relative_to_front"
+    high_frequency_content: str = "assess_before_reduction"
     delay_policy: str = "moderate_after_front_arrival_measurement_required"
     front_stage_optimizer_weight: float = 0.0
     requires_driver_seat_listening_check: bool = True
@@ -45,8 +45,8 @@ class RearFillPolicy:
             raise ValueError("attenuation range must contain the initial setting")
         if self.front_stage_optimizer_weight != 0.0:
             raise ValueError("rear fill must not contribute to front-stage optimizer objective")
-        if self.high_frequency_content != "reduced_relative_to_front":
-            raise ValueError("rear-fill high-frequency content must be reduced relative to front")
+        if self.high_frequency_content != "assess_before_reduction":
+            raise ValueError("rear-fill high-frequency content must be assessed before any reduction")
         if self.delay_policy != "moderate_after_front_arrival_measurement_required":
             raise ValueError("rear-fill delay must be based on measured front arrival and listening tests")
 
