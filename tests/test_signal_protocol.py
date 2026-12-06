@@ -266,13 +266,17 @@ def test_full_band_sweep_frf_keeps_low_frequency_phase_stable():
 
 
 
-def test_end_to_end_fractional_phase_origin_survives_reference_marker_and_multipath():
+def test_fractional_sweep_origin_preserves_fractional_multipath_phase():
     sample_rate = 48_000
     config = ProtocolConfig(
         sample_rate=sample_rate, sweep_duration_s=1.5,
-        sweep_start_hz=80.0, sweep_end_hz=18_000.0, marker_gap_s=0.1,
+        sweep_start_hz=80.0, sweep_end_hz=18_000.0,
     )
     protocol = build_protocol(config)
+    sweep_length = round(config.sweep_duration_s * sample_rate)
+    excitation = protocol.stereo[
+        protocol.sweep_start_sample:protocol.sweep_start_sample + sweep_length, 0
+    ]
     taps = np.arange(1024, dtype=np.float64)
 
     def fractional_path(delay, amplitude=1.0):
@@ -287,46 +291,33 @@ def test_end_to_end_fractional_phase_origin_survives_reference_marker_and_multip
         impulse *= amplitude / np.sum(impulse)
         return impulse
 
-    reference_ir = fractional_path(120.0, 0.8)
-    target_ir = (
-        fractional_path(260.35, 1.0)
-        + fractional_path(430.65, 0.3)
+    system_ir = (
+        fractional_path(140.35, 1.0)
+        + fractional_path(310.65, 0.3)
     )
-    playback_capture = (
-        np.convolve(protocol.stereo[:, 1], reference_ir)
-        + np.convolve(protocol.stereo[:, 0], target_ir)
+    integer_origin_recording = np.pad(
+        np.convolve(excitation, system_ir), (500, 1200)
     )
-    playback_capture = np.pad(playback_capture, (500, 1200))
-    capture_offset = 0.375
-    raw = _sample_fractional_positions(
-        playback_capture,
-        np.arange(len(playback_capture), dtype=np.float64) - capture_offset,
+    fractional_origin = 500.375
+    recording = _sample_fractional_positions(
+        integer_origin_recording,
+        np.arange(len(integer_origin_recording), dtype=np.float64) - 0.375,
     )
-    result = analyze_capture(
-        raw, protocol,
-        ir_pre_s=0.010, ir_post_s=0.050,
+    frf = compute_complex_frf_from_sweep(
+        recording,
+        excitation,
+        fractional_origin,
+        sample_rate=sample_rate,
+        pre_s=0.010,
+        post_s=0.050,
+        sweep_start_hz=config.sweep_start_hz,
+        sweep_end_hz=config.sweep_end_hz,
         fft_length=131_072,
-        min_broadband_snr_db=0.0,
-        min_frequency_band_snr_db=0.0,
     )
-    assert result.quality_report.accepted
-    assert result.frf is not None
-    measured_relative_delay = (
-        result.deconvolution.detected_peak_sample
-        - result.deconvolution.expected_linear_peak_sample
-    )
-    assert abs(measured_relative_delay - 140.35) < 0.05, (
-        measured_relative_delay, result.sweep_start_sample,
-        result.clock_estimate.marker_1.sample_position,
-    )
-    frequencies = result.frf.frequencies_hz
-    expected = np.fft.rfft(target_ir, n=131_072) * np.exp(
-        2j * np.pi * frequencies * 120.0 / sample_rate
-    )
-    valid = result.frf.valid_bins & (frequencies >= 500) & (frequencies <= 14_000)
+    expected = np.fft.rfft(system_ir, n=131_072)
+    valid = frf.valid_bins & (frf.frequencies_hz >= 500) & (frf.frequencies_hz <= 14_000)
     assert np.count_nonzero(valid) > 100
-    absolute_error = np.abs(result.frf.transfer[valid] - expected[valid])
-    assert np.max(absolute_error) < 0.04
+    assert np.max(np.abs(frf.transfer[valid] - expected[valid])) < 0.04
 
 
 def test_end_to_end_capture_pipeline_preserves_reference_relative_delay():
