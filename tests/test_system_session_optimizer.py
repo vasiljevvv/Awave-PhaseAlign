@@ -11,6 +11,7 @@ from awave_phasealign.summation_context import SummationMeasurementContext, freq
 from awave_phasealign.signal_protocol import (
     CaptureAnalysis, ComplexFrequencyResponse, QualityReport,
 )
+from awave_phasealign import system_session_optimizer as system_optimizer_module
 from awave_phasealign.system_session_optimizer import optimize_measured_system
 from awave_phasealign.workflow import MeasurementState
 
@@ -199,7 +200,7 @@ def test_system_optimizer_averages_extreme_finite_complex_frfs_without_overflow(
     assert result.score == pytest.approx(1.0, abs=1e-12)
 
 
-def test_system_optimizer_intersects_capture_validity_with_repeatability_mask():
+def test_system_optimizer_intersects_capture_validity_with_repeatability_mask(monkeypatch):
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
     session = sessions[0]
@@ -211,15 +212,25 @@ def test_system_optimizer_intersects_capture_validity_with_repeatability_mask():
         report=replace(report, valid_bins=repeatability_mask),
     )
 
-    result = optimize_measured_system(
+    original_optimizer = system_optimizer_module.optimize_system_alignment
+    captured = {}
+
+    def capture_active_masks(*args, **kwargs):
+        captured["active_masks"] = kwargs["active_masks"].copy()
+        return original_optimizer(*args, **kwargs)
+
+    monkeypatch.setattr(
+        system_optimizer_module, "optimize_system_alignment", capture_active_masks,
+    )
+    optimize_measured_system(
         sessions, delay_candidates_ms=np.array([0.0]),
     )
 
     # The repeatability report's null/instability exclusions must reach the
     # actual phase optimizer, not merely remain diagnostic metadata.
-    assert not result.usable_masks[0, 12:16].any()
-    assert result.usable_masks[0, :12].all()
-    assert result.usable_masks[0, 16:].all()
+    assert not captured["active_masks"][0, 12:16].any()
+    assert captured["active_masks"][0, :12].all()
+    assert captured["active_masks"][0, 16:].all()
 
 
 def test_system_optimizer_rejects_stale_repeatability_frequency_grid():
