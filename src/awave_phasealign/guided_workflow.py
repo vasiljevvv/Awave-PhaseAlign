@@ -176,6 +176,8 @@ class GuidedWorkflow:
         """Record explicit user acknowledgement of every currently required change."""
         if self.is_complete:
             raise RuntimeError("workflow is already complete")
+        if self.current_stage_confirmed:
+            raise RuntimeError("current stage has already been confirmed")
         if not isinstance(acknowledged_action_ids, tuple):
             raise TypeError("acknowledged_action_ids must be a tuple")
         if any(not isinstance(item, str) for item in acknowledged_action_ids):
