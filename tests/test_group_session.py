@@ -208,6 +208,8 @@ def test_individual_evidence_factory_requires_accepted_post_correction_session()
         system_context_fingerprint="system-v1",
         channel_group=(1,),
         summation_context=context,
+        sweep_channel="left",
+        routing_fingerprint="emitter-0-route",
         required_repeats=2,
     )
     session.routing_prepared()
@@ -238,9 +240,7 @@ def test_individual_evidence_factory_requires_accepted_post_correction_session()
     )
     report = assess_repeatability((response, response))
     session._repeatability_result = SessionRepeatabilityResult(report, True, ())
-    evidence = IndividualEmitterEvidence.from_measurement_session(
-        session, excitation_route=EmitterExcitationRoute(0, "left", "emitter-0-route"),
-    )
+    evidence = IndividualEmitterEvidence.from_measurement_session(session)
     assert evidence.emitter_index == 0
     assert evidence.system_context_fingerprint == "system-v1"
     assert evidence.summation_context_fingerprint == context.fingerprint()
