@@ -1507,3 +1507,42 @@ def test_stereo_group_sweep_frf_equals_sum_of_individual_channel_frfs():
     residual = combined.transfer[common] - predicted
     relative_rms = np.sqrt(np.mean(np.abs(residual) ** 2)) / np.sqrt(np.mean(np.abs(predicted) ** 2))
     assert relative_rms < 2e-3
+
+
+def test_protocol_signal_owns_immutable_stereo_buffer():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3), sweep_channel="both")
+    with pytest.raises(ValueError):
+        protocol.stereo[protocol.sweep_start_sample, 0] = 0.0
+    with pytest.raises(ValueError):
+        protocol.stereo.setflags(write=True)
+
+
+def test_protocol_signal_copies_caller_buffer_before_freezing_it():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3), sweep_channel="both")
+    caller_buffer = protocol.stereo.copy()
+    copied = replace(protocol, stereo=caller_buffer)
+    caller_buffer[copied.sweep_start_sample, 0] = 0.0
+    assert copied.stereo[copied.sweep_start_sample, 0] != 0.0
+    with pytest.raises(ValueError):
+        copied.stereo.setflags(write=True)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("marker_2_sample", 1),
+    ("marker_post_gap_samples", 1),
+    ("sweep_length_samples", 1),
+    ("sweep_start_frequency_hz", 24_000.0),
+])
+def test_protocol_signal_rejects_inconsistent_timing_and_frequency_metadata(field, value):
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3), sweep_channel="both")
+    with pytest.raises(ValueError):
+        replace(protocol, **{field: value})
+
+
+def test_protocol_signal_rejects_different_reference_marker_waveforms():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    altered = protocol.stereo.copy()
+    second = protocol.marker_2_sample
+    altered[second + 10, 1] *= 0.5
+    with pytest.raises(ValueError, match="reference markers"):
+        replace(protocol, stereo=altered)
