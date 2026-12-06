@@ -20,13 +20,14 @@ class SessionLinearityValidation:
     """Auditable multi-level linearity gate bound to one acquisition context."""
 
     accepted: bool
+    status: str
     context_fingerprint: str
     reference_path_fingerprint: str
     low_level_dbfs: float
     high_level_dbfs: float
-    low_repeatability: RepeatabilityReport
-    high_repeatability: RepeatabilityReport
-    comparison: LinearityReport
+    low_repeatability: RepeatabilityReport | None
+    high_repeatability: RepeatabilityReport | None
+    comparison: LinearityReport | None
     threshold_basis: str
     threshold_basis_fingerprint: str
     max_magnitude_delta_db: float
@@ -311,38 +312,53 @@ class MeasurementSession:
             max_phase_std_max_deg=repeatability_max_phase_std_max_deg,
             min_phase_consistency_p05=repeatability_min_phase_consistency_p05,
         )
-        low_repeatability = assess_repeatability(low_level_responses, **repeatability_kwargs)
-        high_repeatability = assess_repeatability(high_level_responses, **repeatability_kwargs)
-        low_mean = SimpleNamespace(
-            frequencies_hz=low_repeatability.frequencies_hz,
-            transfer=low_repeatability.mean_transfer,
-            valid_bins=low_repeatability.valid_bins,
-            time_origin_samples=all_responses[0].time_origin_samples,
-        )
-        high_mean = SimpleNamespace(
-            frequencies_hz=high_repeatability.frequencies_hz,
-            transfer=high_repeatability.mean_transfer,
-            valid_bins=high_repeatability.valid_bins,
-            time_origin_samples=all_responses[0].time_origin_samples,
-        )
-        comparison = compare_level_responses(
-            low_mean, high_mean,
-            low_context_fingerprint=context_fingerprint,
-            high_context_fingerprint=context_fingerprint,
-            low_reference_fingerprint=reference_path_fingerprint,
-            high_reference_fingerprint=reference_path_fingerprint,
-            max_magnitude_delta_db=max_magnitude_delta_db,
-            max_phase_delta_deg=max_phase_delta_deg,
-            min_compared_bins=min_compared_bins,
-        )
         reasons = []
-        if not low_repeatability.accepted:
-            reasons.extend(f"low-level repeatability: {item}" for item in low_repeatability.reasons)
-        if not high_repeatability.accepted:
-            reasons.extend(f"high-level repeatability: {item}" for item in high_repeatability.reasons)
-        reasons.extend(comparison.reasons)
+        try:
+            low_repeatability = assess_repeatability(low_level_responses, **repeatability_kwargs)
+        except ValueError as exc:
+            low_repeatability = None
+            reasons.append(f"low-level repeatability inconclusive: {exc}")
+        try:
+            high_repeatability = assess_repeatability(high_level_responses, **repeatability_kwargs)
+        except ValueError as exc:
+            high_repeatability = None
+            reasons.append(f"high-level repeatability inconclusive: {exc}")
+        comparison = None
+        if low_repeatability is not None and high_repeatability is not None:
+            low_mean = SimpleNamespace(
+                frequencies_hz=low_repeatability.frequencies_hz,
+                transfer=low_repeatability.mean_transfer,
+                valid_bins=low_repeatability.valid_bins,
+                time_origin_samples=all_responses[0].time_origin_samples,
+            )
+            high_mean = SimpleNamespace(
+                frequencies_hz=high_repeatability.frequencies_hz,
+                transfer=high_repeatability.mean_transfer,
+                valid_bins=high_repeatability.valid_bins,
+                time_origin_samples=all_responses[0].time_origin_samples,
+            )
+            comparison = compare_level_responses(
+                low_mean, high_mean,
+                low_context_fingerprint=context_fingerprint,
+                high_context_fingerprint=context_fingerprint,
+                low_reference_fingerprint=reference_path_fingerprint,
+                high_reference_fingerprint=reference_path_fingerprint,
+                max_magnitude_delta_db=max_magnitude_delta_db,
+                max_phase_delta_deg=max_phase_delta_deg,
+                min_compared_bins=min_compared_bins,
+            )
+            if not low_repeatability.accepted:
+                reasons.extend(f"low-level repeatability: {item}" for item in low_repeatability.reasons)
+            if not high_repeatability.accepted:
+                reasons.extend(f"high-level repeatability: {item}" for item in high_repeatability.reasons)
+            reasons.extend(comparison.reasons)
+        status = (
+            "inconclusive" if comparison is None
+            else ("accepted" if not reasons else "rejected")
+        )
         validation = SessionLinearityValidation(
-            accepted=not reasons,
+            accepted=status == "accepted",
+            status=status,
             context_fingerprint=context_fingerprint,
             reference_path_fingerprint=reference_path_fingerprint,
             low_level_dbfs=float(low_level_dbfs),
