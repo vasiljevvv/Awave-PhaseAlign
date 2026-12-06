@@ -3,6 +3,8 @@ from types import SimpleNamespace
 import pytest
 
 from awave_phasealign.a10d_guided_plan import (
+    A10DAlignmentPhase,
+    build_a10d_alignment_sequence,
     build_dsp_adjustment_stage,
     build_front_alignment_followup_stages,
     build_group_routing_stage,
@@ -535,3 +537,37 @@ def test_dsp_plan_rejects_invalid_direct_reference_overlap_range():
     result.emitters[0].direct_reference_overlap_span_octaves = 2.0
     with pytest.raises(ValueError, match="direct overlap diagnostic"):
         build_dsp_adjustment_stage(result, _baseline())
+
+
+
+def test_a10d_alignment_sequence_is_pairwise_first_and_global_last():
+    phases = build_a10d_alignment_sequence()
+    assert [phase.phase_id for phase in phases] == [
+        "cdt-stereo-pair",
+        "front-midbass-stereo-pair",
+        "rear-midbass-stereo-pair",
+        "subwoofer-single-emitter",
+        "global-seven-emitter-refinement",
+    ]
+    assert [phase.emitter_indices for phase in phases] == [
+        (0, 1), (2, 3), (4, 5), (6,), tuple(range(7))
+    ]
+    assert all(phase.reference_emitter_index == 1 for phase in phases)
+    assert all(phase.provisional for phase in phases[:-1])
+    assert phases[-1].kind == "global_system"
+    assert not phases[-1].provisional
+
+
+@pytest.mark.parametrize(
+    ("kind", "indices", "provisional"),
+    [
+        ("stereo_pair", (0,), True),
+        ("single_emitter", (5,), True),
+        ("global_system", tuple(range(6)), False),
+        ("stereo_pair", (0, 1), False),
+        ("global_system", tuple(range(7)), True),
+    ],
+)
+def test_a10d_alignment_phase_rejects_inconsistent_scope(kind, indices, provisional):
+    with pytest.raises(ValueError):
+        A10DAlignmentPhase("invalid", "Invalid phase", kind, indices, provisional=provisional)

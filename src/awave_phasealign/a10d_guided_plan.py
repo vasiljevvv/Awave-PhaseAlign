@@ -7,6 +7,7 @@ must be performed and acknowledged by the user.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Iterable
 
 from .global_optimizer import (
@@ -408,6 +409,74 @@ def build_acoustic_crossover_metadata_stage(configurations) -> WorkflowStage:
         "record-acoustic-crossover-baseline",
         "Фиксация существующих акустических кроссоверов",
         tuple(actions),
+    )
+
+
+@dataclass(frozen=True)
+class A10DAlignmentPhase:
+    """One ordered alignment pass; pair results remain provisional until global pass."""
+
+    phase_id: str
+    title: str
+    kind: str
+    emitter_indices: tuple[int, ...]
+    reference_emitter_index: int = 1
+    provisional: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.phase_id, str) or not self.phase_id.strip():
+            raise ValueError("phase_id must be a non-empty string")
+        if not isinstance(self.title, str) or not self.title.strip():
+            raise ValueError("phase title must be a non-empty string")
+        if self.kind not in {"stereo_pair", "single_emitter", "global_system"}:
+            raise ValueError("unsupported alignment phase kind")
+        if not isinstance(self.emitter_indices, tuple) or not self.emitter_indices:
+            raise ValueError("emitter_indices must be a non-empty tuple")
+        if any(type(index) is not int or not 0 <= index < 7 for index in self.emitter_indices):
+            raise ValueError("emitter indices must be integers from 0 through 6")
+        if len(set(self.emitter_indices)) != len(self.emitter_indices):
+            raise ValueError("emitter indices must be unique")
+        if type(self.reference_emitter_index) is not int or self.reference_emitter_index != 1:
+            raise ValueError("the right CDT on output 2 is the fixed acoustic reference")
+        if not isinstance(self.provisional, bool):
+            raise TypeError("provisional must be boolean")
+        if self.kind == "stereo_pair" and len(self.emitter_indices) != 2:
+            raise ValueError("stereo-pair phases must contain exactly two emitters")
+        if self.kind == "single_emitter" and self.emitter_indices != (6,):
+            raise ValueError("the subwoofer is the only single-emitter phase")
+        if self.kind == "global_system" and self.emitter_indices != tuple(range(7)):
+            raise ValueError("the global phase must include all seven physical emitters")
+        if self.provisional == (self.kind == "global_system"):
+            raise ValueError("only the final global phase may produce non-provisional settings")
+
+
+def build_a10d_alignment_sequence() -> tuple[A10DAlignmentPhase, ...]:
+    """Return the approved pairwise-first sequence followed by global refinement.
+
+    This is workflow metadata, not an alignment solver. Pairwise outputs are
+    intermediate candidates; the final all-emitter pass may revise every one.
+    """
+    return (
+        A10DAlignmentPhase(
+            "cdt-stereo-pair", "Попарное сведение широкополосников CDT ES-02A",
+            "stereo_pair", (0, 1),
+        ),
+        A10DAlignmentPhase(
+            "front-midbass-stereo-pair", "Попарное сведение передних Best Balance R6",
+            "stereo_pair", (2, 3),
+        ),
+        A10DAlignmentPhase(
+            "rear-midbass-stereo-pair", "Попарное сведение тыловых Tonemix ICN-6MW",
+            "stereo_pair", (4, 5),
+        ),
+        A10DAlignmentPhase(
+            "subwoofer-single-emitter", "Настройка сабвуфера Recoil PW10D2 (выходы 7+8)",
+            "single_emitter", (6,),
+        ),
+        A10DAlignmentPhase(
+            "global-seven-emitter-refinement", "Финальное сведение всех семи излучателей",
+            "global_system", tuple(range(7)), provisional=False,
+        ),
     )
 
 
