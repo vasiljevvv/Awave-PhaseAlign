@@ -90,5 +90,6 @@ def test_session_logger_closes_file_even_if_final_flush_fails(tmp_path, monkeypa
     with pytest.raises(OSError, match="disk full"):
         logger.close()
     assert stream.closed
+    monkeypatch.undo()
     with pytest.raises(RuntimeError, match="closed"):
         logger.event("after_close")
