@@ -321,6 +321,10 @@ class MeasurementSession:
                 raise ValueError("selected level does not match the final calibration probe")
         self._workflow.level_calibration_finished(result.accepted)
         self._level_calibration = result
+        if self._session_logger is not None:
+            self._session_logger.event('level_calibration_finished', speaker_id=self.speaker_id,
+                                       accepted=result.accepted, selected_level_dbfs=result.selected_level_dbfs,
+                                       reasons=result.reasons, report_count=len(result.reports))
 
     def start_repeat_measurement(self) -> None:
         self.validate_guided_routing()
@@ -364,6 +368,10 @@ class MeasurementSession:
         self._workflow.quality_result(ready)
         if ready:
             self._workflow.analysis_finished(True)
+        if self._session_logger is not None:
+            self._session_logger.event('capture_analysis_committed', speaker_id=self.speaker_id,
+                                       accepted=ready, capture_count=len(self._series.responses),
+                                       state=self.state.value)
         return ready
 
     def record_capture_failure(self, reason: str) -> None:
