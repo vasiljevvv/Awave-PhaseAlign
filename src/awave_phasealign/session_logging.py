@@ -99,3 +99,29 @@ class SessionLogger:
         else:
             self.close(status="completed")
         return False
+
+
+def logged_operation(name: str):
+    """Decorator for public operations accepting a session_logger keyword."""
+    from functools import wraps
+
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("operation name must be non-empty")
+
+    def decorate(function):
+        @wraps(function)
+        def wrapped(*args, **kwargs):
+            logger = kwargs.get("session_logger")
+            if logger is not None:
+                logger.event("operation_started", operation=name)
+            try:
+                result = function(*args, **kwargs)
+            except BaseException as exc:
+                if logger is not None:
+                    logger.exception("operation_failed", exc, operation=name)
+                raise
+            if logger is not None:
+                logger.event("operation_completed", operation=name)
+            return result
+        return wrapped
+    return decorate
