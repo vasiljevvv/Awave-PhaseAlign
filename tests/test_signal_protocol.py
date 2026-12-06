@@ -1545,3 +1545,11 @@ def test_protocol_signal_rejects_different_reference_marker_waveforms():
     altered[second + 10, 1] *= 0.5
     with pytest.raises(ValueError, match="reference markers"):
         replace(protocol, stereo=altered)
+
+
+def test_protocol_signal_rejects_undeclared_audio_outside_marker_and_sweep_windows():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3), sweep_channel="both")
+    altered = protocol.stereo.copy()
+    altered[10, 0] = 0.001
+    with pytest.raises(ValueError, match="outside marker and sweep"):
+        replace(protocol, stereo=altered)
