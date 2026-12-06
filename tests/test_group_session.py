@@ -4,7 +4,9 @@ import pytest
 from awave_phasealign.group_session import (
     GroupCaptureEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
 )
-from awave_phasealign.session import SessionLinearityValidation
+from awave_phasealign.session import MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
+from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
+from awave_phasealign.workflow import MeasurementState
 from awave_phasealign.quality import assess_repeatability
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
@@ -150,3 +152,80 @@ def test_group_session_rejects_group_level_outside_any_emitter_linearity_range()
             sweep_channel="both",
             routing_fingerprint="cdt-confirmed",
         ))
+
+
+
+def test_individual_evidence_factory_requires_accepted_post_correction_session():
+    from awave_phasealign.quality import assess_repeatability
+
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    response = _frf(frequency, 0.8 + 0.1j)
+    session = MeasurementSession(
+        "CDT left post-correction",
+        context_fingerprint="emitter-0-post-dsp",
+        system_context_fingerprint="system-v1",
+        channel_group=(1,),
+        summation_context=context,
+        required_repeats=2,
+    )
+    session._series.add(response)
+    session._series.add(response)
+    session._workflow.state = MeasurementState.RECOMMENDATION
+    session._level_calibration = LevelCalibrationResult(
+        accepted=True, selected_level_dbfs=-36.0,
+        reports=(LevelProbeReport(
+            playback_level_dbfs=-36.0, captured_peak_dbfs=-18.0,
+            signal_rms_dbfs=-24.0, noise_rms_dbfs=-60.0,
+            snr_db=36.0, clipping_fraction=0.0, stable=True,
+        ),),
+        reasons=(), context_fingerprint="emitter-0-post-dsp",
+    )
+    session._linearity_validation = SessionLinearityValidation(
+        accepted=True, status="accepted",
+        context_fingerprint="emitter-0-post-dsp",
+        reference_path_fingerprint="right-cdt-v1",
+        low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        minimum_level_separation_db=6.0,
+        low_level_calibration=None, high_level_calibration=None,
+        low_level_captures=(), high_level_captures=(),
+        low_repeatability=None, high_repeatability=None, comparison=None,
+        threshold_basis="test-only", threshold_basis_fingerprint="test-basis",
+        max_magnitude_delta_db=0.5, max_phase_delta_deg=5.0, reasons=(),
+    )
+    report = assess_repeatability((response, response))
+    session._repeatability_result = SessionRepeatabilityResult(report, True, ())
+    evidence = IndividualEmitterEvidence.from_measurement_session(session)
+    assert evidence.emitter_index == 0
+    assert evidence.system_context_fingerprint == "system-v1"
+    assert evidence.summation_context_fingerprint == context.fingerprint()
+    assert evidence.repeatability_report.accepted
+
+
+def test_group_session_with_unstable_repeats_does_not_publish_sum_diagnostic():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    individual = {
+        0: _individual(0, frequency, 0.8 + 0j),
+        1: _individual(1, frequency, 0.6 + 0j),
+    }
+    session = GroupMeasurementSession(
+        "cdt_stereo", individual_evidence=individual,
+        individual_context=context, group_context=context,
+        routing_fingerprint="cdt-confirmed", routing_confirmed=True,
+        required_group_repeats=2,
+    )
+    for transfer in (1.4 + 0j, -1.4 + 0j):
+        session.add_capture(GroupCaptureEvidence(
+            response=_frf(frequency, transfer),
+            context_fingerprint="system-v1",
+            summation_context_fingerprint=context.fingerprint(),
+            reference_path_fingerprint="right-cdt-v1",
+            playback_level_dbfs=-36.0,
+            active_emitter_indices=(0, 1),
+            sweep_channel="both",
+            routing_fingerprint="cdt-confirmed",
+        ))
+    result = session.assess()
+    assert result.status == "group_repeatability_rejected_or_inconclusive"
+    assert result.diagnostic is None
