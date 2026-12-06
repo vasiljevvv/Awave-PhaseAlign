@@ -21,15 +21,15 @@ def test_rear_fill_guidance_is_a_separate_post_front_stage():
     actions = {action.key: action for action in stage.actions}
     for output in (5, 6):
         assert actions[f"dsp.output_{output}.enabled_during_front_alignment"].desired_value is False
-        assert actions[f"dsp.output_{output}.rear_fill_attenuation_db"].desired_value == -15.0
+        assert actions[f"rear_fill.output_{output}.target_relative_spl_db"].desired_value == -15.0
         assert actions[f"dsp.output_{output}.rear_fill_bandwidth_policy"].desired_value == (
             "reduced_high_frequency_content_no_fixed_cutoff"
         )
-        assert actions[f"dsp.output_{output}.rear_fill_delay_policy"].desired_value == (
+        assert actions[f"rear_fill.output_{output}.delay_assessment"].desired_value == (
             "measurement_and_listening_required"
         )
     assert actions["optimizer.rear_emitters.front_stage_weight"].desired_value == 0.0
-    assert "15 мс" in actions["dsp.output_5.rear_fill_delay_policy"].instruction
+    assert "15 мс" in actions["rear_fill.output_5.delay_assessment"].instruction
     assert "не задаётся заранее" in actions["dsp.output_5.rear_fill_delay_policy"].instruction
 
 
