@@ -166,7 +166,13 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
         if tuple(getattr(result, "channel_group", ())) != expected_channels:
             raise ValueError("optimizer emitter order/channel groups do not match A10D physical outputs")
         if index == A10D_REFERENCE_EMITTER_INDEX:
+            if not getattr(result, "is_reference", False):
+                raise ValueError("output 2 must remain the fixed right-CDT reference")
             continue
+        if not getattr(result, "optimized", False):
+            raise ValueError(
+                f"optimizer did not produce a valid alignment candidate for emitter {index}"
+            )
         delay = getattr(result, "delay_ms", None)
         phase = getattr(result, "phase_rotation_deg", None)
         inverted = getattr(result, "polarity_inverted", None)
@@ -206,6 +212,14 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
             ))
     if seen_channels != {1, 3, 4, 5, 6, 7, 8}:
         raise ValueError("optimizer result does not cover every non-reference A10D output")
+    if not getattr(recommendations, "phase_model_verified", False):
+        actions.insert(0, WorkflowAction(
+            "dsp-phase-model-warning",
+            "dsp.phase_model_acknowledgement",
+            "warning",
+            "ВНИМАНИЕ: модель Phase Rotation пока не подтверждена измерениями на реальном Awave A10D. Внесите значения вручную только как проверяемую рекомендацию; после настройки обязательны повторные измерения",
+            "provisional_model_acknowledged",
+        ))
     return WorkflowStage(
         "apply-alignment-recommendations",
         "Внесение рекомендаций фазового и временного согласования",
