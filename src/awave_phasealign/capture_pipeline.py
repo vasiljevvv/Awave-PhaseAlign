@@ -19,6 +19,7 @@ from .group_session import GroupCaptureEvidence, GroupLevelCalibrationEvidence, 
 from .signal_protocol import ProtocolSignal, CaptureAnalysis, analyze_capture
 from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
 from .workflow import MeasurementState
+from .session_logging import logged_operation
 
 
 class CapturePipelineError(RuntimeError):
@@ -42,6 +43,7 @@ class CapturePipelineResult:
     linearity_evidence: LinearityCaptureEvidence
 
 
+@logged_operation('individual_audio_capture')
 def execute_protocol_capture(
     backend: AudioBackend,
     *,
@@ -58,6 +60,7 @@ def execute_protocol_capture(
     capture_tail_s: float = 0.150,
     cancel_event: threading.Event | None = None,
     commit_to_session: bool = True,
+    session_logger=None,
 ) -> CapturePipelineResult:
     """Capture one exact protocol playback and commit it to an active session.
 
@@ -319,6 +322,7 @@ def execute_protocol_capture(
                 pass
 
 
+@logged_operation('group_audio_capture')
 def execute_group_protocol_capture(
     backend: AudioBackend,
     *,
@@ -335,6 +339,7 @@ def execute_group_protocol_capture(
     total_timeout_s: float | None = None,
     capture_tail_s: float = 0.150,
     cancel_event: threading.Event | None = None,
+    session_logger=None,
 ) -> CapturePipelineResult:
     """Acquire one group sweep and commit its evidence to a GroupMeasurementSession.
 
