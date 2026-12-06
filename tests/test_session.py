@@ -426,3 +426,89 @@ def test_context_bound_retry_requires_new_full_context():
         system_context_fingerprint="system-v1",
         summation_context=_summation_context(frequencies),
     )
+
+
+
+def test_multi_level_linearity_requires_repeatability_at_both_levels_and_accepts_linear_chain():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        summation_context=_summation_context(frequencies),
+    )
+    low = (_frf(), _frf())
+    high = (_frf(), _frf())
+    result = session.assess_linearity(
+        low, high,
+        low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        context_fingerprint="setup-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        threshold_basis="Synthetic unit-test limits only; production limits require measured uncertainty budget",
+        threshold_basis_fingerprint="test-basis-v1",
+        max_magnitude_delta_db=0.5, max_phase_delta_deg=5.0,
+        repeatability_min_relative_magnitude_db=-40.0,
+        repeatability_max_magnitude_std_p95_db=1.0,
+        repeatability_max_phase_std_p95_deg=15.0,
+        repeatability_max_phase_std_max_deg=45.0,
+        repeatability_min_phase_consistency_p05=0.95,
+        min_compared_bins=12,
+    )
+    assert result.accepted
+    assert result.low_repeatability.accepted
+    assert result.high_repeatability.accepted
+    assert result.comparison.accepted
+    assert session.linearity_validation is result
+
+
+def test_multi_level_linearity_rejects_level_dependent_compression():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        summation_context=_summation_context(frequencies),
+    )
+    low = (_frf(), _frf())
+    compressed = _frf()
+    compressed.transfer[:] *= 10 ** (-1.0 / 20.0)
+    high = (compressed, _frf())
+    result = session.assess_linearity(
+        low, high,
+        low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        context_fingerprint="setup-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        threshold_basis="Synthetic unit-test limits only",
+        threshold_basis_fingerprint="test-basis-v1",
+        max_magnitude_delta_db=0.5, max_phase_delta_deg=5.0,
+        repeatability_min_relative_magnitude_db=-40.0,
+        repeatability_max_magnitude_std_p95_db=1.0,
+        repeatability_max_phase_std_p95_deg=15.0,
+        repeatability_max_phase_std_max_deg=45.0,
+        repeatability_min_phase_consistency_p05=0.95,
+        min_compared_bins=12,
+    )
+    assert not result.accepted
+    assert any("level-dependent response" in reason for reason in result.reasons)
+
+
+def test_multi_level_linearity_requires_two_repeats_per_level_and_matching_context():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    session = MeasurementSession(
+        "front_left", context_fingerprint="setup-v1",
+        summation_context=_summation_context(frequencies),
+    )
+    kwargs = dict(
+        low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        context_fingerprint="setup-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        threshold_basis="Synthetic unit-test limits only",
+        threshold_basis_fingerprint="test-basis-v1",
+        max_magnitude_delta_db=0.5, max_phase_delta_deg=5.0,
+        repeatability_min_relative_magnitude_db=-40.0,
+        repeatability_max_magnitude_std_p95_db=1.0,
+        repeatability_max_phase_std_p95_deg=15.0,
+        repeatability_max_phase_std_max_deg=45.0,
+        repeatability_min_phase_consistency_p05=0.95,
+    )
+    with pytest.raises(ValueError, match="at least two independent repeats"):
+        session.assess_linearity((_frf(),), (_frf(), _frf()), **kwargs)
+    with pytest.raises(ValueError, match="context does not match"):
+        session.assess_linearity((_frf(), _frf()), (_frf(), _frf()),
+                                 **{**kwargs, "context_fingerprint": "changed"})
