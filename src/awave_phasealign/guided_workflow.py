@@ -242,6 +242,42 @@ class GuidedWorkflow:
                                        next_stage_id=None if self.is_complete else self.current_stage.stage_id,
                                        is_complete=self.is_complete)
 
+    def append_stages(self, stages: tuple[WorkflowStage, ...]) -> None:
+        """Append newly generated stages after the current workflow is complete.
+
+        This supports genuinely deferred work such as rear-fill instructions:
+        they are created only after accepted front measurements and optimizer
+        results exist. Existing stage history and confirmed snapshot remain
+        intact. Appending during an unfinished stage is rejected.
+        """
+        if not self.is_complete:
+            raise RuntimeError("new workflow stages can only be appended after completion")
+        if not isinstance(stages, tuple) or not stages:
+            raise ValueError("appended stages must be a non-empty tuple")
+        if any(not isinstance(stage, WorkflowStage) for stage in stages):
+            raise TypeError("appended stages must contain WorkflowStage instances")
+        existing_stage_ids = {stage.stage_id for stage in self._stages}
+        new_stage_ids = [stage.stage_id for stage in stages]
+        if len(new_stage_ids) != len(set(new_stage_ids)) or existing_stage_ids.intersection(new_stage_ids):
+            raise ValueError("appended workflow stage IDs must be globally unique")
+        existing_action_ids = {
+            action.action_id for stage in self._stages for action in stage.actions
+        }
+        new_action_ids = [
+            action.action_id for stage in stages for action in stage.actions
+        ]
+        if (len(new_action_ids) != len(set(new_action_ids))
+                or existing_action_ids.intersection(new_action_ids)):
+            raise ValueError("appended workflow action IDs must be globally unique")
+        self._stages = self._stages + stages
+        if self._session_logger is not None:
+            self._session_logger.event(
+                "guided_workflow_stages_appended",
+                stage_ids=new_stage_ids,
+                stage_count=len(stages),
+                stage_index=self._stage_index,
+            )
+
     def require_stage_confirmation(self, stage_id: str) -> None:
         """Gate an operation on a previously user-confirmed stage."""
         if not isinstance(stage_id, str) or not stage_id.strip():
