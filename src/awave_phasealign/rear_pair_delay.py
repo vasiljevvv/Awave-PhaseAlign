@@ -72,18 +72,17 @@ def optimize_rear_pair_delay(
     pair_h = h[list(pair)]
     pair_masks = masks[list(pair)]
     if phase_repeatability is None:
-        repeatability = np.ones(h.shape, dtype=np.float64)
+        pair_repeatability = np.ones(pair_h.shape, dtype=np.float64)
     else:
         raw = np.asarray(phase_repeatability)
         if raw.shape != h.shape or raw.dtype.kind not in "iuf":
             raise ValueError("phase_repeatability must be a real numeric array matching responses")
-        selected = np.asarray(raw[pair_masks], dtype=np.float64)
+        pair_repeatability = np.asarray(raw[list(pair)], dtype=np.float64)
+        selected = pair_repeatability[pair_masks]
         if not np.all(np.isfinite(selected)) or np.any(selected < 0) or np.any(selected > 1):
             raise ValueError("active phase_repeatability values must be finite and in [0, 1]")
-        repeatability = np.zeros(h.shape, dtype=np.float64)
-        repeatability[pair_masks] = selected
     magnitudes = np.abs(pair_h)
-    usable = np.all(pair_masks & (magnitudes > 0) & (repeatability[list(pair)] > 0), axis=0)
+    usable = np.all(pair_masks & (magnitudes > 0) & (pair_repeatability > 0), axis=0)
     if np.count_nonzero(usable) < 3:
         raise ValueError("rear Tonemix L/R must have at least three common repeatable overlap bins")
     weights = _log_frequency_quadrature_weights(f, usable)
@@ -91,7 +90,7 @@ def optimize_rear_pair_delay(
         raise ValueError("rear-pair overlap must span a contiguous frequency interval")
     selected_h = pair_h[:, usable]
     selected_mag = np.abs(selected_h)
-    reliability = np.min(repeatability[list(pair)][:, usable], axis=0)
+    reliability = np.min(pair_repeatability[:, usable], axis=0)
     selected_weights = weights[usable] * reliability
     denominator = float(np.sum(selected_weights * np.square(np.sum(selected_mag, axis=0))))
     if not math.isfinite(denominator) or denominator <= 0:
