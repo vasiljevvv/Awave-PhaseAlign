@@ -27,6 +27,7 @@ class SessionLogger:
         self.session_id = session_id
         self._lock = threading.RLock()
         self._closed = False
+        self._sequence = 0
         self._stream = path.open("x", encoding="utf-8", newline="\n")
         self.event("session_started", app="Awave PhaseAlign",
                    python=platform.python_version(), platform=platform.platform())
@@ -64,17 +65,19 @@ class SessionLogger:
         """Append one structured event and flush it immediately to disk."""
         if not isinstance(event, str) or not event.strip():
             raise ValueError("event name must be a non-empty string")
-        record = {
-            "schema_version": LOG_SCHEMA_VERSION,
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-            "session_id": self.session_id,
-            "event": event,
-            "details": self._safe(details),
-        }
-        encoded = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         with self._lock:
             if self._closed:
                 raise RuntimeError("session logger is closed")
+            self._sequence += 1
+            record = {
+                "schema_version": LOG_SCHEMA_VERSION,
+                "sequence": self._sequence,
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                "session_id": self.session_id,
+                "event": event,
+                "details": self._safe(details),
+            }
+            encoded = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             self._stream.write(encoded + "\n")
             self._stream.flush()
             os.fsync(self._stream.fileno())
