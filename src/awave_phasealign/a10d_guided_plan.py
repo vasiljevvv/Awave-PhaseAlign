@@ -153,11 +153,12 @@ def build_group_routing_stage(group_name: str) -> WorkflowStage:
 
 
 def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> WorkflowStage:
-    """Create only the DSP edits that differ from a complete, confirmed baseline.
+    """Compose measured alignment corrections with the confirmed absolute DSP baseline.
 
-    The baseline is user-entered and user-confirmed; it is not read back from
-    the physical DSP. Unknown or partial state blocks recommendations rather
-    than assuming zero delay, normal polarity or zero Phase Rotation.
+    FRFs already contain the current DSP settings. Optimizer delays and phase
+    controls are therefore corrections, not absolute settings. The returned
+    workflow actions are absolute target values after composing each correction
+    with the confirmed user-entered baseline.
     """
     if not isinstance(current_state, A10DDSPState):
         raise TypeError("current_state must be an A10DDSPState")
@@ -178,7 +179,7 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
             or not isinstance(common_offset, (int, float))
             or not math.isfinite(common_offset)
             or not 0.0 <= common_offset <= 15.0):
-        raise ValueError("common delay offset must be finite and within the A10D 0..15 ms range")
+        raise ValueError("common delay correction must be finite and within 0..15 ms")
 
     def add_if_changed(channel: int, field: str, desired, previous, instruction: str) -> None:
         if isinstance(desired, (int, float)) and not isinstance(desired, bool):
@@ -202,16 +203,19 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
         if index == A10D_REFERENCE_EMITTER_INDEX:
             if not getattr(result, "is_reference", False):
                 raise ValueError("output 2 must remain the fixed right-CDT reference")
-            reference_delay = getattr(result, "delay_ms", None)
-            if (isinstance(reference_delay, bool)
-                    or not isinstance(reference_delay, (int, float))
-                    or not math.isfinite(reference_delay)
-                    or not 0.0 <= reference_delay <= 15.0
-                    or not math.isclose(reference_delay, common_offset, rel_tol=0.0, abs_tol=1e-9)):
-                raise ValueError("right-CDT reference delay must equal the optimizer common delay offset")
+            correction = getattr(result, "delay_ms", None)
+            if (isinstance(correction, bool)
+                    or not isinstance(correction, (int, float))
+                    or not math.isfinite(correction)
+                    or not 0.0 <= correction <= 15.0
+                    or not math.isclose(correction, common_offset, rel_tol=0.0, abs_tol=1e-9)):
+                raise ValueError("right-CDT reference delay correction must equal the optimizer common offset")
+            target_delay = baseline.delay_ms + float(common_offset)
+            if target_delay > 15.0 + 1e-9:
+                raise ValueError("common delay correction would exceed the A10D 15 ms reference limit")
             add_if_changed(
-                2, "delay_ms", float(common_offset), baseline.delay_ms,
-                f"Вручную установите на выходе 2 (правый CDT, акустический референс) общую базовую задержку {common_offset:.3f} мс. Это общий сдвиг всей системы; полярность и Phase Rotation референса не меняйте.",
+                2, "delay_ms", min(15.0, target_delay), baseline.delay_ms,
+                f"Вручную увеличьте исходную задержку выхода 2 (правый CDT, акустический референс) на общий сдвиг {common_offset:.3f} мс; итоговая задержка {target_delay:.3f} мс. Полярность и Phase Rotation референса не меняйте.",
             )
             continue
         if index in excluded_rear:
@@ -224,32 +228,53 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
             raise ValueError(
                 f"optimizer did not produce a valid alignment candidate for emitter {index}"
             )
-        delay = getattr(result, "delay_ms", None)
-        phase = getattr(result, "phase_rotation_deg", None)
-        inverted = getattr(result, "polarity_inverted", None)
-        if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not math.isfinite(delay) or not 0 <= delay <= 15:
-            raise ValueError(f"invalid A10D delay recommendation for emitter {index}: expected 0..15 ms")
-        if type(phase) is not int or not 0 <= phase <= 360 or phase % 6:
-            raise ValueError(f"invalid A10D Phase Rotation recommendation for emitter {index}: expected 0..360 in 6-degree steps")
-        if not isinstance(inverted, bool):
-            raise ValueError(f"invalid polarity recommendation for emitter {index}")
-        polarity = 180 if inverted else 0
+        delay_correction = getattr(result, "delay_ms", None)
+        phase_correction = getattr(result, "phase_rotation_deg", None)
+        polarity_correction = getattr(result, "polarity_inverted", None)
+        if (isinstance(delay_correction, bool)
+                or not isinstance(delay_correction, (int, float))
+                or not math.isfinite(delay_correction)
+                or not 0.0 <= delay_correction <= 15.0):
+            raise ValueError(f"invalid A10D delay correction for emitter {index}: expected 0..15 ms")
+        if (type(phase_correction) is not int
+                or not 0 <= phase_correction <= 360
+                or phase_correction % 6):
+            raise ValueError(f"invalid A10D Phase Rotation correction for emitter {index}: expected 0..360 in 6-degree steps")
+        if not isinstance(polarity_correction, bool):
+            raise ValueError(f"invalid polarity correction for emitter {index}")
+
+        target_delay = baseline.delay_ms + float(delay_correction)
+        if target_delay > 15.0 + 1e-9:
+            raise ValueError(
+                f"composed delay for emitter {index} exceeds the A10D 15 ms limit "
+                f"({baseline.delay_ms:.3f} + {delay_correction:.3f} ms)"
+            )
+        baseline_net_phase = (
+            baseline.phase_rotation_deg + baseline.polarity_deg
+        ) % 360
+        correction_net_phase = (
+            phase_correction + (180 if polarity_correction else 0)
+        ) % 360
+        target_net_phase = (baseline_net_phase + correction_net_phase) % 360
+        target_polarity = 180 if target_net_phase >= 180 else 0
+        target_rotation = int(target_net_phase - target_polarity)
         for channel in expected_channels:
             if channel in seen_channels:
                 raise ValueError("optimizer result contains duplicate DSP output channels")
             seen_channels.add(channel)
             add_if_changed(
-                channel, "delay_ms", float(delay), baseline.delay_ms,
-                f"Вручную установите задержку выхода {channel}: {float(delay):.3f} мс. Кроссоверы и PEQ на этом этапе не меняйте",
+                channel, "delay_ms", min(15.0, target_delay), baseline.delay_ms,
+                f"Вручную установите итоговую задержку выхода {channel}: {target_delay:.3f} мс (исходные {baseline.delay_ms:.3f} + поправка {float(delay_correction):.3f} мс). Кроссоверы и PEQ не меняйте.",
             )
-            add_if_changed(
-                channel, "polarity_deg", polarity, baseline.polarity_deg,
-                f"Вручную установите отдельный переключатель полярности выхода {channel}: {polarity}°. Кроссоверы и PEQ на этом этапе не меняйте",
-            )
-            add_if_changed(
-                channel, "phase_rotation_deg", phase, baseline.phase_rotation_deg,
-                f"Вручную установите отдельный Phase Rotation выхода {channel}: {phase}° (шаг 6°). Кроссоверы и PEQ на этом этапе не меняйте",
-            )
+            if target_net_phase != baseline_net_phase:
+                add_if_changed(
+                    channel, "polarity_deg", target_polarity, baseline.polarity_deg,
+                    f"Вручную установите итоговую полярность выхода {channel}: {target_polarity}°. Значение рассчитано с учётом исходной полярности и Phase Rotation.",
+                )
+                add_if_changed(
+                    channel, "phase_rotation_deg", target_rotation, baseline.phase_rotation_deg,
+                    f"Вручную установите итоговый Phase Rotation выхода {channel}: {target_rotation}° (шаг 6°). Значение рассчитано с учётом исходной настройки и поправки оптимизатора.",
+                )
     expected_channels = {1, 3, 4, 7, 8} if alignment_scope == "front_stage" else {1, 3, 4, 5, 6, 7, 8}
     if seen_channels != expected_channels:
         raise ValueError("optimizer result does not cover the expected A10D outputs for its alignment scope")
