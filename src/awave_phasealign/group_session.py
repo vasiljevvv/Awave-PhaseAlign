@@ -117,6 +117,8 @@ class IndividualEmitterEvidence:
             raise TypeError("session must be a MeasurementSession")
         if session.state is not MeasurementState.RECOMMENDATION:
             raise ValueError("individual verification session must reach RECOMMENDATION")
+        if not session.routing_confirmed:
+            raise ValueError("individual verification routing must have explicit user confirmation")
         if session.channel_group not in A10D_EMITTER_CHANNEL_GROUPS:
             raise ValueError("session must identify one physical A10D emitter channel group")
         context = session.summation_context
