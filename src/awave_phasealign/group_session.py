@@ -229,6 +229,12 @@ class GroupLevelCalibrationEvidence:
                          if isinstance(route, EmitterExcitationRoute)) != self.active_emitter_indices
                 or len(self.emitter_routes) != len(self.active_emitter_indices)):
             raise ValueError("group calibration requires one ordered excitation route per active emitter")
+        expected_inputs = (
+            {"left", "right"} if self.sweep_channel == "both"
+            else {self.sweep_channel}
+        )
+        if any(route.input_channel not in expected_inputs for route in self.emitter_routes):
+            raise ValueError("emitter excitation route input does not match the group sweep channel")
 
 
 @dataclass(frozen=True)
