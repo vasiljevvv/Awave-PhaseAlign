@@ -182,6 +182,12 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
         and hasattr(item, "overlap_bin_count")
         for item in emitters
     ):
+        has_direct_overlap = all(
+            hasattr(item, "direct_reference_overlap_low_hz")
+            and hasattr(item, "direct_reference_overlap_high_hz")
+            and hasattr(item, "direct_reference_overlap_span_octaves")
+            for item in emitters
+        )
         diagnostic_lines = []
         for index, item in enumerate(emitters):
             strength = getattr(item, "reference_overlap_strength")
@@ -192,9 +198,24 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
                     or not 0.0 <= strength <= 1.0
                     or type(count) is not int or count < 0):
                 raise ValueError(f"invalid overlap diagnostic for emitter {index}")
-            diagnostic_lines.append(
-                f"{_EMITTER_NAMES[index]}: strength={strength:.6g}, bins={count}"
-            )
+            line = f"{_EMITTER_NAMES[index]}: strength={strength:.6g}, bins={count}"
+            if has_direct_overlap:
+                low = getattr(item, "direct_reference_overlap_low_hz")
+                high = getattr(item, "direct_reference_overlap_high_hz")
+                span = getattr(item, "direct_reference_overlap_span_octaves")
+                if low is None and high is None and span is None:
+                    line += ", прямого overlap с правым CDT нет"
+                elif any(value is None for value in (low, high, span)):
+                    raise ValueError(f"invalid direct overlap diagnostic for emitter {index}")
+                elif any(
+                    isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                    for value in (low, high, span)
+                ) or low <= 0 or high <= low or span < 0:
+                    raise ValueError(f"invalid direct overlap diagnostic for emitter {index}")
+                else:
+                    line += f", direct_ref={low:.1f}–{high:.1f} Hz ({span:.2f} oct)"
+            diagnostic_lines.append(line)
         actions.append(WorkflowAction(
             "dsp-reference-overlap-diagnostic",
             "dsp.reference_overlap_diagnostic_acknowledgement",

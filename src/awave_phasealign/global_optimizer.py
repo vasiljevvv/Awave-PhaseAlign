@@ -121,8 +121,9 @@ def optimize_system_alignment(
     2*integral(|Ha||Hb| d(log2 f)) / integral((|Ha|^2+|Hb|^2) d(log2 f))
     over contiguous common valid bands. This bounded diagnostic exposes weak-tail-only
     connections without imposing an arbitrary frequency cutoff or claiming a
-    calibrated confidence probability. Connectivity still requires at least
-    three common usable bins per graph edge.
+    calibrated confidence probability. Each graph edge requires at least
+    three common bins with positive integrated bandwidth in contiguous valid
+    runs.
 
     The objective is measured-magnitude-weighted phase-summation efficiency over
     bins where at least two measured emitters overlap, integrated per octave
@@ -130,10 +131,10 @@ def optimize_system_alignment(
     explicitly supplied it also weights reliability; no coherence is fabricated:
         |sum(H_i)|^2 / (sum(|H_i|))^2
     It does not optimize tonal balance, EQ, crossover shape, or loudness.
-    Phase Rotation is provisionally modeled as a constant phase offset across frequency. The
-    coordinate-descent search returns a local candidate, not a proven global
-    optimum. If coherence is omitted, all accepted bins receive uniform
-    coherence weighting.
+    Phase Rotation is provisionally modeled as a constant phase offset across
+    frequency. Coordinate descent runs in forward and reverse emitter order
+    and returns the better local candidate, not a proven global optimum. If
+    coherence is omitted, all accepted bins receive uniform coherence weighting.
     """
     f = np.asarray(frequency_hz, dtype=np.float64)
     h_input = np.asarray(responses, dtype=np.complex128)

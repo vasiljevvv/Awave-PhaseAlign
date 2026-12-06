@@ -495,6 +495,9 @@ def test_dsp_plan_surfaces_continuous_reference_overlap_without_inventing_cutoff
     for index, item in enumerate(result.emitters):
         item.reference_overlap_strength = (2e-5 if index == 0 else 0.8)
         item.overlap_bin_count = 80
+        item.direct_reference_overlap_low_hz = 100.0 if index == 0 else None
+        item.direct_reference_overlap_high_hz = 400.0 if index == 0 else None
+        item.direct_reference_overlap_span_octaves = 2.0 if index == 0 else None
     stage = build_dsp_adjustment_stage(result, _baseline())
     diagnostic = next(
         action for action in stage.actions
@@ -502,6 +505,8 @@ def test_dsp_plan_surfaces_continuous_reference_overlap_without_inventing_cutoff
     )
     assert diagnostic.category == "diagnostic"
     assert "strength=2e-05" in diagnostic.instruction
+    assert "direct_ref=100.0–400.0 Hz (2.00 oct)" in diagnostic.instruction
+    assert "прямого overlap с правым CDT нет" in diagnostic.instruction
     assert "не является вероятностью достоверности" in diagnostic.instruction
     assert "не имеет универсального порога допуска" in diagnostic.instruction
     assert diagnostic.desired_value == "overlap_diagnostics_reviewed"
@@ -514,4 +519,19 @@ def test_dsp_plan_rejects_invalid_reference_overlap_diagnostic():
         item.overlap_bin_count = 80
     result.emitters[0].reference_overlap_strength = float("nan")
     with pytest.raises(ValueError, match="overlap diagnostic"):
+        build_dsp_adjustment_stage(result, _baseline())
+
+
+def test_dsp_plan_rejects_invalid_direct_reference_overlap_range():
+    result = _recommendations()
+    for item in result.emitters:
+        item.reference_overlap_strength = 0.5
+        item.overlap_bin_count = 80
+        item.direct_reference_overlap_low_hz = None
+        item.direct_reference_overlap_high_hz = None
+        item.direct_reference_overlap_span_octaves = None
+    result.emitters[0].direct_reference_overlap_low_hz = 400.0
+    result.emitters[0].direct_reference_overlap_high_hz = 100.0
+    result.emitters[0].direct_reference_overlap_span_octaves = 2.0
+    with pytest.raises(ValueError, match="direct overlap diagnostic"):
         build_dsp_adjustment_stage(result, _baseline())
