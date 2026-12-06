@@ -145,6 +145,9 @@ def derive_acoustic_delay_targets_from_sessions(
         responses = tuple(getattr(session, "responses", ()))
         if len(arrivals) < 3 or len(arrivals) != len(responses):
             raise ValueError("each emitter requires at least three accepted captures with matching arrival data")
+        repeatability = getattr(session, "repeatability_result", None)
+        if repeatability is None or getattr(repeatability, "accepted", False) is not True:
+            raise ValueError(f"emitter session {index} has not passed the measured FRF repeatability gate")
         if any(value is None or isinstance(value, bool)
                or not isinstance(value, (int, float)) or not math.isfinite(value)
                for value in arrivals):
@@ -171,12 +174,12 @@ def derive_acoustic_delay_targets(
 ) -> PhysicalDelaySolution:
     """Derive A10D delays from repeated microphone arrival measurements.
 
-    Input shape is (7 emitters, N repeated captures), N >= 3. Every value is
-    the deconvolved acoustic peak latency relative to the same playback sweep
-    origin; current DSP delay is included. Per-emitter medians reject isolated
-    outliers. The conservative relative uncertainty is the sum of each
-    emitter's maximum deviation from its median and the reference's deviation.
-    No geometric distance or sound-speed assumption is used.
+    Input shape is (7 emitters, N repeated captures), N >= 3. Each value is
+    the first sustained impulse-response arrival relative to the same right-CDT
+    acoustic marker; current DSP delay is included. Per-emitter medians reject
+    isolated outliers. The conservative relative uncertainty is the sum of
+    each emitter's maximum deviation from its median and the reference's
+    deviation. No geometric distance or sound-speed assumption is used.
     """
     samples = np.asarray(repeated_arrival_times_ms, dtype=np.float64)
     current = np.asarray(current_delay_ms, dtype=np.float64)
