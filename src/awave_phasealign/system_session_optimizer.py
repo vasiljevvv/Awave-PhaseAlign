@@ -140,17 +140,33 @@ def optimize_measured_system(
         )
 
     first_grid = np.asarray(sessions[0].responses[0].frequencies_hz, dtype=np.float64)
-    if first_grid.ndim != 1 or len(first_grid) < 3:
-        raise ValueError("measurement sessions must share a frequency grid with at least three bins")
+    if (first_grid.ndim != 1 or len(first_grid) < 3
+            or not np.all(np.isfinite(first_grid))
+            or np.any(first_grid <= 0.0)
+            or np.any(np.diff(first_grid) <= 0.0)):
+        raise ValueError(
+            "measurement frequency grid must contain at least three finite, positive, strictly increasing bins"
+        )
     if frequency_grid_fingerprint(first_grid) != first_context.frequency_grid_fingerprint:
         raise ValueError("session frequency grid does not match shared summation context")
     for index, session in enumerate(sessions):
         for repeat_index, response in enumerate(session.responses):
             grid = np.asarray(response.frequencies_hz, dtype=np.float64)
             if (grid.shape != first_grid.shape
+                    or not np.all(np.isfinite(grid))
                     or not np.allclose(grid, first_grid, rtol=0.0, atol=1e-9)):
                 raise ValueError(
                     f"session {index} repeat {repeat_index} uses an incompatible frequency grid"
+                )
+            transfer = np.asarray(response.transfer)
+            valid_bins = np.asarray(response.valid_bins)
+            if transfer.shape != first_grid.shape:
+                raise ValueError(
+                    f"session {index} repeat {repeat_index} has an invalid transfer array shape"
+                )
+            if valid_bins.shape != first_grid.shape or valid_bins.dtype != np.dtype(bool):
+                raise ValueError(
+                    f"session {index} repeat {repeat_index} has an invalid valid_bins array"
                 )
 
     responses = np.zeros((7, len(first_grid)), dtype=np.complex128)

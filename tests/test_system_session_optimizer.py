@@ -216,6 +216,56 @@ def test_system_optimizer_rejects_session_before_repeatability_gate():
         )
 
 
+def test_system_optimizer_rejects_nonfinite_or_nonmonotonic_frequency_grid_at_boundary():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    invalid_grid = frequencies.copy()
+    invalid_grid[10] = np.nan
+    sessions[0]._series.responses[0] = replace(
+        sessions[0].responses[0], frequencies_hz=invalid_grid,
+    )
+    with pytest.raises(ValueError, match="finite, positive, strictly increasing"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
+def test_system_optimizer_rejects_nonincreasing_frequency_grid_at_boundary():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    invalid_grid = frequencies.copy()
+    invalid_grid[10] = invalid_grid[9]
+    sessions[0]._series.responses[0] = replace(
+        sessions[0].responses[0], frequencies_hz=invalid_grid,
+    )
+    with pytest.raises(ValueError, match="finite, positive, strictly increasing"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
+def test_system_optimizer_rejects_malformed_transfer_and_validity_arrays():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    original = sessions[0].responses[0]
+    sessions[0]._series.responses[0] = replace(
+        original, transfer=np.ones(len(frequencies) - 1, dtype=np.complex128),
+    )
+    with pytest.raises(ValueError, match="invalid transfer array shape"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+    sessions = _seven_sessions(frequencies)
+    original = sessions[0].responses[0]
+    sessions[0]._series.responses[0] = replace(
+        original, valid_bins=np.ones(len(frequencies) - 1, dtype=bool),
+    )
+    with pytest.raises(ValueError, match="invalid valid_bins array"):
+        optimize_measured_system(
+            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        )
+
+
 def test_system_optimizer_rejects_frequency_grid_mismatch_across_emitters():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
