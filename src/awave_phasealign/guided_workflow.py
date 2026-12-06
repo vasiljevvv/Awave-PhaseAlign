@@ -267,6 +267,10 @@ class GuidedWorkflow:
             changed = raw.get("changed_keys")
             if stage_id not in stage_by_id or not isinstance(acknowledged, list) or not isinstance(changed, list):
                 raise ValueError("saved journal entry is invalid")
+            if (any(not isinstance(item, str) for item in acknowledged + changed)
+                    or len(acknowledged) != len(set(acknowledged))
+                    or len(changed) != len(set(changed))):
+                raise ValueError("saved journal action IDs and keys must be unique strings")
             stage = stage_by_id[stage_id]
             valid_ids = {action.action_id for action in stage.actions}
             valid_keys = {action.key for action in stage.actions}
