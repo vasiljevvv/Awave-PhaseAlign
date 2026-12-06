@@ -67,6 +67,7 @@ def execute_protocol_capture(
     """
     if session.state is not MeasurementState.PLAYBACK_CAPTURE:
         raise RuntimeError("measurement session must be in PLAYBACK_CAPTURE")
+    protocol.validate()
     if cancel_event is not None and not isinstance(cancel_event, threading.Event):
         raise TypeError("cancel_event must be a threading.Event when supplied")
     if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
