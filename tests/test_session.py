@@ -601,3 +601,18 @@ def test_linearity_rejects_capture_evidence_with_wrong_level_or_sweep_route():
     bad_route = (replace(high[0], sweep_channel="right"), high[1])
     with pytest.raises(ValueError, match="same sweep channel"):
         session.assess_linearity(low, bad_route, **kwargs)
+
+
+
+def test_linearity_capture_evidence_owns_read_only_frF_snapshot():
+    source = _frf()
+    evidence = LinearityCaptureEvidence(
+        frf=source, playback_level_dbfs=-36.0,
+        context_fingerprint="setup-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        sweep_channel="left",
+    )
+    source.transfer[0] = 99.0 + 0.0j
+    assert evidence.frf.transfer[0] == pytest.approx(1.0 + 0.0j)
+    with pytest.raises(ValueError):
+        evidence.frf.transfer[0] = 2.0 + 0.0j
