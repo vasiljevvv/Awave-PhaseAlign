@@ -37,7 +37,11 @@ def optimize_measured_system(
     required repeat series and passed actual repeatability assessment, which
     places it in RECOMMENDATION state.
 
-    `alignment_scope="front_stage"` is the default: rear Tonemix channels 5/6 are\n    excluded from the phase/time objective and returned as unoptimized. Use\n    `alignment_scope="all_emitters"` only for a separately intended all-source task.\n\n    REW remains responsible for the acoustic response, crossover and EQ baseline;
+    `alignment_scope="front_stage"` is the default: rear Tonemix channels 5/6 are
+    excluded from the phase/time objective and returned as unoptimized. Use
+    `alignment_scope="all_emitters"` only for a separately intended all-source task.
+
+    REW remains responsible for the acoustic response, crossover and EQ baseline;
     this function never alters them. Every session must explicitly declare HPF
     and LPF metadata, using None for OFF. The declared configuration is hashed
     into the result so later code can detect a stale recommendation.
