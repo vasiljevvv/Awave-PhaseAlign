@@ -315,7 +315,7 @@ class GroupMeasurementSession:
         "front_midbass_stereo": "left",
         "rear_midbass_stereo": "left",
         "subwoofer_plus_front_midbass": "left",
-        "front_midbass_plus_cdt": "left",
+        "front_midbass_plus_cdt": "both",
     }
 
     def __init__(
