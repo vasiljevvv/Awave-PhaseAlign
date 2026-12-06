@@ -1,6 +1,8 @@
+import json
 import numpy as np
 import pytest
 
+from awave_phasealign.session_logging import SessionLogger
 from awave_phasealign.group_session import (
     EmitterExcitationRoute, GroupCaptureEvidence, GroupLevelCalibrationEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
     build_system_summation_report,
@@ -101,7 +103,8 @@ def _individual(index, frequency, transfer):
     )
 
 
-def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
+def test_group_session_compares_measured_complex_sum_for_cdt_stereo(tmp_path):
+    logger = SessionLogger.start(tmp_path)
     context = _context()
     frequency = np.geomspace(30.0, 18000.0, 64)
     left = 0.8 * np.exp(1j * 0.2)
@@ -116,6 +119,7 @@ def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
         routing_fingerprint="cdt-left-right-confirmed",
         required_group_repeats=2,
         routing_confirmed=True,
+        session_logger=logger,
     )
     combined = left + right
     for _ in range(2):
@@ -135,6 +139,12 @@ def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
     assert result.status == "diagnostic_available"
     assert result.group_repeat_count == 2
     assert result.diagnostic.status == "available"
+    logger.close()
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    events = [item["event"] for item in records]
+    assert events.count("group_measurement_session_created") == 1
+    assert events.count("group_capture_committed") == 2
+    assert events.count("group_measurement_assessed") == 1
     assert result.diagnostic.weighted_rms_complex_residual_fraction == pytest.approx(0.0, abs=1e-14)
     assert len(result.level_calibrations) == 2
     assert all(item.calibration.selected_level_dbfs == -36.0 for item in result.level_calibrations)
