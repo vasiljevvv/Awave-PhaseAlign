@@ -286,3 +286,36 @@ def build_acoustic_crossover_metadata_stage(configurations) -> WorkflowStage:
         "Фиксация существующих акустических кроссоверов",
         tuple(actions),
     )
+
+
+def build_a10d_measurement_workflow_stages(
+    acoustic_crossover_configurations,
+    *,
+    include_group_measurements: bool = True,
+) -> tuple[WorkflowStage, ...]:
+    """Build the canonical, ordered manual setup plan for A10D measurements.
+
+    The sequence starts by recording the already-installed acoustic
+    crossovers, then walks through all seven individual routes, followed by
+    the five physically-defined summation groups when requested. DSP
+    optimization recommendations are deliberately a later stage because
+    they do not exist until the measurements have been accepted.
+    """
+    if not isinstance(include_group_measurements, bool):
+        raise TypeError("include_group_measurements must be boolean")
+    stages = [build_acoustic_crossover_metadata_stage(
+        acoustic_crossover_configurations
+    )]
+    stages.extend(build_individual_routing_stage(index) for index in range(7))
+    if include_group_measurements:
+        stages.extend(
+            build_group_routing_stage(group_name)
+            for group_name in (
+                "cdt_stereo",
+                "front_midbass_stereo",
+                "rear_midbass_stereo",
+                "subwoofer_plus_front_midbass",
+                "front_midbass_plus_cdt",
+            )
+        )
+    return tuple(stages)
