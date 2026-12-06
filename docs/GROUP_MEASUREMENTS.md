@@ -70,3 +70,15 @@ confirmation UI and the conversion of post-correction individual verification
 series into IndividualEmitterEvidence remain integration work. Until those
 steps exist, the group API is not a complete user workflow and must not be
 presented as hardware-validated.
+
+
+## Per-emitter excitation-route compatibility
+
+Each individual emitter record retains its confirmed input channel and a
+fingerprint for the DSP route that carried its sweep. Group calibration records
+the corresponding route separately for every active emitter. A group FRF is
+still retained and assessed for repeatability when routes differ, but its
+predicted complex-sum comparison is withheld. In particular, CDT-R measured
+individually from the right input cannot be compared directly with a group
+capture that excites CDT-R from the left input. A user-confirmed aggregate
+routing label is not a substitute for these per-emitter route identities.
