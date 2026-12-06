@@ -17,6 +17,7 @@ from awave_phasealign.signal_protocol import (
     QualityReport,
 )
 from awave_phasealign.workflow import MeasurementState
+from awave_phasealign.guided_workflow import GuidedWorkflow, WorkflowAction, WorkflowStage
 
 
 def _frf(*, phase_deg=0.0, frequencies=None, valid_range=None):
@@ -616,3 +617,30 @@ def test_linearity_capture_evidence_owns_read_only_frF_snapshot():
     assert evidence.frf.transfer[0] == pytest.approx(1.0 + 0.0j)
     with pytest.raises(ValueError):
         evidence.frf.transfer[0] = 2.0 + 0.0j
+
+
+def test_measurement_session_requires_guided_routing_acknowledgement_before_capture():
+    route_stage = WorkflowStage(
+        "route-right-cdt",
+        "Route right CDT reference",
+        (
+            WorkflowAction(
+                "confirm-route", "routing.output_2.enabled", "routing",
+                "Keep the right CDT connected to DSP output 2", True,
+            ),
+        ),
+    )
+    guided = GuidedWorkflow((route_stage,))
+    session = MeasurementSession(
+        "right-cdt",
+        context_fingerprint="ctx",
+        guided_workflow=guided,
+        routing_stage_id="route-right-cdt",
+    )
+    session.routing_prepared()
+    with pytest.raises(RuntimeError, match="not been user-confirmed"):
+        session.confirm_routing()
+    guided.confirm_current_stage(("confirm-route",))
+    session.confirm_routing()
+    assert session.routing_confirmed
+    assert session.state is MeasurementState.LEVEL_CALIBRATION
