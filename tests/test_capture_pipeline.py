@@ -71,7 +71,7 @@ class FakePlayback:
         self.events.append("playback.wait")
 
     def stop(self):
-        pass
+        self.events.append("playback.stop")
 
     def close(self):
         self.events.append("playback.close")
@@ -590,3 +590,65 @@ def test_pipeline_rejects_reference_marker_level_mismatch_before_opening_streams
             context_fingerprint="ctx",
         )
     assert backend.events == []
+
+
+
+def test_pipeline_user_cancellation_stops_playback_and_does_not_commit_repeat():
+    from threading import Event
+
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000)
+    backend.protocol = protocol
+    session = make_ready_session()
+    cancel_event = Event()
+    original_read = backend.capture.read if backend.capture is not None else None
+
+    # Set cancellation as soon as the first capture block is returned.
+    class CancellingCapture:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+
+        def start(self):
+            self.wrapped.start()
+
+        def read(self, timeout=None):
+            block = self.wrapped.read(timeout=timeout)
+            cancel_event.set()
+            return block
+
+        def stop(self):
+            self.wrapped.stop()
+
+        def close(self):
+            self.wrapped.close()
+
+        @property
+        def diagnostics(self):
+            return self.wrapped.diagnostics
+
+    original_open_input = backend.open_input
+
+    def open_cancelling_input(device, audio_format, *, queue_blocks=256):
+        return CancellingCapture(original_open_input(device, audio_format, queue_blocks=queue_blocks))
+
+    backend.open_input = open_cancelling_input
+
+    with pytest.raises(CapturePipelineError, match="cancelled by user"):
+        execute_protocol_capture(
+            backend,
+            input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+            output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+            input_format=AudioFormat(16_000, 1),
+            output_format=AudioFormat(16_000, 2),
+            protocol=protocol,
+            session=session,
+            context_fingerprint="ctx",
+            cancel_event=cancel_event,
+        )
+
+    assert "playback.stop" in backend.events
+    assert "playback.close" in backend.events
+    assert "capture.close" in backend.events
+    assert session.state is MeasurementState.RETRY
+    assert session.completed_repeats == 0
+    assert session.responses == ()
