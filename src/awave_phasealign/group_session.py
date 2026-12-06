@@ -385,6 +385,11 @@ class GroupMeasurementSession:
         self.required_group_repeats = required_group_repeats
         self._captures: list[GroupCaptureEvidence] = []
 
+    def validate_guided_routing(self) -> None:
+        """Reject group capture if its acknowledged DSP route has since changed."""
+        if self.guided_workflow is not None:
+            self.guided_workflow.require_stage_confirmation(self.routing_stage_id)
+
     @property
     def summation_context(self) -> SummationMeasurementContext:
         return self._group_context
