@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import queue
+import threading
 import time
 
 import numpy as np
@@ -25,6 +26,10 @@ class CapturePipelineError(RuntimeError):
     def __init__(self, message: str, *, integrity: StreamIntegrityReport | None = None):
         super().__init__(message)
         self.integrity = integrity
+
+
+class CaptureCancelledError(CapturePipelineError):
+    """The user cancelled an in-progress measurement; no repeat is committed."""
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,7 @@ def execute_protocol_capture(
     read_timeout_s: float = 1.0,
     total_timeout_s: float | None = None,
     capture_tail_s: float = 0.150,
+    cancel_event: threading.Event | None = None,
 ) -> CapturePipelineResult:
     """Capture one exact protocol playback and commit it to an active session.
 
@@ -58,6 +64,8 @@ def execute_protocol_capture(
     """
     if session.state is not MeasurementState.PLAYBACK_CAPTURE:
         raise RuntimeError("measurement session must be in PLAYBACK_CAPTURE")
+    if cancel_event is not None and not isinstance(cancel_event, threading.Event):
+        raise TypeError("cancel_event must be a threading.Event when supplied")
     if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
         raise ValueError("context_fingerprint must be a non-empty string")
     if context_fingerprint != session.context_fingerprint:
@@ -154,6 +162,8 @@ def execute_protocol_capture(
     integrity: StreamIntegrityReport | None = None
     started = None
     try:
+        if cancel_event is not None and cancel_event.is_set():
+            raise CaptureCancelledError("measurement cancelled before audio streams were opened")
         # Open both streams before starting the clocked sequence. Opening the
         # output after capture starts would consume the capture tail and could
         # truncate the final marker on slow device initialization.
@@ -163,13 +173,24 @@ def execute_protocol_capture(
         playback.start()
         started = time.monotonic()
         while captured_frames < expected_capture_frames:
+            if cancel_event is not None and cancel_event.is_set():
+                if playback is not None:
+                    playback.stop()
+                raise CaptureCancelledError("measurement cancelled by user")
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
                 raise CapturePipelineError("capture timed out before the complete protocol was recorded")
             try:
-                block = capture.read(timeout=min(read_timeout_s, remaining))
+                read_wait = min(read_timeout_s, remaining)
+                if cancel_event is not None:
+                    read_wait = min(read_wait, 0.05)
+                block = capture.read(timeout=read_wait)
             except (queue.Empty, TimeoutError):
                 continue
+            if cancel_event is not None and cancel_event.is_set():
+                if playback is not None:
+                    playback.stop()
+                raise CaptureCancelledError("measurement cancelled by user")
             if not isinstance(block, AudioBlock):
                 raise CapturePipelineError("audio backend returned an invalid capture block")
             samples = block.samples
@@ -190,7 +211,20 @@ def execute_protocol_capture(
         playback_remaining = timeout - (time.monotonic() - started)
         if playback_remaining <= 0:
             raise CapturePipelineError("capture timed out while waiting for playback to drain")
-        playback.wait(timeout=playback_remaining)
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                playback.stop()
+                raise CaptureCancelledError("measurement cancelled by user")
+            playback_remaining = timeout - (time.monotonic() - started)
+            if playback_remaining <= 0:
+                raise CapturePipelineError("capture timed out while waiting for playback to drain")
+            try:
+                playback.wait(timeout=min(playback_remaining, 0.05 if cancel_event is not None else playback_remaining))
+                break
+            except TimeoutError:
+                if cancel_event is None:
+                    raise
+                continue
         capture.stop()
         integrity = monitor.finalize(capture.diagnostics, playback.diagnostics)
         # Close hardware streams before expensive analysis and before the
