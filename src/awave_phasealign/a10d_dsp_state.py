@@ -157,13 +157,19 @@ class A10DDSPState:
             if missing:
                 continue
             state = A10DEmitterDSPState(values[keys[0]], values[keys[1]], values[keys[2]])
+            linked_complete = True
             for linked_channel in channels[1:]:
-                linked = (
-                    values.get(f"dsp.output_{linked_channel}.delay_ms"),
-                    values.get(f"dsp.output_{linked_channel}.polarity_deg"),
-                    values.get(f"dsp.output_{linked_channel}.phase_rotation_deg"),
+                linked_keys = (
+                    f"dsp.output_{linked_channel}.delay_ms",
+                    f"dsp.output_{linked_channel}.polarity_deg",
+                    f"dsp.output_{linked_channel}.phase_rotation_deg",
                 )
+                if not all(key in values for key in linked_keys):
+                    linked_complete = False
+                    break
+                linked = tuple(values[key] for key in linked_keys)
                 if linked != (state.delay_ms, state.polarity_deg, state.phase_rotation_deg):
                     raise ValueError("linked subwoofer outputs 7 and 8 must have identical DSP state")
-            parsed.append((index, state))
+            if linked_complete:
+                parsed.append((index, state))
         return cls(tuple(parsed), user_confirmed)
