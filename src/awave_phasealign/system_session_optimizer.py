@@ -171,6 +171,7 @@ def optimize_measured_system(
 
     responses = np.zeros((7, len(first_grid)), dtype=np.complex128)
     usable_masks = np.zeros((7, len(first_grid)), dtype=np.bool_)
+    phase_repeatability_weights = np.zeros((7, len(first_grid)), dtype=np.float64)
     for index, session in enumerate(sessions):
         repeats = session.responses
         common_valid = np.logical_and.reduce([
@@ -201,7 +202,21 @@ def optimize_measured_system(
             raise ValueError(
                 f"session {index} repeatability report has an invalid valid_bins mask"
             )
+        phase_consistency = np.asarray(
+            repeatability.report.phase_consistency, dtype=np.float64,
+        )
+        if phase_consistency.shape != first_grid.shape:
+            raise ValueError(
+                f"session {index} repeatability report has an invalid phase_consistency shape"
+            )
         selected = common_valid & repeatability_mask
+        selected_consistency = phase_consistency[selected]
+        if (not np.all(np.isfinite(selected_consistency))
+                or np.any((selected_consistency < 0) | (selected_consistency > 1))):
+            raise ValueError(
+                f"session {index} repeatability report has invalid phase consistency values"
+            )
+        phase_repeatability_weights[index, selected] = selected_consistency
         if not np.any(selected):
             raise ValueError(
                 f"session {index} has no frequency bins jointly valid across repeats"
@@ -241,6 +256,7 @@ def optimize_measured_system(
         responses,
         active_masks=usable_masks,
         delay_candidates_ms=delay_candidates_ms,
+        phase_repeatability=phase_repeatability_weights,
         allow_polarity_inversion=allow_polarity_inversion,
         max_iterations=max_iterations,
         alignment_scope=alignment_scope,

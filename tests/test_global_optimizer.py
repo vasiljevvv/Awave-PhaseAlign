@@ -754,3 +754,69 @@ def test_optimizer_rejects_overlap_without_three_contiguous_weighted_bins(target
             frequencies, responses, active_masks=active,
             delay_candidates_ms=np.array([0.0]),
         )
+
+
+
+def test_optimizer_uses_phase_repeatability_as_distinct_reliability_weight():
+    frequencies = np.geomspace(100.0, 1_000.0, 40)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[0, :20] = 1.0
+    responses[0, 20:] = -1.0
+    responses[1] = 1.0
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1], :] = True
+
+    low_band_reliable = np.zeros(responses.shape, dtype=np.float64)
+    low_band_reliable[0, :20] = 1.0
+    low_band_reliable[0, 20:] = 0.1
+    low_band_reliable[1] = 1.0
+    result_low = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+        phase_repeatability=low_band_reliable,
+    )
+
+    high_band_reliable = low_band_reliable.copy()
+    high_band_reliable[0, :20] = 0.1
+    high_band_reliable[0, 20:] = 1.0
+    result_high = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+        phase_repeatability=high_band_reliable,
+    )
+
+    low_net_phase = (
+        result_low.emitters[0].phase_rotation_deg
+        + (180 if result_low.emitters[0].polarity_inverted else 0)
+    ) % 360
+    high_net_phase = (
+        result_high.emitters[0].phase_rotation_deg
+        + (180 if result_high.emitters[0].polarity_inverted else 0)
+    ) % 360
+    assert low_net_phase == 0
+    assert high_net_phase == 180
+    assert result_low.phase_repeatability_was_supplied
+    assert result_high.phase_repeatability_was_supplied
+    assert not result_low.coherence_was_supplied
+
+
+
+@pytest.mark.parametrize(
+    "bad_repeatability",
+    [
+        np.ones((7, 39)),
+        np.full((7, 40), np.nan),
+        np.full((7, 40), 1.01),
+        np.full((7, 40), -0.01),
+    ],
+)
+def test_optimizer_rejects_invalid_phase_repeatability_weights(bad_repeatability):
+    frequencies = np.geomspace(100.0, 1_000.0, 40)
+    responses = np.ones((7, len(frequencies)), dtype=np.complex128)
+    active = np.ones(responses.shape, dtype=bool)
+    with pytest.raises(ValueError, match="phase_repeatability"):
+        optimize_system_alignment(
+            frequencies, responses, active_masks=active,
+            delay_candidates_ms=np.array([0.0]),
+            phase_repeatability=bad_repeatability,
+        )

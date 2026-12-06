@@ -88,6 +88,7 @@ class SystemAlignmentResult:
     acoustic_crossover_fingerprint: str | None = None
     crossover_diagnostics: tuple[CrossoverTrendDiagnostic, ...] = ()
     alignment_scope: str = "all_emitters"
+    phase_repeatability_was_supplied: bool = False
 
 
 def optimize_system_alignment(
@@ -97,6 +98,7 @@ def optimize_system_alignment(
     active_masks: np.ndarray,
     delay_candidates_ms: np.ndarray,
     coherence: np.ndarray | None = None,
+    phase_repeatability: np.ndarray | None = None,
     allow_polarity_inversion: bool = True,
     max_iterations: int = 20,
     convergence_tolerance: float = 1e-10,
@@ -127,14 +129,16 @@ def optimize_system_alignment(
 
     The objective is measured-magnitude-weighted phase-summation efficiency over
     bins where at least two measured emitters overlap, integrated per octave
-    with trapezoidal weights on contiguous valid runs. If measured coherence is
-    explicitly supplied it also weights reliability; no coherence is fabricated:
+    with trapezoidal weights on contiguous valid runs. Measured coherence and
+    repeatability-derived phase consistency are separate optional reliability
+    weights; phase consistency is not classical coherence and no coherence is fabricated:
         |sum(H_i)|^2 / (sum(|H_i|))^2
     It does not optimize tonal balance, EQ, crossover shape, or loudness.
     Phase Rotation is provisionally modeled as a constant phase offset across
     frequency. Coordinate descent runs in forward and reverse emitter order
     and returns the better local candidate, not a proven global optimum. If
-    coherence is omitted, all accepted bins receive uniform coherence weighting.
+    both optional weights are omitted, accepted bins receive uniform
+    reliability weighting.
     """
     f = np.asarray(frequency_hz, dtype=np.float64)
     h_input = np.asarray(responses, dtype=np.complex128)
@@ -188,6 +192,21 @@ def optimize_system_alignment(
         coh_input = np.zeros(h_input.shape, dtype=np.float64)
         coh_input[masks_input] = active_coherence
 
+    if phase_repeatability is None:
+        phase_repeatability_input = np.ones(h_input.shape, dtype=np.float64)
+    else:
+        raw_repeatability = np.asarray(phase_repeatability)
+        if raw_repeatability.dtype.kind not in "iuf":
+            raise ValueError("phase_repeatability must contain real numeric values")
+        if raw_repeatability.shape != h_input.shape:
+            raise ValueError("phase_repeatability must have the same shape as responses")
+        active_repeatability = np.asarray(raw_repeatability[masks_input], dtype=np.float64)
+        if (not np.all(np.isfinite(active_repeatability))
+                or np.any((active_repeatability < 0) | (active_repeatability > 1))):
+            raise ValueError("active phase_repeatability values must be finite and in [0, 1]")
+        phase_repeatability_input = np.zeros(h_input.shape, dtype=np.float64)
+        phase_repeatability_input[masks_input] = active_repeatability
+
     included_emitters = np.ones(7, dtype=bool)
     if alignment_scope == "front_stage":
         included_emitters[[4, 5]] = False
@@ -204,11 +223,20 @@ def optimize_system_alignment(
         )
         if coherence_scale > 0.0:
             coh_input = coh_input / coherence_scale
+    if phase_repeatability is not None:
+        objective_repeatability = phase_repeatability_input[objective_masks]
+        repeatability_scale = (
+            float(np.max(objective_repeatability))
+            if objective_repeatability.size else 0.0
+        )
+        if repeatability_scale > 0.0:
+            phase_repeatability_input = phase_repeatability_input / repeatability_scale
     input_magnitudes = np.abs(h_input)
     # Subnormal but non-zero FRF amplitudes remain usable: the common
     # scale normalization below brings them into a safe numerical range.
     active_response = objective_masks & (input_magnitudes > 0.0)
     active_response &= coh_input > 0
+    active_response &= phase_repeatability_input > 0
     # The objective is invariant to a common FRF gain scale. Normalize before
     # summation/squaring so very large or very small but finite measurement
     # units cannot overflow or underflow the objective weights.
@@ -231,7 +259,7 @@ def optimize_system_alignment(
     sum_magnitudes = np.sum(magnitudes, axis=0)
     active_count = np.sum(active_response, axis=0)
     reliability = np.divide(
-        np.sum(coh_input * magnitudes, axis=0),
+        np.sum(coh_input * phase_repeatability_input * magnitudes, axis=0),
         sum_magnitudes,
         out=np.zeros_like(sum_magnitudes),
         where=sum_magnitudes > 0,
@@ -519,4 +547,5 @@ def optimize_system_alignment(
         coherence_was_supplied=coherence is not None,
         optimization_method="bidirectional_coordinate_descent_local_candidate",
         alignment_scope=alignment_scope,
+        phase_repeatability_was_supplied=phase_repeatability is not None,
     )

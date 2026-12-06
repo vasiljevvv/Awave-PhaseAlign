@@ -180,6 +180,7 @@ def test_system_optimizer_consumes_only_repeatability_accepted_sessions():
     assert result.alignment_scope == "front_stage"
     assert result.phase_model_verified is False
     assert result.coherence_was_supplied is False
+    assert result.phase_repeatability_was_supplied is True
 
 
 def test_system_optimizer_averages_extreme_finite_complex_frfs_without_overflow():
@@ -207,9 +208,16 @@ def test_system_optimizer_intersects_capture_validity_with_repeatability_mask(mo
     report = session.repeatability_result.report
     repeatability_mask = report.valid_bins.copy()
     repeatability_mask[12:16] = False
+    phase_consistency = report.phase_consistency.copy()
+    phase_consistency[:12] = 0.97
+    phase_consistency[16:] = 0.99
     session._repeatability_result = replace(
         session.repeatability_result,
-        report=replace(report, valid_bins=repeatability_mask),
+        report=replace(
+            report,
+            valid_bins=repeatability_mask,
+            phase_consistency=phase_consistency,
+        ),
     )
 
     original_optimizer = system_optimizer_module.optimize_system_alignment
@@ -217,6 +225,7 @@ def test_system_optimizer_intersects_capture_validity_with_repeatability_mask(mo
 
     def capture_active_masks(*args, **kwargs):
         captured["active_masks"] = kwargs["active_masks"].copy()
+        captured["phase_repeatability"] = kwargs["phase_repeatability"].copy()
         return original_optimizer(*args, **kwargs)
 
     monkeypatch.setattr(
@@ -231,6 +240,9 @@ def test_system_optimizer_intersects_capture_validity_with_repeatability_mask(mo
     assert not captured["active_masks"][0, 12:16].any()
     assert captured["active_masks"][0, :12].all()
     assert captured["active_masks"][0, 16:].all()
+    assert not captured["phase_repeatability"][0, 12:16].any()
+    assert captured["phase_repeatability"][0, :12].min() == pytest.approx(0.97)
+    assert captured["phase_repeatability"][0, 16:].min() == pytest.approx(0.99)
 
 
 def test_system_optimizer_rejects_stale_repeatability_frequency_grid():
