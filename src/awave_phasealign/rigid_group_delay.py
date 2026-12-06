@@ -34,6 +34,8 @@ class RigidGroupDelayResult:
     phase_repeatability_was_supplied: bool = False
     source_dsp_state_fingerprint: str | None = None
     alignment_scope: str = "front_subwoofer_rigid"
+    acoustic_crossover_fingerprint: str | None = None
+    crossover_diagnostics: tuple = ()
 
 
 def optimize_front_subwoofer_rigid_delay(

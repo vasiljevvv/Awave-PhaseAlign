@@ -404,8 +404,6 @@ def build_rigid_front_subwoofer_adjustment_stage(
         raise ValueError("CDT and R6 must retain one identical rigid front-block shift")
     if any(abs(shifts[index]) > 1e-9 for index in (4, 5)):
         raise ValueError("rear Tonemix channels must remain unchanged in front/subwoofer integration")
-    if any(abs(shifts[index]) > 1e-9 for index in (0, 1, 2, 3, 6)):
-        raise ValueError("only the front block and subwoofer may move in this phase")
     current = current_state.as_emitter_dict()
     expected_targets = tuple(
         current[index].delay_ms + shifts[index] for index in range(7)
