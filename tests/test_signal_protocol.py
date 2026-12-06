@@ -1910,3 +1910,26 @@ def test_marker_detector_rejects_noise_without_a_reference_marker():
             first_marker_search_radius_samples=1_000,
             min_normalized_peak=0.20,
         )
+
+def test_marker_detector_rejects_reference_path_change_between_markers():
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = protocol.stereo[
+        protocol.marker_1_sample:
+        protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    first_position = 2200
+    path_change_samples = 24
+    second_position = first_position + protocol.marker_separation_samples + path_change_samples
+    recording = np.zeros(second_position + len(marker) + 100)
+    recording[first_position:first_position + len(marker)] = marker
+    recording[second_position:second_position + len(marker)] = marker
+
+    with pytest.raises(ValueError, match="timing marker path changed|alignment is ambiguous"):
+        detect_two_markers(
+            recording,
+            marker,
+            expected_separation_samples=protocol.marker_separation_samples,
+            expected_first_marker_sample=first_position,
+            first_marker_search_radius_samples=20,
+            max_separation_error_ppm=2_000,
+        )
