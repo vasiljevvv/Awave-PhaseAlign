@@ -153,9 +153,18 @@ def optimize_system_alignment(
     if alignment_scope == "front_stage":
         included_emitters[[4, 5]] = False
     objective_masks = masks_input & included_emitters[:, None]
-    active_response = objective_masks & (np.abs(h_input) > np.finfo(float).tiny)
+    input_magnitudes = np.abs(h_input)
+    active_response = objective_masks & (input_magnitudes > np.finfo(float).tiny)
     active_response &= coh_input > 0
-    h = np.where(active_response, h_input, 0.0 + 0.0j)
+    # The objective is invariant to a common FRF gain scale. Normalize before
+    # summation/squaring so very large or very small but finite measurement
+    # units cannot overflow or underflow the objective weights.
+    if not np.any(active_response):
+        raise ValueError("no non-zero active emitter responses")
+    response_scale = float(np.max(input_magnitudes[active_response]))
+    if not math.isfinite(response_scale) or response_scale <= np.finfo(float).tiny:
+        raise ValueError("active emitter responses have no numerically usable amplitude")
+    h = np.where(active_response, h_input / response_scale, 0.0 + 0.0j)
     magnitudes = np.abs(h)
     sum_magnitudes = np.sum(magnitudes, axis=0)
     active_count = np.sum(active_response, axis=0)
