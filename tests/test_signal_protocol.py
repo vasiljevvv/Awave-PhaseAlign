@@ -1832,6 +1832,50 @@ def test_marker_pair_timing_with_noise_spectrum_and_shared_multipath(
     assert max(abs(error) for error in errors) < 1.0
     assert min(peak_scores) > 0.20
 
+
+@pytest.mark.parametrize("clock_ratio", [0.9996, 1.0, 1.0004])
+@pytest.mark.parametrize("capture_offset", [137.25, 811.75])
+def test_marker_clock_estimate_recovers_fractional_clock_scale_and_capture_offset(
+    clock_ratio, capture_offset,
+):
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=5.5))
+    playback = np.sum(protocol.stereo, axis=1)
+    capture_length = int(np.ceil(
+        (len(playback) - 1) * clock_ratio + capture_offset
+    )) + 257
+    capture_positions = (
+        np.arange(capture_length, dtype=np.float64) - capture_offset
+    ) / clock_ratio
+    recording = _sample_fractional_positions(playback, capture_positions)
+
+    marker = protocol.stereo[
+        protocol.marker_1_sample:
+        protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    marker_rms = float(np.sqrt(np.mean(marker * marker)))
+    seed = int(round(capture_offset * 10)) + int(round(clock_ratio * 1_000_000))
+    recording += np.random.default_rng(seed).normal(
+        0.0, marker_rms * 0.02, len(recording)
+    )
+
+    detected = detect_two_markers(
+        recording,
+        marker,
+        expected_separation_samples=protocol.marker_separation_samples,
+        expected_first_marker_sample=protocol.marker_1_sample,
+        first_marker_search_radius_samples=2_500,
+        max_separation_error_ppm=1_000,
+    )
+    estimate = estimate_clock_drift(detected, protocol.marker_separation_samples)
+    expected_first = capture_offset + clock_ratio * protocol.marker_1_sample
+
+    # Synthetic constant-clock-scale model: capture offset affects absolute
+    # marker positions but must cancel from the inter-marker clock estimate.
+    assert abs(detected[0].sample_position - expected_first) < 0.10
+    assert abs(estimate.ratio - clock_ratio) < 2e-6
+    assert abs(estimate.drift_ppm - (clock_ratio - 1.0) * 1_000_000) < 2.0
+    assert min(detected[0].normalized_peak, detected[1].normalized_peak) > 0.20
+
 def test_marker_detector_rejects_noise_without_a_reference_marker():
     protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
     marker = protocol.stereo[
