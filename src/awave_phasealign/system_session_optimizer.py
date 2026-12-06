@@ -45,7 +45,7 @@ def optimize_measured_system(
     `alignment_scope="front_stage"` is the default: rear Tonemix channels 5/6 are
     excluded from the phase/time objective and returned as unoptimized. Use
     `alignment_scope="all_emitters"` only for a separately intended all-source task.
-    `alignment_scope="front_subwoofer_rigid"` requires a complete confirmed DSP
+    `alignment_scope="rear_pair_isolated"` optimizes only the Tonemix L/R sum and emits delay corrections for outputs 5–6; the right CDT remains the capture timing marker but is not an acoustic objective emitter. It also requires a matching confirmed baseline.\n    `alignment_scope="front_subwoofer_rigid"` requires a complete confirmed DSP
     baseline whose fingerprint matches the measurement context. It evaluates
     the bass objective (R6 L/R + sub) while moving CDT+R6 as one rigid front block
     or moving the linked subwoofer as one emitter; no individual front channel

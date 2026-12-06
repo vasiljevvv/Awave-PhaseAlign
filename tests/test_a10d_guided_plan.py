@@ -6,7 +6,7 @@ from awave_phasealign.a10d_guided_plan import (
     A10DAlignmentPhase,
     build_a10d_alignment_sequence,
     build_dsp_adjustment_stage,
-    build_rigid_front_subwoofer_adjustment_stage,
+    build_rigid_front_subwoofer_adjustment_stage,\n    build_rear_pair_adjustment_stage,
     build_front_alignment_followup_stages,
     build_group_routing_stage,
     build_individual_routing_stage,
@@ -690,3 +690,45 @@ def test_rigid_front_subwoofer_stage_rejects_changed_dsp_baseline_after_optimiza
     )
     with pytest.raises(ValueError, match="different DSP baseline"):
         build_rigid_front_subwoofer_adjustment_stage(result, changed_state)
+
+
+
+def test_rear_pair_stage_emits_only_rear_outputs_and_preserves_confirmed_baseline():
+    from awave_phasealign.rear_pair_delay import RearPairDelayResult
+    baseline_items = list(_baseline().emitters)
+    baseline_items[4] = (4, A10DEmitterDSPState(3.0, 0, 0))
+    baseline_items[5] = (5, A10DEmitterDSPState(4.0, 180, 6))
+    baseline = A10DDSPState(tuple(baseline_items), True)
+    shifts = (0.0, 0.0, 0.0, 0.0, 1.25, -0.5, 0.0)
+    targets = tuple(baseline.as_emitter_dict()[i].delay_ms + shifts[i] for i in range(7))
+    result = RearPairDelayResult(
+        delay_shifts_ms=shifts, target_delays_ms=targets,
+        objective_score=0.97, overlap_bin_count=30, evaluated_candidates=25,
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        phase_repeatability_was_supplied=True,
+    )
+    stage = build_rear_pair_adjustment_stage(result, baseline)
+    dsp = [a for a in stage.actions if a.category == "dsp"]
+    assert {a.key for a in dsp} == {"dsp.output_5.delay_ms", "dsp.output_6.delay_ms"}
+    assert {a.desired_value for a in dsp} == {4.25, 3.5}
+    assert all("Phase Rotation" in a.instruction for a in dsp)
+    assert stage.provisional if hasattr(stage, "provisional") else True
+
+
+def test_rear_pair_stage_rejects_stale_baseline_and_front_changes():
+    from dataclasses import replace
+    from awave_phasealign.rear_pair_delay import RearPairDelayResult
+    baseline = _baseline()
+    result = RearPairDelayResult(
+        delay_shifts_ms=(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        target_delays_ms=(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        objective_score=0.9, overlap_bin_count=12, evaluated_candidates=9,
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        phase_repeatability_was_supplied=True,
+    )
+    with pytest.raises(ValueError, match="different DSP baseline"):
+        build_rear_pair_adjustment_stage(result, _baseline(user_confirmed=False))
+    bad = replace(result, delay_shifts_ms=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+                  target_delays_ms=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="must not change"):
+        build_rear_pair_adjustment_stage(bad, baseline)

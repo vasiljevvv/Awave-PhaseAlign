@@ -730,3 +730,31 @@ def test_rigid_scope_rejects_dsp_baseline_that_differs_from_measurement_context(
             alignment_scope="front_subwoofer_rigid",
             current_dsp_state=baseline,
         )
+
+
+
+def test_rear_pair_scope_uses_only_tonemix_objective_and_confirmed_state():
+    frequencies = np.linspace(80.0, 500.0, 64)
+    baseline = A10DDSPState(
+        tuple((i, A10DEmitterDSPState(float(i) * 0.25, 0, 0)) for i in range(7)),
+        user_confirmed=True,
+    )
+    context = _summation_context(frequencies, dsp_state_fingerprint=baseline.fingerprint())
+    sessions = [
+        _accepted_session(
+            f"emitter_{i}", frequencies, phase_deg=i * 4,
+            channel_group=A10D_EMITTER_CHANNEL_GROUPS[i],
+            summation_context=context,
+        )
+        for i in range(7)
+    ]
+    result = optimize_measured_system(
+        sessions, delay_candidates_ms=np.array([-0.5, 0.0, 0.5]),
+        alignment_scope="rear_pair_isolated", current_dsp_state=baseline,
+    )
+    assert result.alignment_scope == "rear_pair_isolated"
+    assert result.objective_emitter_indices == (4, 5)
+    assert result.source_dsp_state_fingerprint == baseline.fingerprint()
+    assert result.delay_shifts_ms[:4] == (0.0, 0.0, 0.0, 0.0)
+    assert result.delay_shifts_ms[6] == 0.0
+    assert result.phase_repeatability_was_supplied
