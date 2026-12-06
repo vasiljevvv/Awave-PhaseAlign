@@ -473,9 +473,20 @@ class GroupMeasurementSession:
                 raise ValueError("group repeats must share the exact frequency grid and phase time origin")
         self._captures.append(evidence)
         if self._session_logger is not None:
-            self._session_logger.event('group_capture_committed', group_name=self.group_name,
-                                       capture_count=len(self._captures),
-                                       playback_level_dbfs=evidence.playback_level_dbfs)
+            self._session_logger.event(
+                'group_capture_committed', group_name=self.group_name,
+                capture_count=len(self._captures),
+                playback_level_dbfs=evidence.playback_level_dbfs,
+                active_emitter_indices=evidence.active_emitter_indices,
+                sweep_channel=evidence.sweep_channel,
+                routing_fingerprint=evidence.routing_fingerprint,
+                capture_context_fingerprint=evidence.capture_context_fingerprint,
+                emitter_routes=[{
+                    "emitter_index": route.emitter_index,
+                    "input_channel": route.input_channel,
+                    "routing_fingerprint": route.routing_fingerprint,
+                } for route in evidence.level_calibration.emitter_routes],
+            )
 
     def assess(self) -> GroupMeasurementResult:
         if len(self._captures) != self.required_group_repeats:
