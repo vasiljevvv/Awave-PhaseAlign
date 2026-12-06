@@ -741,3 +741,30 @@ def test_monte_carlo_phase_repeatability_degrades_with_in_sweep_tone_level():
     low_interference, high_interference = results
     assert high_interference[0] < low_interference[0] - 8.0
     assert high_interference[1] > low_interference[1] + 5.0
+
+
+
+@pytest.mark.parametrize("changes, message", [
+    ({"sample_rate": 44_100}, "sample rates must match"),
+    ({"sweep_start_hz": 25.0}, "sweep band does not match"),
+    ({"sweep_end_hz": 19_000.0}, "sweep band does not match"),
+    ({"detected_peak_sample": float("nan")}, "peak positions must be finite"),
+    ({"expected_linear_peak_sample": float("inf")}, "peak positions must be finite"),
+])
+def test_frequency_dependent_snr_rejects_incompatible_deconvolution_metadata(changes, message):
+    from dataclasses import replace
+    from awave_phasealign.quality import assess_frequency_dependent_snr
+
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=1.0))
+    recording = np.zeros(protocol.stereo.shape[0] + 2048, dtype=np.float64)
+    start = protocol.sweep_start_sample
+    recording[start:start + protocol.sweep_length_samples] = protocol.stereo[
+        start:start + protocol.sweep_length_samples, 0
+    ]
+    deconvolution = replace(_dummy_deconvolution(protocol), **changes)
+
+    with pytest.raises(ValueError, match=message):
+        assess_frequency_dependent_snr(
+            recording, protocol, start, deconvolution,
+            bands_hz=((100.0, 200.0),),
+        )

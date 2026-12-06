@@ -330,6 +330,14 @@ def assess_broadband_sweep_snr(
             or pre_gap_samples <= 0 or post_gap_samples <= 0):
         raise ValueError("protocol timing metadata is invalid")
 
+    if protocol.sample_rate != deconvolution.sample_rate:
+        raise ValueError("protocol and deconvolution sample rates must match")
+    if (deconvolution.sweep_start_hz != protocol.sweep_start_frequency_hz
+            or deconvolution.sweep_end_hz != protocol.sweep_end_frequency_hz):
+        raise ValueError("deconvolution sweep band does not match protocol")
+    if (not np.isfinite(deconvolution.detected_peak_sample)
+            or not np.isfinite(deconvolution.expected_linear_peak_sample)):
+        raise ValueError("deconvolution peak positions must be finite")
     measured_delay = (
         float(deconvolution.detected_peak_sample)
         - float(deconvolution.expected_linear_peak_sample)
