@@ -4,6 +4,8 @@ import pytest
 
 from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, AcousticFilter
 from awave_phasealign.global_optimizer import A10D_EMITTER_CHANNEL_GROUPS, SystemAlignmentResult
+from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
+from awave_phasealign.rigid_group_delay import RigidGroupDelayResult
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.quality import FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport
 from awave_phasealign.session import LinearityCaptureEvidence, MeasurementSession
@@ -638,3 +640,92 @@ def test_system_optimizer_defaults_to_front_stage_scope_and_can_opt_in_all_emitt
     finally:
         monkeypatch.undo()
     assert observed == ["front_stage", "all_emitters"]
+
+
+
+def test_system_optimizer_supports_rigid_front_subwoofer_scope_with_confirmed_dsp_baseline():
+    frequencies = np.linspace(45.0, 180.0, 80)
+    baseline = A10DDSPState(
+        tuple((index, A10DEmitterDSPState(0.0, 0, 0)) for index in range(7)),
+        user_confirmed=True,
+    )
+    shared_context = _summation_context(
+        frequencies, dsp_state_fingerprint=baseline.fingerprint(),
+    )
+    sessions = [
+        _accepted_session(
+            f"emitter_{index}", frequencies, phase_deg=index * 3,
+            channel_group=A10D_EMITTER_CHANNEL_GROUPS[index],
+            summation_context=shared_context,
+        )
+        for index in range(7)
+    ]
+    result = optimize_measured_system(
+        sessions,
+        delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        alignment_scope="front_subwoofer_rigid",
+        current_dsp_state=baseline,
+    )
+    assert isinstance(result, RigidGroupDelayResult)
+    assert result.objective_emitter_indices == (2, 3, 6)
+    assert result.front_block_emitter_indices == (0, 1, 2, 3)
+    assert result.subwoofer_emitter_indices == (6,)
+    assert result.alignment_scope == "front_subwoofer_rigid"
+    assert result.acoustic_crossover_fingerprint
+    assert isinstance(result.crossover_diagnostics, tuple)
+    assert len(set(result.delay_shifts_ms[:4])) == 1
+    assert result.delay_shifts_ms[4:6] == (0.0, 0.0)
+
+
+def test_system_optimizer_requires_confirmed_complete_baseline_for_rigid_scope():
+    frequencies = np.linspace(45.0, 180.0, 80)
+    sessions = _seven_sessions(frequencies)
+    baseline = A10DDSPState(
+        tuple((index, A10DEmitterDSPState(0.0, 0, 0)) for index in range(7)),
+        user_confirmed=False,
+    )
+    with pytest.raises(RuntimeError, match="not explicitly user-confirmed"):
+        optimize_measured_system(
+            sessions,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            alignment_scope="front_subwoofer_rigid",
+            current_dsp_state=baseline,
+        )
+
+
+
+def test_rigid_delay_optimizer_excludes_bins_without_repeatable_phase():
+    from awave_phasealign.rigid_group_delay import optimize_front_subwoofer_rigid_delay
+
+    frequencies = np.linspace(40.0, 180.0, 40)
+    responses = np.ones((7, len(frequencies)), dtype=np.complex128)
+    masks = np.zeros(responses.shape, dtype=bool)
+    masks[[2, 3, 6]] = True
+    repeatability = np.ones(responses.shape, dtype=float)
+    repeatability[6, 10:15] = 0.0
+    result = optimize_front_subwoofer_rigid_delay(
+        frequencies, responses,
+        active_masks=masks,
+        current_delay_ms=np.zeros(7),
+        shift_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        phase_repeatability=repeatability,
+    )
+    assert result.phase_repeatability_was_supplied
+    assert result.overlap_bin_count == 35
+
+
+
+def test_rigid_scope_rejects_dsp_baseline_that_differs_from_measurement_context():
+    frequencies = np.linspace(45.0, 180.0, 80)
+    sessions = _seven_sessions(frequencies)
+    baseline = A10DDSPState(
+        tuple((index, A10DEmitterDSPState(0.0, 0, 0)) for index in range(7)),
+        user_confirmed=True,
+    )
+    with pytest.raises(ValueError, match="does not match the DSP state used"):
+        optimize_measured_system(
+            sessions,
+            delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            alignment_scope="front_subwoofer_rigid",
+            current_dsp_state=baseline,
+        )

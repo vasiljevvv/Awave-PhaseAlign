@@ -6,12 +6,14 @@ from awave_phasealign.a10d_guided_plan import (
     A10DAlignmentPhase,
     build_a10d_alignment_sequence,
     build_dsp_adjustment_stage,
+    build_rigid_front_subwoofer_adjustment_stage,
     build_front_alignment_followup_stages,
     build_group_routing_stage,
     build_individual_routing_stage,
 )
 from awave_phasealign.guided_workflow import GuidedWorkflow
 from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
+from awave_phasealign.rigid_group_delay import RigidGroupDelayResult
 
 
 def _baseline(*, user_confirmed=True):
@@ -610,3 +612,45 @@ def test_reference_marker_cannot_be_adjusted_as_an_individual_emitter():
 def test_a10d_alignment_phase_rejects_inconsistent_scope(kind, indices, provisional):
     with pytest.raises(ValueError):
         A10DAlignmentPhase("invalid", "Invalid phase", kind, indices, provisional=provisional)
+
+
+
+def test_rigid_front_subwoofer_stage_outputs_only_concrete_delay_values():
+    result = RigidGroupDelayResult(
+        front_block_shift_ms=2.0,
+        subwoofer_shift_ms=1.0,
+        delay_shifts_ms=(2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 1.0),
+        target_delays_ms=(2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 1.0),
+        objective_score=0.98,
+        overlap_bin_count=40,
+        evaluated_candidates=121,
+    )
+    stage = build_rigid_front_subwoofer_adjustment_stage(result, _baseline())
+    actions = {action.key: action for action in stage.actions}
+    assert {key for key in actions if key.startswith("dsp-output-")} == {
+        "dsp-output-1-rigid-delay", "dsp-output-2-rigid-delay",
+        "dsp-output-3-rigid-delay", "dsp-output-4-rigid-delay",
+        "dsp-output-7-rigid-delay", "dsp-output-8-rigid-delay",
+    }
+    assert all(
+        actions[f"dsp-output-{channel}-rigid-delay"].desired_value == 2.0
+        for channel in (1, 2, 3, 4)
+    )
+    assert actions["dsp-output-7-rigid-delay"].desired_value == 1.0
+    assert actions["dsp-output-8-rigid-delay"].desired_value == 1.0
+    assert not any("output_5" in action.target or "output_6" in action.target
+                   for action in stage.actions)
+
+
+def test_rigid_front_subwoofer_stage_rejects_non_rigid_front_shifts():
+    result = RigidGroupDelayResult(
+        front_block_shift_ms=2.0,
+        subwoofer_shift_ms=0.0,
+        delay_shifts_ms=(2.0, 2.0, 2.0, 1.0, 0.0, 0.0, 0.0),
+        target_delays_ms=(2.0, 2.0, 2.0, 1.0, 0.0, 0.0, 0.0),
+        objective_score=0.98,
+        overlap_bin_count=40,
+        evaluated_candidates=121,
+    )
+    with pytest.raises(ValueError, match="identical rigid front-block shift"):
+        build_rigid_front_subwoofer_adjustment_stage(result, _baseline())

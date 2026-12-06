@@ -34,10 +34,11 @@ def test_late_subwoofer_delays_entire_front_block_when_sub_cannot_be_advanced():
 
 def test_late_front_can_be_aligned_by_advancing_sub_within_existing_delay_headroom():
     baseline = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0]
-    result = _case(3.0, 0.0, baseline)
+    # The measured sub response includes its existing 5 ms DSP delay.
+    result = _case(3.0, 5.0, baseline)
     assert result.front_block_shift_ms == pytest.approx(0.0)
-    assert result.subwoofer_shift_ms == pytest.approx(-3.0, abs=0.5)
-    assert result.target_delays_ms[6] == pytest.approx(2.0, abs=0.5)
+    assert result.subwoofer_shift_ms == pytest.approx(-2.0, abs=0.5)
+    assert result.target_delays_ms[6] == pytest.approx(3.0, abs=0.5)
 
 
 def test_front_block_and_subwoofer_can_only_move_as_rigid_groups():
@@ -50,7 +51,7 @@ def test_front_block_and_subwoofer_can_only_move_as_rigid_groups():
 
 def test_zero_shift_remains_a_valid_fallback_at_absolute_a10d_boundaries():
     baseline = [15.0, 15.0, 15.0, 15.0, 0.0, 0.0, 15.0]
-    result = _case(0.0, 1.0, baseline)
+    result = _case(0.0, 0.0, baseline)
     assert result.front_block_shift_ms == 0.0
     assert result.subwoofer_shift_ms == 0.0
     assert all(0.0 <= value <= 15.0 for value in result.target_delays_ms)

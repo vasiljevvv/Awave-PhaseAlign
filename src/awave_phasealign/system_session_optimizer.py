@@ -17,6 +17,10 @@ from .acoustic_crossover import (
 from .global_optimizer import (
     A10D_EMITTER_CHANNEL_GROUPS, SystemAlignmentResult, optimize_system_alignment,
 )
+from .a10d_dsp_state import A10DDSPState
+from .rigid_group_delay import (
+    RigidGroupDelayResult, optimize_front_subwoofer_rigid_delay,
+)
 from .session import MeasurementSession
 from .summation_context import frequency_grid_fingerprint
 from .workflow import MeasurementState
@@ -29,7 +33,8 @@ def optimize_measured_system(
     allow_polarity_inversion: bool = True,
     max_iterations: int = 20,
     alignment_scope: str = "front_stage",
-) -> SystemAlignmentResult:
+    current_dsp_state: A10DDSPState | None = None,
+) -> SystemAlignmentResult | RigidGroupDelayResult:
     """Optimize measured A10D emitters in physical order (front-stage by default).
 
     sessions order: outputs 1, 2 (fixed right-CDT reference), 3, 4, 5, 6,
@@ -40,6 +45,11 @@ def optimize_measured_system(
     `alignment_scope="front_stage"` is the default: rear Tonemix channels 5/6 are
     excluded from the phase/time objective and returned as unoptimized. Use
     `alignment_scope="all_emitters"` only for a separately intended all-source task.
+    `alignment_scope="front_subwoofer_rigid"` requires a complete confirmed DSP
+    baseline whose fingerprint matches the measurement context. It evaluates
+    the bass objective (R6 L/R + sub) while moving CDT+R6 as one rigid front block
+    or moving the linked subwoofer as one emitter; no individual front channel
+    can move independently in this mode.
 
     REW remains responsible for the acoustic response, crossover and EQ baseline;
     this function never alters them. Every session must explicitly declare HPF
@@ -57,8 +67,14 @@ def optimize_measured_system(
         raise TypeError("sessions must be a sequence of seven MeasurementSession objects")
     if len(sessions) != 7:
         raise ValueError("exactly seven sessions are required in A10D physical output order")
-    if alignment_scope not in {"front_stage", "all_emitters"}:
-        raise ValueError("alignment_scope must be front_stage or all_emitters")
+    if alignment_scope not in {"front_stage", "all_emitters", "front_subwoofer_rigid"}:
+        raise ValueError("alignment_scope must be front_stage, all_emitters or front_subwoofer_rigid")
+    if alignment_scope == "front_subwoofer_rigid":
+        if not isinstance(current_dsp_state, A10DDSPState):
+            raise TypeError("front_subwoofer_rigid scope requires the confirmed current_dsp_state")
+        current_dsp_state.require_confirmed_complete()
+    elif current_dsp_state is not None:
+        raise ValueError("current_dsp_state is accepted only for front_subwoofer_rigid scope")
     if any(not isinstance(session, MeasurementSession) for session in sessions):
         raise TypeError("every item in sessions must be a MeasurementSession")
     if len({id(session) for session in sessions}) != 7:
@@ -75,6 +91,11 @@ def optimize_measured_system(
             "system_context_fingerprint alone is not sufficient"
         )
     first_context = full_contexts[0]
+    if (alignment_scope == "front_subwoofer_rigid"
+            and first_context.dsp_state_fingerprint != current_dsp_state.fingerprint()):
+        raise ValueError(
+            "confirmed current DSP baseline does not match the DSP state used for these measurements"
+        )
     if any(
         session.system_context_fingerprint is not None
         and session.system_context_fingerprint != first_context.system_context_fingerprint
@@ -251,6 +272,26 @@ def optimize_measured_system(
     crossover_diagnostics = diagnose_acoustic_crossover_trends(
         first_grid, magnitude_db, usable_masks, configs,
     )
+    crossover_fingerprint = acoustic_crossover_system_fingerprint(configs)
+    if alignment_scope == "front_subwoofer_rigid":
+        current_emitters = current_dsp_state.as_emitter_dict()
+        current_delays = np.asarray(
+            [current_emitters[index].delay_ms for index in range(7)],
+            dtype=np.float64,
+        )
+        result = optimize_front_subwoofer_rigid_delay(
+            first_grid,
+            responses,
+            active_masks=usable_masks,
+            current_delay_ms=current_delays,
+            shift_candidates_ms=delay_candidates_ms,
+            phase_repeatability=phase_repeatability_weights,
+        )
+        return replace(
+            result,
+            acoustic_crossover_fingerprint=crossover_fingerprint,
+            crossover_diagnostics=crossover_diagnostics,
+        )
     result = optimize_system_alignment(
         first_grid,
         responses,
@@ -263,6 +304,6 @@ def optimize_measured_system(
     )
     return replace(
         result,
-        acoustic_crossover_fingerprint=acoustic_crossover_system_fingerprint(configs),
+        acoustic_crossover_fingerprint=crossover_fingerprint,
         crossover_diagnostics=crossover_diagnostics,
     )

@@ -6,6 +6,8 @@ entered/verified by the user and must never be described as hardware telemetry.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
 import math
 from typing import Mapping
 
@@ -87,6 +89,26 @@ class A10DDSPState:
 
     def as_emitter_dict(self) -> dict[int, A10DEmitterDSPState]:
         return dict(self.emitters)
+
+    def fingerprint(self) -> str:
+        """Return a stable fingerprint of the complete physical DSP baseline."""
+        self.require_confirmed_complete()
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "emitters": [
+                {
+                    "physical_index": index,
+                    "delay_ms": float(state.delay_ms),
+                    "polarity_deg": state.polarity_deg,
+                    "phase_rotation_deg": state.phase_rotation_deg,
+                }
+                for index, state in sorted(self.emitters)
+            ],
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        return "a10d-dsp-state-v1:" + hashlib.sha256(encoded).hexdigest()
 
     def to_snapshot_values(self) -> dict[str, int | float]:
         """Expand physical-emitter state into stable per-output snapshot keys."""

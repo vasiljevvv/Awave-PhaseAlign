@@ -58,7 +58,10 @@ def optimize_front_subwoofer_rigid_delay(
     f = np.asarray(frequency_hz, dtype=np.float64)
     h = np.asarray(responses, dtype=np.complex128)
     masks = np.asarray(active_masks)
-    baseline = np.asarray(current_delay_ms, dtype=np.float64)
+    raw_baseline = np.asarray(current_delay_ms)
+    if raw_baseline.dtype.kind not in "iuf":
+        raise ValueError("current_delay_ms must contain real numeric values")
+    baseline = np.asarray(raw_baseline, dtype=np.float64)
     raw_shifts = np.asarray(shift_candidates_ms)
     if f.ndim != 1 or len(f) < 3 or not np.all(np.isfinite(f)):
         raise ValueError("frequency_hz must be a finite 1D array with at least three bins")
@@ -89,7 +92,22 @@ def optimize_front_subwoofer_rigid_delay(
     front = (0, 1, 2, 3)
     subwoofer = (6,)
     objective_masks = masks[list(objective)]
-    objective_h = h[list(objective)]
+    objective_h_input = h[list(objective)]
+    active_objective_values = objective_h_input[objective_masks]
+    if active_objective_values.size == 0:
+        raise ValueError("objective group has no active measured response bins")
+    objective_scale = float(np.max(np.abs(active_objective_values)))
+    if not math.isfinite(objective_scale) or objective_scale <= 0.0:
+        raise ValueError("objective overlap has no numerically usable measured amplitude")
+    objective_h = np.zeros(objective_h_input.shape, dtype=np.complex128)
+    np.divide(
+        objective_h_input.real, objective_scale,
+        out=objective_h.real, where=objective_masks,
+    )
+    np.divide(
+        objective_h_input.imag, objective_scale,
+        out=objective_h.imag, where=objective_masks,
+    )
     objective_magnitudes = np.abs(objective_h)
     # The bass-sum objective is evaluated only where both R6 channels and
     # the subwoofer are simultaneously valid; pair-only bins are insufficient.

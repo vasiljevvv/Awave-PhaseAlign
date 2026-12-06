@@ -76,3 +76,18 @@ def test_snapshot_import_rejects_different_linked_subwoofer_settings():
     values["dsp.output_8.delay_ms"] = 1.0
     with pytest.raises(ValueError, match="linked subwoofer"):
         A10DDSPState.from_snapshot_values(values, user_confirmed=True)
+
+
+def test_confirmed_dsp_state_fingerprint_is_stable_and_tracks_every_physical_control():
+    state = _complete_state()
+    assert state.fingerprint() == _complete_state().fingerprint()
+    changed = A10DDSPState(
+        tuple(
+            (index, A10DEmitterDSPState(1.0 if index == 6 else 0.0, 0, 0))
+            for index in range(7)
+        ),
+        user_confirmed=True,
+    )
+    assert changed.fingerprint() != state.fingerprint()
+    with pytest.raises(RuntimeError, match="not explicitly user-confirmed"):
+        _complete_state(user_confirmed=False).fingerprint()
