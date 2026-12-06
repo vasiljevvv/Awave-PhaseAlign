@@ -25,7 +25,7 @@ Emitter indices follow physical A10D order: 0 CDT-L, 1 CDT-R, 2 front R6-L,
 | Front midbass stereo | 2, 3 | Left only; both emitters enabled by confirmed DSP routing |
 | Rear midbass stereo | 4, 5 | Left only; both emitters enabled by confirmed DSP routing |
 | Sub + front midbass | 2, 3, 6 | Left only; all three emitters enabled by confirmed DSP routing |
-| Front midbass + CDT | 0, 1, 2, 3 | Left only; all four emitters enabled by confirmed DSP routing |
+| Front midbass + CDT | 0, 1, 2, 3 | Left and right simultaneously; CDT-L and both R6 retain their left-input routes, CDT-R retains its right-input route |
 
 The right CDT timing marker remains on the right input and is played before and
 after the sweep. In the CDT stereo group, both channels receive the same sweep
@@ -33,9 +33,14 @@ during the sweep interval; the right-channel markers occur outside that
 interval. The dual-channel sweep is valid for a direct complex sum only because
 the two digital excitation waveforms are sample-identical and phase-synchronous.
 
-For all other groups, a left-only sweep is valid only when the user has confirmed
-that the configured A10D routing drives every listed active emitter from that
-input. The application cannot infer physical output wiring from a USB recording.
+The front-midbass-plus-CDT group uses both synchronized input channels. This is
+necessary because the individual measurement contract uses the left input for
+CDT-L and both R6 emitters, but the right input for CDT-R. A left-only group
+sweep would change the excitation route of CDT-R and invalidate a direct
+complex-sum comparison. For all remaining groups, a left-only sweep is valid
+only when the user has confirmed that the configured A10D routing drives every
+listed active emitter from that input. The application cannot infer physical
+output wiring from a USB recording.
 
 ## Compatibility gates
 
