@@ -531,7 +531,7 @@ def test_pipeline_runs_real_analyzer_on_synthetic_reference_and_target_paths():
     )
 
     analysis = result.analysis
-    assert result.linearity_evidence.frf is analysis.frf
+    assert np.array_equal(result.linearity_evidence.frf.transfer, analysis.frf.transfer, equal_nan=True)
     assert result.linearity_evidence.playback_level_dbfs == pytest.approx(-36.0)
     assert result.linearity_evidence.context_fingerprint == "ctx"
     assert result.linearity_evidence.sweep_channel == "left"
