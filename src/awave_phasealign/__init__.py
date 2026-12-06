@@ -16,6 +16,7 @@ from .signal_protocol import (
     analyze_capture, compute_complex_frf, compute_complex_frf_from_sweep, detect_two_markers, estimate_clock_drift, estimate_sweep_start_sample, resample_to_playback_clock, resample_nominal_sample_rate,
 )
 from .workflow import MeasurementState, MeasurementWorkflow
+from .guided_workflow import DSPConfigurationSnapshot, GuidedWorkflow, WorkflowAction, WorkflowJournalEntry, WorkflowStage
 from .session import LinearityCaptureEvidence, MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
 from .system_session_optimizer import optimize_measured_system
 from .group_session import GroupCaptureEvidence, GroupLevelCalibrationEvidence, GroupMeasurementResult, GroupMeasurementSession, IndividualEmitterEvidence, SystemSummationReport, build_system_summation_report
@@ -51,6 +52,7 @@ __all__ = [
     "CaptureAnalysis", "ClockEstimate", "ComplexFrequencyResponse", "MarkerDetection", "ProtocolConfig", "ProtocolSignal", "SweepDeconvolution",
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
     "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock", "resample_nominal_sample_rate",
+    "DSPConfigurationSnapshot", "GuidedWorkflow", "WorkflowAction", "WorkflowJournalEntry", "WorkflowStage",
     "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "GroupCaptureEvidence", "GroupLevelCalibrationEvidence", "GroupMeasurementResult", "GroupMeasurementSession", "IndividualEmitterEvidence", "SystemSummationReport", "build_system_summation_report", "LinearityCaptureEvidence", "SessionLinearityValidation", "SessionRepeatabilityResult", "optimize_measured_system",
     "A10D_SUMMATION_GROUPS", "ComplexSummationDiagnostic", "diagnose_complex_summation",
     "SummationMeasurementContext", "frequency_grid_fingerprint", "require_compatible_summation_contexts",
