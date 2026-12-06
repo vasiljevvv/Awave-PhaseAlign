@@ -418,6 +418,24 @@ def test_dsp_plan_composes_common_reference_delay_with_existing_reference_delay(
     assert "dsp.output_2.phase_rotation_deg" not in actions
 
 
+def test_dsp_plan_rejects_common_offset_that_pushes_reference_over_fifteen_ms():
+    result = _recommendations()
+    emitters = list(result.emitters)
+    emitters[1] = SimpleNamespace(
+        channel_group=(2,), is_reference=True, optimized=False,
+        delay_ms=2.5, phase_rotation_deg=0, polarity_inverted=False,
+    )
+    result = SimpleNamespace(**{
+        **vars(result), "emitters": tuple(emitters),
+        "common_delay_offset_ms": 2.5,
+    })
+    baseline_items = list(_baseline().emitters)
+    baseline_items[1] = (1, A10DEmitterDSPState(13.0, 180, 36))
+    baseline = A10DDSPState(tuple(baseline_items), True)
+    with pytest.raises(ValueError, match="common delay correction would exceed"):
+        build_dsp_adjustment_stage(result, baseline)
+
+
 def test_dsp_plan_rejects_reference_delay_inconsistent_with_common_offset():
     result = _recommendations()
     result = SimpleNamespace(**{
