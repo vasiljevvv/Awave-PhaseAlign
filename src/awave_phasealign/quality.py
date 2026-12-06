@@ -239,7 +239,12 @@ def assess_repeatability(
         transfer[:, common_valid] / np.maximum(magnitude[:, common_valid], 1e-15)
     )
     consistency = np.full(len(frequencies), np.nan, dtype=np.float64)
-    consistency[common_valid] = np.abs(np.mean(phase_vectors[:, common_valid], axis=0))
+    # The magnitude of a mean unit phasor is mathematically bounded by 1;
+    # clamp floating-point overshoot so downstream reliability validation
+    # receives values in the documented [0, 1] interval.
+    consistency[common_valid] = np.clip(
+        np.abs(np.mean(phase_vectors[:, common_valid], axis=0)), 0.0, 1.0,
+    )
     phase_std = np.full(len(frequencies), np.nan, dtype=np.float64)
     phase_std[common_valid] = np.rad2deg(
         np.sqrt(-2.0 * np.log(np.clip(consistency[common_valid], 1e-12, 1.0)))

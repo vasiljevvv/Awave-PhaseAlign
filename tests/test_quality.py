@@ -33,6 +33,8 @@ def test_identical_repeated_frfs_pass_repeatability_gate():
     assert report.magnitude_std_p95_db < 1e-10
     assert report.phase_std_p95_deg < 1e-5
     assert report.phase_consistency_p05 > 0.999999
+    assert np.all(report.phase_consistency[report.valid_bins] <= 1.0)
+    assert np.all(report.phase_consistency[report.valid_bins] >= 0.0)
 
 
 def test_repeatability_gate_rejects_magnitude_and_phase_variation():
