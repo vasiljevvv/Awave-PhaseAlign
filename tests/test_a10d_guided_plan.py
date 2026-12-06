@@ -648,7 +648,7 @@ def test_rigid_front_subwoofer_stage_outputs_only_concrete_delay_values():
     )
     assert actions["dsp-output-7-rigid-delay"].desired_value == 1.0
     assert actions["dsp-output-8-rigid-delay"].desired_value == 1.0
-    assert not any("output_5" in action.target or "output_6" in action.target
+    assert not any("output_5" in action.key or "output_6" in action.key
                    for action in stage.actions)
 
 
