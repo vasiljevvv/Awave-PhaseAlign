@@ -146,6 +146,45 @@ class IndividualEmitterEvidence:
 
 
 @dataclass(frozen=True)
+class GroupLevelCalibrationEvidence:
+    """Fixed-level calibration acquired with the exact active group and routing."""
+
+    calibration: LevelCalibrationResult
+    context_fingerprint: str
+    summation_context_fingerprint: str
+    active_emitter_indices: tuple[int, ...]
+    sweep_channel: str
+    routing_fingerprint: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.calibration, LevelCalibrationResult) or not self.calibration.accepted:
+            raise ValueError("group level calibration must be accepted")
+        if (not isinstance(self.context_fingerprint, str) or not self.context_fingerprint.strip()
+                or not isinstance(self.summation_context_fingerprint, str)
+                or not self.summation_context_fingerprint.strip()):
+            raise ValueError("group calibration context fingerprints are required")
+        if self.calibration.context_fingerprint != self.context_fingerprint:
+            raise ValueError("group calibration belongs to a different capture context")
+        if self.calibration.selected_level_dbfs is None or not self.calibration.reports:
+            raise ValueError("group calibration must retain its selected level and probe evidence")
+        if not np.isclose(
+            self.calibration.reports[-1].playback_level_dbfs,
+            self.calibration.selected_level_dbfs,
+            rtol=0.0, atol=1e-6,
+        ):
+            raise ValueError("group calibration probe level differs from its selected playback level")
+        if (not isinstance(self.active_emitter_indices, tuple)
+                or len(self.active_emitter_indices) < 2
+                or any(type(index) is not int or not 0 <= index < 7 for index in self.active_emitter_indices)
+                or len(set(self.active_emitter_indices)) != len(self.active_emitter_indices)):
+            raise ValueError("group calibration must name a valid unique active-emitter set")
+        if self.sweep_channel not in {"left", "right", "both"}:
+            raise ValueError("group calibration sweep channel must be left, right or both")
+        if not isinstance(self.routing_fingerprint, str) or not self.routing_fingerprint.strip():
+            raise ValueError("group calibration requires a confirmed routing fingerprint")
+
+
+@dataclass(frozen=True)
 class GroupCaptureEvidence:
     """One simultaneous group FRF and the exact confirmed excitation/routing metadata."""
 
