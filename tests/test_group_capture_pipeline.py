@@ -7,10 +7,11 @@ from awave_phasealign.audio_backend import (
 )
 from awave_phasealign.capture_pipeline import execute_group_protocol_capture
 from awave_phasealign.group_session import (
-    GroupMeasurementSession, IndividualEmitterEvidence,
+    GroupLevelCalibrationEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
 )
 from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
 from awave_phasealign.session import SessionLinearityValidation
+from awave_phasealign.quality import assess_repeatability
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse, ProtocolConfig, build_protocol
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 
@@ -132,16 +133,19 @@ def _group_session(context):
             reference_path_fingerprint="right-cdt-v1",
             playback_level_dbfs=-36.0,
             linearity_validation=validation,
+            repeatability_report=assess_repeatability((response, response)),
+            routing_confirmed=True,
         )
     return GroupMeasurementSession(
         "cdt_stereo", individual_evidence=evidence,
         individual_context=context, group_context=context,
         routing_fingerprint="cdt-route-confirmed", required_group_repeats=2,
+        routing_confirmed=True,
     )
 
 
 def _calibration():
-    return LevelCalibrationResult(
+    calibration = LevelCalibrationResult(
         accepted=True, selected_level_dbfs=-36.0,
         reports=(LevelProbeReport(
             playback_level_dbfs=-36.0, captured_peak_dbfs=-18.0,
@@ -149,6 +153,14 @@ def _calibration():
             snr_db=36.0, clipping_fraction=0.0, stable=True,
         ),),
         reasons=(), context_fingerprint="group-capture-context",
+    )
+    return GroupLevelCalibrationEvidence(
+        calibration=calibration,
+        context_fingerprint="group-capture-context",
+        summation_context_fingerprint=_context().fingerprint(),
+        active_emitter_indices=(0, 1),
+        sweep_channel="both",
+        routing_fingerprint="cdt-route-confirmed",
     )
 
 
