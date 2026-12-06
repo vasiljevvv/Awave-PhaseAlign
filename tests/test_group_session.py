@@ -308,8 +308,7 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
             required_group_repeats=2,
         )
         expected = sum(transfers[index] for index in emitter_indices)
-        route_overrides = {1: "left"} if group_name == "front_midbass_plus_cdt" else None
-        group_routes = _routes(emitter_indices, route_overrides)
+        group_routes = _routes(emitter_indices)
         for _ in range(2):
             session.add_capture(GroupCaptureEvidence(
                 response=_frf(frequency, expected),
@@ -332,11 +331,10 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
     assert report.individual_emitter_count == 7
     assert tuple(item.emitter_index for item in report.individual_evidence) == tuple(range(7))
     assert len(report.group_results) == 5
-    assert report.diagnostics_available == 4
-    assert report.inconclusive_or_rejected_groups == ("front_midbass_plus_cdt",)
-    blocked = next(item for item in report.group_results if item.group_name == "front_midbass_plus_cdt")
-    assert blocked.status == "emitter_excitation_route_mismatch"
-    assert blocked.route_mismatched_emitters == (1,)
+    assert report.diagnostics_available == 5
+    assert report.inconclusive_or_rejected_groups == ()
+    front_cdt = next(item for item in report.group_results if item.group_name == "front_midbass_plus_cdt")
+    assert front_cdt.status == "diagnostic_available"
     assert all(len(item.level_calibrations) == 2 for item in report.group_results)
 
 
@@ -416,3 +414,21 @@ def test_group_calibration_rejects_emitter_route_not_driven_by_sweep_input():
                 EmitterExcitationRoute(1, "right", "emitter-1-route"),
             ),
         )
+
+
+
+def test_front_midbass_plus_cdt_requires_synchronized_dual_channel_sweep():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    indices = (0, 1, 2, 3)
+    individual = {index: _individual(index, frequency, 0.5 + 0.1j) for index in indices}
+    session = GroupMeasurementSession(
+        "front_midbass_plus_cdt",
+        individual_evidence=individual,
+        individual_context=context,
+        group_context=context,
+        routing_fingerprint="front-cdt-dual-route",
+        routing_confirmed=True,
+        required_group_repeats=2,
+    )
+    assert session.expected_sweep_channel == "both"
