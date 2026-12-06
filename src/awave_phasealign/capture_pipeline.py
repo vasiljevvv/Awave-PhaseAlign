@@ -56,6 +56,7 @@ def execute_protocol_capture(
     total_timeout_s: float | None = None,
     capture_tail_s: float = 0.150,
     cancel_event: threading.Event | None = None,
+    commit_to_session: bool = True,
 ) -> CapturePipelineResult:
     """Capture one exact protocol playback and commit it to an active session.
 
@@ -75,8 +76,8 @@ def execute_protocol_capture(
         raise RuntimeError("a successful fixed-level calibration is required")
     input_format.validate(max_channels=input_device.max_input_channels)
     output_format.validate(max_channels=output_device.max_output_channels, allow_integer=False)
-    if protocol.sweep_channel not in {"left", "right"}:
-        raise ValueError("protocol sweep_channel must be left or right")
+    if protocol.sweep_channel not in {"left", "right", "both"}:
+        raise ValueError("protocol sweep_channel must be left, right or both")
     if output_format.sample_rate != protocol.sample_rate:
         raise ValueError("output rate must match protocol")
     if output_format.channels != 2 or output_format.dtype != "float32":
@@ -100,7 +101,7 @@ def execute_protocol_capture(
     signal = np.asarray(protocol.stereo, dtype=np.float32)
     if not np.all(np.isfinite(signal)) or float(np.max(np.abs(signal))) >= 1.0:
         raise ValueError("protocol playback samples are invalid")
-    sweep_index = 0 if protocol.sweep_channel == "left" else 1
+    sweep_indices = (0, 1) if protocol.sweep_channel == "both" else ((0,) if protocol.sweep_channel == "left" else (1,))
     sweep_start = protocol.sweep_start_sample
     sweep_end = sweep_start + protocol.sweep_length_samples
     if (sweep_start < 0 or protocol.sweep_length_samples < 1
@@ -108,11 +109,16 @@ def execute_protocol_capture(
         raise ValueError("protocol sweep bounds are invalid")
     # For right-reference measurements the marker and sweep share channel R;
     # measure the calibrated sweep level only inside its exact sample window.
-    sweep = signal[sweep_start:sweep_end, sweep_index]
-    sweep_peak = float(np.max(np.abs(sweep)))
+    sweep = signal[sweep_start:sweep_end, sweep_indices[0]]
+    if protocol.sweep_channel == "both" and not np.array_equal(
+        signal[sweep_start:sweep_end, 0], signal[sweep_start:sweep_end, 1]
+    ):
+        raise ValueError("stereo group sweep must use identical synchronized excitation on both channels")
     expected_peak = 10.0 ** (session.selected_level_dbfs / 20.0)
-    if not math.isclose(sweep_peak, expected_peak, rel_tol=2e-4, abs_tol=1e-7):
-        raise ValueError("protocol sweep level differs from the session's calibrated fixed level")
+    for sweep_index in sweep_indices:
+        sweep_peak = float(np.max(np.abs(signal[sweep_start:sweep_end, sweep_index])))
+        if not math.isclose(sweep_peak, expected_peak, rel_tol=2e-4, abs_tol=1e-7):
+            raise ValueError("protocol sweep level differs from the session's calibrated fixed level")
 
     # The right-CDT markers are a shared acoustic timing reference. Their
     # digital level belongs to the shared summation context, while the sweep
@@ -252,9 +258,12 @@ def execute_protocol_capture(
         analysis = analyze_capture(
             recording, protocol, capture_sample_rate=input_format.sample_rate,
         )
-        accepted = session.record_capture(
-            analysis, context_fingerprint=context_fingerprint,
-        )
+        if commit_to_session:
+            accepted = session.record_capture(
+                analysis, context_fingerprint=context_fingerprint,
+            )
+        else:
+            accepted = bool(analysis.quality.accepted and analysis.frf is not None)
         if not accepted:
             raise CapturePipelineError(
                 "signal analysis did not pass the single-capture quality gates",
