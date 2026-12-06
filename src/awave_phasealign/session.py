@@ -2,15 +2,36 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 import math
 
 from .acoustic_crossover import AcousticCrossoverConfig
 from .global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from .level_calibration import LevelCalibrationResult
-from .quality import MeasurementSeries, RepeatabilityReport
+from .quality import MeasurementSeries, RepeatabilityReport, assess_repeatability
 from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse
 from .summation_context import SummationMeasurementContext, frequency_grid_fingerprint
+from .linearity import LinearityReport, compare_level_responses
 from .workflow import MeasurementState, MeasurementWorkflow
+
+
+@dataclass(frozen=True)
+class SessionLinearityValidation:
+    """Auditable multi-level linearity gate bound to one acquisition context."""
+
+    accepted: bool
+    context_fingerprint: str
+    reference_path_fingerprint: str
+    low_level_dbfs: float
+    high_level_dbfs: float
+    low_repeatability: RepeatabilityReport
+    high_repeatability: RepeatabilityReport
+    comparison: LinearityReport
+    threshold_basis: str
+    threshold_basis_fingerprint: str
+    max_magnitude_delta_db: float
+    max_phase_delta_deg: float
+    reasons: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -72,6 +93,7 @@ class MeasurementSession:
             speaker_id, required_repeats=required_repeats
         )
         self._level_calibration: LevelCalibrationResult | None = None
+        self._linearity_validation: SessionLinearityValidation | None = None
 
     @property
     def summation_context(self) -> SummationMeasurementContext | None:
@@ -118,6 +140,11 @@ class MeasurementSession:
     def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
         """Read-only snapshot of accepted FRFs; callers cannot mutate the series."""
         return tuple(self._series.responses)
+
+    @property
+    def linearity_validation(self) -> SessionLinearityValidation | None:
+        """Accepted multi-level linearity evidence for this exact acquisition context."""
+        return self._linearity_validation
 
     @property
     def level_calibration(self) -> LevelCalibrationResult | None:
@@ -200,6 +227,7 @@ class MeasurementSession:
             # workflow in PLAYBACK_CAPTURE and do not consume a repeat.
             self._series.add(analysis.frf)
 
+        self._linearity_validation = None
         self._workflow.capture_finished()
         self._workflow.quality_result(ready)
         if ready:
@@ -226,6 +254,110 @@ class MeasurementSession:
             return SessionRepeatabilityResult(None, False, (str(exc),))
         self._workflow.repeatability_result(report.accepted)
         return SessionRepeatabilityResult(report, report.accepted, report.reasons)
+
+    def assess_linearity(
+        self,
+        low_level_responses: tuple[ComplexFrequencyResponse, ...],
+        high_level_responses: tuple[ComplexFrequencyResponse, ...],
+        *,
+        low_level_dbfs: float,
+        high_level_dbfs: float,
+        context_fingerprint: str,
+        reference_path_fingerprint: str,
+        threshold_basis: str,
+        threshold_basis_fingerprint: str,
+        max_magnitude_delta_db: float,
+        max_phase_delta_deg: float,
+        repeatability_min_relative_magnitude_db: float,
+        repeatability_max_magnitude_std_p95_db: float,
+        repeatability_max_phase_std_p95_deg: float,
+        repeatability_max_phase_std_max_deg: float,
+        repeatability_min_phase_consistency_p05: float,
+        min_compared_bins: int = 12,
+    ) -> SessionLinearityValidation:
+        """Validate repeatability at each of two levels, then compare their mean FRFs.
+
+        Every threshold is explicit and must have a traceable basis. This gate
+        is independent of the normal measurement series and does not silently
+        reuse arbitrary repeatability defaults.
+        """
+        if self._summation_context is None:
+            raise ValueError("multi-level linearity requires a complete summation measurement context")
+        if context_fingerprint != self._context_fingerprint:
+            raise ValueError("linearity context does not match the measurement session")
+        if reference_path_fingerprint != self._summation_context.reference_path_fingerprint:
+            raise ValueError("linearity reference path does not match the summation measurement context")
+        for name, value in (("low_level_dbfs", low_level_dbfs), ("high_level_dbfs", high_level_dbfs)):
+            if isinstance(value, bool) or not math.isfinite(value) or value > 0:
+                raise ValueError(f"{name} must be finite and non-positive")
+        if not low_level_dbfs < high_level_dbfs:
+            raise ValueError("low_level_dbfs must be lower than high_level_dbfs")
+        if not isinstance(threshold_basis, str) or not threshold_basis.strip():
+            raise ValueError("threshold_basis must explain the repeatability/uncertainty derivation")
+        if not isinstance(threshold_basis_fingerprint, str) or not threshold_basis_fingerprint.strip():
+            raise ValueError("threshold_basis_fingerprint must be non-empty")
+        if len(low_level_responses) < 2 or len(high_level_responses) < 2:
+            raise ValueError("at least two independent repeats are required at each excitation level")
+        all_responses = tuple(low_level_responses) + tuple(high_level_responses)
+        if any(not isinstance(item, ComplexFrequencyResponse) for item in all_responses):
+            raise TypeError("all linearity observations must be ComplexFrequencyResponse objects")
+        if any(item.time_origin_samples != all_responses[0].time_origin_samples for item in all_responses):
+            raise ValueError("all linearity observations must share one phase/time origin")
+
+        repeatability_kwargs = dict(
+            min_relative_magnitude_db=repeatability_min_relative_magnitude_db,
+            max_magnitude_std_p95_db=repeatability_max_magnitude_std_p95_db,
+            max_phase_std_p95_deg=repeatability_max_phase_std_p95_deg,
+            max_phase_std_max_deg=repeatability_max_phase_std_max_deg,
+            min_phase_consistency_p05=repeatability_min_phase_consistency_p05,
+        )
+        low_repeatability = assess_repeatability(low_level_responses, **repeatability_kwargs)
+        high_repeatability = assess_repeatability(high_level_responses, **repeatability_kwargs)
+        low_mean = SimpleNamespace(
+            frequencies_hz=low_repeatability.frequencies_hz,
+            transfer=low_repeatability.mean_transfer,
+            valid_bins=low_repeatability.valid_bins,
+            time_origin_samples=all_responses[0].time_origin_samples,
+        )
+        high_mean = SimpleNamespace(
+            frequencies_hz=high_repeatability.frequencies_hz,
+            transfer=high_repeatability.mean_transfer,
+            valid_bins=high_repeatability.valid_bins,
+            time_origin_samples=all_responses[0].time_origin_samples,
+        )
+        comparison = compare_level_responses(
+            low_mean, high_mean,
+            low_context_fingerprint=context_fingerprint,
+            high_context_fingerprint=context_fingerprint,
+            low_reference_fingerprint=reference_path_fingerprint,
+            high_reference_fingerprint=reference_path_fingerprint,
+            max_magnitude_delta_db=max_magnitude_delta_db,
+            max_phase_delta_deg=max_phase_delta_deg,
+            min_compared_bins=min_compared_bins,
+        )
+        reasons = []
+        if not low_repeatability.accepted:
+            reasons.extend(f"low-level repeatability: {item}" for item in low_repeatability.reasons)
+        if not high_repeatability.accepted:
+            reasons.extend(f"high-level repeatability: {item}" for item in high_repeatability.reasons)
+        reasons.extend(comparison.reasons)
+        validation = SessionLinearityValidation(
+            accepted=not reasons,
+            context_fingerprint=context_fingerprint,
+            reference_path_fingerprint=reference_path_fingerprint,
+            low_level_dbfs=float(low_level_dbfs),
+            high_level_dbfs=float(high_level_dbfs),
+            low_repeatability=low_repeatability,
+            high_repeatability=high_repeatability,
+            comparison=comparison,
+            threshold_basis=threshold_basis.strip(),
+            threshold_basis_fingerprint=threshold_basis_fingerprint,
+            max_magnitude_delta_db=float(max_magnitude_delta_db),
+            max_phase_delta_deg=float(max_phase_delta_deg),
+            reasons=tuple(reasons),
+        )
+        self._linearity_validation = validation
+        return validation
 
     def recommendation_presented(self) -> None:
         self._workflow.recommendation_presented()
@@ -266,3 +398,4 @@ class MeasurementSession:
             required_repeats=self._workflow.required_repeats,
         )
         self._level_calibration = None
+        self._linearity_validation = None
