@@ -821,15 +821,21 @@ def build_physical_delay_adjustment_stage(
             raise ValueError(f"physical target delay for emitter {index} must be within A10D 0..15 ms")
         channels = A10D_EMITTER_CHANNEL_GROUPS[index]
         previous = baseline[index].delay_ms
+        unchanged = math.isclose(float(target), float(previous), rel_tol=0.0, abs_tol=1e-9)
         for channel in channels:
-            if not math.isclose(float(target), float(previous), rel_tol=0.0, abs_tol=1e-9):
-                actions.append(WorkflowAction(
-                    f"physical-delay-output-{channel}",
-                    f"dsp.output_{channel}.delay_ms",
-                    "dsp",
-                    f"Установите абсолютную задержку выхода DSP {channel}: {float(target):.3f} мс. Это физическая коррекция по измеренному времени прихода и геометрии; отрицательные значения не используются. Полярность, Phase Rotation, кроссоверы и PEQ на этом этапе не меняйте.",
-                    float(target),
-                ))
+            instruction = (
+                f"Оставьте задержку выхода DSP {channel} без изменения: "
+                f"{float(target):.3f} мс."
+                if unchanged else
+                f"Установите абсолютную задержку выхода DSP {channel}: {float(target):.3f} мс."
+            )
+            actions.append(WorkflowAction(
+                f"physical-delay-output-{channel}",
+                f"dsp.output_{channel}.delay_ms",
+                "dsp",
+                instruction + " Значение рассчитано по измеренному времени прихода и геометрии; отрицательные значения не используются. Полярность, Phase Rotation, кроссоверы и PEQ на этом этапе не меняйте.",
+                float(target),
+            ))
     actions.append(WorkflowAction(
         "physical-delay-geometry-review",
         "alignment.physical_delay_geometry_review",
