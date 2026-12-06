@@ -20,7 +20,8 @@ class RearFillPolicy:
     minimum_attenuation_db: float = 10.0
     maximum_attenuation_db: float = 20.0
     high_frequency_content: str = "assess_before_reduction"
-    delay_policy: str = "moderate_after_front_arrival_measurement_required"
+    delay_policy: str = "shared_non_geometric_rear_fill_offset"
+    initial_additional_delay_ms: float = 3.0
     front_stage_optimizer_weight: float = 0.0
     requires_driver_seat_listening_check: bool = True
     supports_separate_rear_passenger_profile: bool = True
