@@ -82,6 +82,7 @@ def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
         session.add_capture(GroupCaptureEvidence(
             response=_frf(frequency, combined),
             context_fingerprint="system-v1",
+            summation_context_fingerprint=context.fingerprint(),
             reference_path_fingerprint="right-cdt-v1",
             playback_level_dbfs=-36.0,
             active_emitter_indices=(0, 1),
