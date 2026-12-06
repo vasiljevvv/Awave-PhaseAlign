@@ -123,8 +123,10 @@ class SessionLogController:
             return
         logger = self._logger
         try:
-            logger.exception("unhandled_application_exception", error)
-            logger.close(status="failed")
+            try:
+                logger.exception("unhandled_application_exception", error)
+            finally:
+                logger.close(status="failed")
         finally:
             self._logger = None
             self._stopped = True
