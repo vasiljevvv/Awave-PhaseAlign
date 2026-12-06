@@ -103,8 +103,11 @@ class IndividualEmitterEvidence:
         if any(item.time_origin_samples != snapshots[0].time_origin_samples for item in snapshots[1:]):
             raise ValueError("individual repeats must share the same phase time origin")
         if (self.repeatability_report.frequencies_hz.shape != reference_grid.shape
-                or not np.array_equal(self.repeatability_report.frequencies_hz, reference_grid)):
-            raise ValueError("individual repeatability report uses a different frequency grid")
+                or not np.array_equal(self.repeatability_report.frequencies_hz, reference_grid)
+                or self.repeatability_report.mean_transfer.shape != reference_grid.shape
+                or self.repeatability_report.valid_bins.shape != reference_grid.shape
+                or self.repeatability_report.valid_bins.dtype != np.bool_):
+            raise ValueError("individual repeatability report arrays use an incompatible frequency grid")
         object.__setattr__(self, "responses", snapshots)
 
     @classmethod
