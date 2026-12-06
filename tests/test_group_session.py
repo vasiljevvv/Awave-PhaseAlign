@@ -120,6 +120,8 @@ def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
     assert result.group_repeat_count == 2
     assert result.diagnostic.status == "available"
     assert result.diagnostic.weighted_rms_complex_residual_fraction == pytest.approx(0.0, abs=1e-14)
+    assert len(result.level_calibrations) == 2
+    assert all(item.calibration.selected_level_dbfs == -36.0 for item in result.level_calibrations)
 
 
 def test_group_session_rejects_wrong_active_emitters_or_sweep_route():
@@ -310,6 +312,7 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
     assert len(report.group_results) == 5
     assert report.diagnostics_available == 5
     assert report.inconclusive_or_rejected_groups == ()
+    assert all(len(item.level_calibrations) == 2 for item in report.group_results)
 
 
 def test_system_summation_report_rejects_missing_group_measurement():
