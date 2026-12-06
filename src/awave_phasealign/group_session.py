@@ -353,12 +353,9 @@ class GroupMeasurementSession:
         individual = np.zeros((7, len(frequency)), dtype=np.complex128)
         individual_masks = np.zeros((7, len(frequency)), dtype=bool)
         for index, evidence in self._individual.items():
-            responses = evidence.responses
-            common = np.logical_and.reduce([item.valid_bins for item in responses])
-            individual[index, common] = np.mean(
-                np.stack([item.transfer[common] for item in responses]), axis=0
-            )
-            individual_masks[index] = common
+            report = evidence.repeatability_report
+            individual[index] = np.asarray(report.mean_transfer, dtype=np.complex128)
+            individual_masks[index] = np.asarray(report.valid_bins, dtype=bool)
         group_responses = [item.response for item in self._captures]
         try:
             group_repeatability = assess_repeatability(group_responses)
