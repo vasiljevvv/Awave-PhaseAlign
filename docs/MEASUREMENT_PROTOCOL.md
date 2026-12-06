@@ -189,7 +189,7 @@ omitted when either compared complex magnitude is too small.
 ## Multi-level linearity diagnostic
 
 Before a measured complex FRF is used to validate a group sum, the same
-physical emitter must be measured at two or more calibrated sweep levels.
+physical emitter must be measured at two calibrated sweep levels.
 Each sweep is normalized by its own exact generated digital excitation
 X(f); for a linear time-invariant path, changing the playback level scales
 both the captured response and excitation equally and leaves H(f)=Y(f)/X(f)
