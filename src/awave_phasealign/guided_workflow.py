@@ -276,6 +276,23 @@ class GuidedWorkflow:
                 stage_ids=new_stage_ids,
                 stage_count=len(stages),
                 stage_index=self._stage_index,
+                stages=[
+                    {
+                        "stage_id": stage.stage_id,
+                        "title": stage.title,
+                        "actions": [
+                            {
+                                "action_id": action.action_id,
+                                "key": action.key,
+                                "category": action.category,
+                                "instruction": action.instruction,
+                                "desired_value": action.desired_value,
+                            }
+                            for action in stage.actions
+                        ],
+                    }
+                    for stage in stages
+                ],
             )
 
     def require_stage_confirmation(self, stage_id: str) -> None:
