@@ -1,0 +1,213 @@
+"""Concrete, UI-independent setup instructions for the Awave A10D signal routes.
+
+These plans describe the already-agreed measurement routing contract. They do
+not assume that the DSP can be read or written by the application; every action
+must be performed and acknowledged by the user.
+"""
+from __future__ import annotations
+
+import math
+from typing import Iterable
+
+from .global_optimizer import (
+    A10D_EMITTER_CHANNEL_GROUPS,
+    A10D_REFERENCE_EMITTER_INDEX,
+)
+from .guided_workflow import WorkflowAction, WorkflowStage
+from .summation_diagnostics import A10D_SUMMATION_GROUPS
+
+
+# Physical emitter order: CDT-L, CDT-R, front R6-L/R, rear Tonemix-L/R, sub.
+_EMITTER_NAMES = (
+    "CDT ES-02A — левый",
+    "CDT ES-02A — правый (референс)",
+    "Best Balance R6 — левый",
+    "Best Balance R6 — правый",
+    "Tonemix ICN-6MW — левый",
+    "Tonemix ICN-6MW — правый",
+    "Recoil PW10D2 — сабвуфер (выходы 7+8)",
+)
+_INDIVIDUAL_INPUTS = ("left", "right", "left", "left", "left", "left", "left")
+_GROUP_INPUTS = {
+    "cdt_stereo": "both",
+    "front_midbass_stereo": "left",
+    "rear_midbass_stereo": "left",
+    "subwoofer_plus_front_midbass": "left",
+    "front_midbass_plus_cdt": "both",
+}
+_GROUP_TITLES = {
+    "cdt_stereo": "Суммарное измерение пары CDT",
+    "front_midbass_stereo": "Суммарное измерение передних мидбасов R6",
+    "rear_midbass_stereo": "Суммарное измерение тыловых мидбасов Tonemix",
+    "subwoofer_plus_front_midbass": "Суммарное измерение сабвуфера и передних R6",
+    "front_midbass_plus_cdt": "Суммарное измерение передней полосы: CDT + R6",
+}
+
+
+def _route_actions(stage_prefix: str, active_emitters: Iterable[int], input_channel: str):
+    active = set(active_emitters)
+    if any(type(index) is not int or not 0 <= index < 7 for index in active):
+        raise ValueError("active emitter indices must be integers from 0 through 6")
+    if input_channel not in {"left", "right", "both"}:
+        raise ValueError("input_channel must be left, right or both")
+
+    # Output 2 remains routed for the right-channel acoustic reference markers.
+    # When it is not part of the sweep group, the sweep is on the left input and
+    # therefore does not excite it.
+    enabled_outputs = {
+        channel
+        for index in active
+        for channel in A10D_EMITTER_CHANNEL_GROUPS[index]
+    }
+    enabled_outputs.add(2)
+    actions = [
+        WorkflowAction(
+            f"{stage_prefix}-playback-input",
+            f"routing.playback_input",
+            "routing",
+            (
+                "Настройте матрицу DSP: тестовый сигнал должен поступать "
+                f"с {input_channel.upper()} входа"
+                if input_channel != "both"
+                else "Настройте матрицу DSP: одинаковый тестовый сигнал должен поступать одновременно с LEFT и RIGHT входов"
+            ),
+            input_channel,
+        ),
+        WorkflowAction(
+            f"{stage_prefix}-reference-path",
+            "routing.reference_marker",
+            "routing",
+            "Сохраните путь референса: RIGHT-вход → выход 2 → правый CDT ES-02A. Он воспроизводит оба акустических маркера",
+            "right_input_to_output_2",
+        ),
+    ]
+    for channel in range(1, 9):
+        enabled = channel in enabled_outputs
+        actions.append(WorkflowAction(
+            f"{stage_prefix}-output-{channel}",
+            f"routing.output_{channel}.enabled",
+            "routing",
+            (
+                f"Оставьте выход DSP {channel} включённым для текущего измерения"
+                if enabled
+                else f"Отключите/заглушите выход DSP {channel} на время текущего измерения"
+            ),
+            enabled,
+        ))
+    if 7 in enabled_outputs or 8 in enabled_outputs:
+        # The subwoofer is one physical emitter and must use the linked output pair.
+        if not {7, 8}.issubset(enabled_outputs):
+            raise RuntimeError("subwoofer routing must enable linked outputs 7 and 8 together")
+    return tuple(actions)
+
+
+def build_individual_routing_stage(emitter_index: int) -> WorkflowStage:
+    """Create the required routing instructions for one physical emitter."""
+    if type(emitter_index) is not int or not 0 <= emitter_index < 7:
+        raise ValueError("emitter_index must be an integer from 0 through 6")
+    channels = A10D_EMITTER_CHANNEL_GROUPS[emitter_index]
+    title = _EMITTER_NAMES[emitter_index]
+    actions = list(_route_actions(
+        f"individual-{emitter_index}",
+        (emitter_index,),
+        _INDIVIDUAL_INPUTS[emitter_index],
+    ))
+    actions.append(WorkflowAction(
+        f"individual-{emitter_index}-verify-speaker",
+        f"routing.emitter_{emitter_index}.identity",
+        "routing",
+        f"Проверьте физическое соответствие: {_EMITTER_NAMES[emitter_index]} подключён к выходу(ам) DSP {', '.join(map(str, channels))}",
+        title,
+    ))
+    return WorkflowStage(
+        f"route-individual-emitter-{emitter_index}",
+        f"Маршрутизация: {title}",
+        tuple(actions),
+    )
+
+
+def build_group_routing_stage(group_name: str) -> WorkflowStage:
+    """Create routing instructions for a supported simultaneous group capture."""
+    definitions = dict(A10D_SUMMATION_GROUPS)
+    if group_name not in definitions:
+        raise ValueError(f"unsupported A10D measurement group: {group_name}")
+    emitter_indices = definitions[group_name]
+    actions = list(_route_actions(
+        f"group-{group_name}", emitter_indices, _GROUP_INPUTS[group_name]
+    ))
+    names = ", ".join(_EMITTER_NAMES[index] for index in emitter_indices)
+    actions.append(WorkflowAction(
+        f"group-{group_name}-verify-members",
+        f"routing.group_{group_name}.members",
+        "routing",
+        f"Убедитесь, что одновременно активны только участники группы: {names}. Выход 2 также остаётся для референсных маркеров",
+        ",".join(str(index) for index in emitter_indices),
+    ))
+    return WorkflowStage(
+        f"route-group-{group_name}",
+        _GROUP_TITLES[group_name],
+        tuple(actions),
+    )
+
+
+def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
+    """Translate a validated optimizer result into manual A10D DSP instructions.
+
+    The right CDT on output 2 is the fixed acoustic reference and is not
+    modified here. Polarity and Phase Rotation remain separate controls.
+    """
+    emitters = getattr(recommendations, "emitters", None)
+    if not isinstance(emitters, tuple) or len(emitters) != 7:
+        raise ValueError("recommendations must contain exactly seven ordered emitter results")
+    actions = []
+    seen_channels: set[int] = set()
+    for index, result in enumerate(emitters):
+        expected_channels = A10D_EMITTER_CHANNEL_GROUPS[index]
+        if tuple(getattr(result, "channel_group", ())) != expected_channels:
+            raise ValueError("optimizer emitter order/channel groups do not match A10D physical outputs")
+        if index == A10D_REFERENCE_EMITTER_INDEX:
+            continue
+        delay = getattr(result, "delay_ms", None)
+        phase = getattr(result, "phase_rotation_deg", None)
+        inverted = getattr(result, "polarity_inverted", None)
+        if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not math.isfinite(delay) or not 0 <= delay <= 15:
+            raise ValueError(f"invalid A10D delay recommendation for emitter {index}: expected 0..15 ms")
+        if type(phase) is not int or not 0 <= phase <= 360 or phase % 6:
+            raise ValueError(f"invalid A10D Phase Rotation recommendation for emitter {index}: expected 0..360 in 6-degree steps")
+        if not isinstance(inverted, bool):
+            raise ValueError(f"invalid polarity recommendation for emitter {index}")
+        polarity = 180 if inverted else 0
+        for channel in expected_channels:
+            if channel in seen_channels:
+                raise ValueError("optimizer result contains duplicate DSP output channels")
+            seen_channels.add(channel)
+            actions.extend((
+                WorkflowAction(
+                    f"dsp-output-{channel}-delay",
+                    f"dsp.output_{channel}.delay_ms",
+                    "dsp",
+                    f"Вручную установите задержку выхода {channel}: {float(delay):.3f} мс",
+                    float(delay),
+                ),
+                WorkflowAction(
+                    f"dsp-output-{channel}-polarity",
+                    f"dsp.output_{channel}.polarity_deg",
+                    "dsp",
+                    f"Вручную установите переключатель полярности выхода {channel}: {polarity}°",
+                    polarity,
+                ),
+                WorkflowAction(
+                    f"dsp-output-{channel}-phase-rotation",
+                    f"dsp.output_{channel}.phase_rotation_deg",
+                    "dsp",
+                    f"Вручную установите Phase Rotation выхода {channel}: {phase}° (шаг 6°)",
+                    phase,
+                ),
+            ))
+    if seen_channels != {1, 3, 4, 5, 6, 7, 8}:
+        raise ValueError("optimizer result does not cover every non-reference A10D output")
+    return WorkflowStage(
+        "apply-alignment-recommendations",
+        "Внесение рекомендаций фазового и временного согласования",
+        tuple(actions),
+    )
