@@ -177,3 +177,37 @@ def test_guided_workflow_rejects_routing_stage_that_was_later_overwritten():
     with pytest.raises(RuntimeError, match="configuration has since changed"):
         workflow.require_stage_confirmation("route-left")
     workflow.require_stage_confirmation("route-right")
+
+
+def test_guided_workflow_restores_history_after_later_stage_overwrites_route():
+    stages = (
+        WorkflowStage(
+            "route-left", "Route LEFT",
+            (
+                WorkflowAction("input-left", "routing.input", "routing", "Use LEFT input", "left"),
+                WorkflowAction("output-left", "routing.output_1", "routing", "Enable output 1", True),
+            ),
+        ),
+        WorkflowStage(
+            "route-right", "Route RIGHT",
+            (
+                WorkflowAction("input-right", "routing.input", "routing", "Use RIGHT input", "right"),
+                WorkflowAction("output-right", "routing.output_1", "routing", "Disable output 1", False),
+            ),
+        ),
+    )
+    workflow = GuidedWorkflow(stages)
+    workflow.confirm_current_stage(("input-left", "output-left"))
+    workflow.advance()
+    workflow.confirm_current_stage(("input-right", "output-right"))
+
+    restored = GuidedWorkflow.from_dict(stages, workflow.to_dict())
+    assert restored.current_stage.stage_id == "route-right"
+    assert restored.current_stage_confirmed
+    assert restored.confirmed_snapshot.as_dict() == {
+        "routing.input": "right",
+        "routing.output_1": False,
+    }
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        restored.require_stage_confirmation("route-left")
+    restored.require_stage_confirmation("route-right")
