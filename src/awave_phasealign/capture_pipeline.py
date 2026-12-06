@@ -389,5 +389,6 @@ def execute_group_protocol_capture(
         active_emitter_indices=group_session.emitter_indices,
         sweep_channel=protocol.sweep_channel,
         routing_fingerprint=group_session.routing_fingerprint,
+        level_calibration=calibration,
     ))
     return result
