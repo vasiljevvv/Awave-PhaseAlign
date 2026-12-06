@@ -157,3 +157,23 @@ def test_guided_workflow_restores_acknowledged_but_not_yet_advanced_stage():
         restored.confirm_current_stage(("route-cdt-r", "mute-others"))
     restored.advance()
     assert restored.current_stage.stage_id == "alignment"
+
+
+def test_guided_workflow_rejects_routing_stage_that_was_later_overwritten():
+    stages = (
+        WorkflowStage(
+            "route-left", "Route left input",
+            (WorkflowAction("left", "routing.input", "routing", "Use left input", "left"),),
+        ),
+        WorkflowStage(
+            "route-right", "Route right input",
+            (WorkflowAction("right", "routing.input", "routing", "Use right input", "right"),),
+        ),
+    )
+    workflow = GuidedWorkflow(stages)
+    workflow.confirm_current_stage(("left",))
+    workflow.advance()
+    workflow.confirm_current_stage(("right",))
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        workflow.require_stage_confirmation("route-left")
+    workflow.require_stage_confirmation("route-right")
