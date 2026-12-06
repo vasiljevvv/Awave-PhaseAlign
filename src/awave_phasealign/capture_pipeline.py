@@ -67,6 +67,7 @@ def execute_protocol_capture(
     """
     if session.state is not MeasurementState.PLAYBACK_CAPTURE:
         raise RuntimeError("measurement session must be in PLAYBACK_CAPTURE")
+    session.validate_guided_routing()
     protocol.validate()
     if cancel_event is not None and not isinstance(cancel_event, threading.Event):
         raise TypeError("cancel_event must be a threading.Event when supplied")
@@ -343,6 +344,7 @@ def execute_group_protocol_capture(
     """
     if not isinstance(group_session, GroupMeasurementSession):
         raise TypeError("group_session must be a GroupMeasurementSession")
+    group_session.validate_guided_routing()
     protocol.validate()
     if not isinstance(calibration, GroupLevelCalibrationEvidence):
         raise TypeError("calibration must be GroupLevelCalibrationEvidence")
