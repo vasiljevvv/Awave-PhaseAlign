@@ -456,11 +456,13 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
     captured = {}
 
     def fake_optimizer(frequency_hz, responses, *, active_masks,
-                       delay_candidates_ms, allow_polarity_inversion=True,
-                       max_iterations=20, alignment_scope="all_emitters"):
+                       delay_candidates_ms, phase_repeatability=None,
+                       allow_polarity_inversion=True, max_iterations=20,
+                       alignment_scope="all_emitters"):
         captured["frequency_hz"] = frequency_hz.copy()
         captured["responses"] = responses.copy()
         captured["active_masks"] = active_masks.copy()
+        captured["phase_repeatability"] = phase_repeatability.copy()
         captured["alignment_scope"] = alignment_scope
         return SystemAlignmentResult(
             emitters=(), score=0.0, iterations=0, converged=False,
@@ -483,6 +485,13 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
     assert result.crossover_diagnostics[0].filter_kind == "HPF"
     assert result.crossover_diagnostics[0].status == "no_directional_trend"
     assert np.count_nonzero(captured["active_masks"][0]) == len(frequencies) - 6
+    assert captured["phase_repeatability"].shape == (7, len(frequencies))
+    assert not captured["phase_repeatability"][0, ~captured["active_masks"][0]].any()
+    np.testing.assert_allclose(
+        captured["phase_repeatability"][0, captured["active_masks"][0]],
+        sessions[0].repeatability_result.report.phase_consistency[captured["active_masks"][0]],
+        rtol=0.0, atol=1e-12,
+    )
     np.testing.assert_allclose(
         captured["responses"][0, captured["active_masks"][0]],
         expected_mean, rtol=0.0, atol=1e-12,
@@ -603,8 +612,9 @@ def test_system_optimizer_defaults_to_front_stage_scope_and_can_opt_in_all_emitt
     observed = []
 
     def fake_optimizer(frequency_hz, responses, *, active_masks,
-                       delay_candidates_ms, allow_polarity_inversion=True,
-                       max_iterations=20, alignment_scope="all_emitters"):
+                       delay_candidates_ms, phase_repeatability=None,
+                       allow_polarity_inversion=True, max_iterations=20,
+                       alignment_scope="all_emitters"):
         observed.append(alignment_scope)
         return SystemAlignmentResult(
             emitters=(), score=0.0, iterations=0, converged=False,
