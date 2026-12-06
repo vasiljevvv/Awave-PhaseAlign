@@ -380,6 +380,32 @@ def _refine_marker_pair_separation(
     return float(corrected_second), similarity
 
 
+def _scale_marker_template_for_capture_clock(
+    template: np.ndarray,
+    capture_samples_per_playback_sample: float,
+) -> np.ndarray:
+    """Resample the marker template onto the estimated capture-clock grid."""
+    values = np.asarray(template, dtype=np.float64)
+    ratio = float(capture_samples_per_playback_sample)
+    if values.ndim != 1 or len(values) < 16 or not np.all(np.isfinite(values)):
+        raise ValueError("marker template must be a finite one-dimensional signal")
+    if not np.isfinite(ratio) or ratio <= 0:
+        raise ValueError("capture clock ratio must be positive and finite")
+    if abs(ratio - 1.0) < 1e-14:
+        return values.copy()
+
+    output_count = max(16, int(np.floor((len(values) - 1) * ratio)) + 1)
+    padding = 64
+    padded = np.pad(values, (padding, padding))
+    playback_positions = (
+        np.arange(output_count, dtype=np.float64) / ratio + padding
+    )
+    scaled = _sample_fractional_positions(padded, playback_positions)
+    if not np.all(np.isfinite(scaled)) or float(np.dot(scaled, scaled)) <= 1e-24:
+        raise ArithmeticError("clock-scaled marker template is invalid")
+    return scaled
+
+
 def _refine_template_peak(
     recording: np.ndarray, template: np.ndarray, coarse_position: int
 ) -> float:
@@ -532,9 +558,18 @@ def detect_two_markers(
     if second_peak < min_normalized_peak:
         raise ValueError(f"second marker not detected reliably ({second_peak:.3f})")
 
-    p1 = _refine_template_peak(x, template, first_idx)
-    p2 = _refine_template_peak(x, template, second_idx)
-    p2, _pair_similarity = _refine_marker_pair_separation(x, p1, p2, len(template))
+    # The capture clock stretches/compresses the marker waveform as well as
+    # its separation. Estimate the coarse clock scale from the integer peaks,
+    # then fit both absolute arrivals with a template on that capture grid.
+    coarse_clock_ratio = (second_idx - first_idx) / expected_separation_samples
+    capture_template = _scale_marker_template_for_capture_clock(
+        template, coarse_clock_ratio,
+    )
+    p1 = _refine_template_peak(x, capture_template, first_idx)
+    p2 = _refine_template_peak(x, capture_template, second_idx)
+    p2, _pair_similarity = _refine_marker_pair_separation(
+        x, p1, p2, len(capture_template),
+    )
     return MarkerDetection(float(p1), first_peak), MarkerDetection(float(p2), second_peak)
 
 

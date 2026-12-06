@@ -1881,7 +1881,7 @@ def test_marker_clock_estimate_recovers_fractional_clock_scale_and_capture_offse
     # Synthetic constant-clock-scale model: capture offset affects absolute
     # marker positions but must cancel from the inter-marker clock estimate.
     assert abs(detected[0].sample_position - expected_first) < 0.10
-    assert abs(estimate.ratio - clock_ratio) < 2e-6
+    assert abs(estimate.capture_samples_per_playback_sample - clock_ratio) < 2e-6
     assert abs(estimate.drift_ppm - (clock_ratio - 1.0) * 1_000_000) < 2.0
     assert min(detected[0].normalized_peak, detected[1].normalized_peak) > 0.20
 
