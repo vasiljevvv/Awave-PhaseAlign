@@ -270,3 +270,21 @@ def test_a10d_measurement_workflow_can_omit_group_stages_without_weakening_indiv
     assert [stage.stage_id for stage in stages[1:]] == [
         f"route-individual-emitter-{index}" for index in range(7)
     ]
+
+
+def test_public_package_exports_canonical_guided_plan_builders():
+    from awave_phasealign import (
+        build_acoustic_crossover_metadata_stage,
+        build_a10d_measurement_workflow_stages,
+        build_dsp_adjustment_stage,
+        build_group_routing_stage,
+        build_individual_routing_stage,
+    )
+
+    assert all(callable(item) for item in (
+        build_acoustic_crossover_metadata_stage,
+        build_a10d_measurement_workflow_stages,
+        build_dsp_adjustment_stage,
+        build_group_routing_stage,
+        build_individual_routing_stage,
+    ))
