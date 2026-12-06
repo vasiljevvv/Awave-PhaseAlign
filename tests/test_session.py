@@ -1,4 +1,5 @@
 from dataclasses import replace
+import json
 import numpy as np
 import pytest
 
@@ -10,6 +11,7 @@ from awave_phasealign.quality import (
     SweepSnrReport,
 )
 from awave_phasealign.session import LinearityCaptureEvidence, MeasurementSession
+from awave_phasealign.session_logging import SessionLogger
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from awave_phasealign.signal_protocol import (
     CaptureAnalysis,
@@ -120,10 +122,10 @@ def _summation_context(frequencies, *, playback_level_dbfs=-36.0):
     )
 
 
-def _ready_session(required_repeats=3):
+def _ready_session(required_repeats=3, session_logger=None):
     session = MeasurementSession(
         "front_left", context_fingerprint="setup-v1",
-        required_repeats=required_repeats,
+        required_repeats=required_repeats, session_logger=session_logger,
     )
     session.routing_prepared()
     session.confirm_routing()
@@ -221,8 +223,9 @@ def test_session_requires_nonempty_measurement_context_fingerprint():
 
 
 
-def test_session_fails_closed_when_series_repeatability_is_not_assessable():
-    session = _ready_session(required_repeats=2)
+def test_session_fails_closed_when_series_repeatability_is_not_assessable(tmp_path):
+    logger = SessionLogger.start(tmp_path)
+    session = _ready_session(required_repeats=2, session_logger=logger)
     assert session.record_capture(
         _analysis(valid_range=(0, 3)), context_fingerprint="setup-v1"
     )
@@ -235,6 +238,12 @@ def test_session_fails_closed_when_series_repeatability_is_not_assessable():
     assert result.report is None
     assert "no common valid bins" in result.reasons[0]
     assert session.state is MeasurementState.RETRY
+    logger.close()
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    failure = next(item for item in records if item["event"] == "repeatability_assessed")
+    assert failure["details"]["accepted"] is False
+    assert failure["details"]["status"] == "inconclusive"
+    assert "no common valid bins" in failure["details"]["reasons"][0]
 
 
 
