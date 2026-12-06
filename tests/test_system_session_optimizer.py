@@ -183,6 +183,7 @@ def test_system_optimizer_consumes_only_repeatability_accepted_sessions():
     assert result.phase_model_verified is False
     assert result.coherence_was_supplied is False
     assert result.phase_repeatability_was_supplied is True
+    assert result.source_dsp_state_fingerprint == sessions[0].summation_context.dsp_state_fingerprint
 
 
 def test_system_optimizer_averages_extreme_finite_complex_frfs_without_overflow():
