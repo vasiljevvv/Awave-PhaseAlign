@@ -182,7 +182,7 @@ def test_group_capture_pipeline_commits_only_group_evidence(monkeypatch):
     monkeypatch.setattr(
         pipeline, "analyze_capture",
         lambda recording, protocol, *, capture_sample_rate: SimpleNamespace(
-            quality=SimpleNamespace(accepted=True), frf=combined_response,
+            quality=SimpleNamespace(accepted=True), capture_quality_ready=True, frf=combined_response,
         ),
     )
     protocol = build_protocol(ProtocolConfig(

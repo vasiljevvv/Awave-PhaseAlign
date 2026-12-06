@@ -1776,6 +1776,62 @@ def test_marker_timing_repeatability_under_independent_capture_noise():
     assert np.std(positions, ddof=1) < 0.10
 
 
+
+@pytest.mark.parametrize("noise_ratio", [0.03, 0.10, 0.20])
+@pytest.mark.parametrize("noise_filter", [
+    np.array([1.0]),
+    np.array([1.0, 0.5, 0.25]),
+    np.array([1.0, -0.8]),
+])
+def test_marker_pair_timing_with_noise_spectrum_and_shared_multipath(
+    noise_ratio, noise_filter,
+):
+    protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
+    marker = protocol.stereo[
+        protocol.marker_1_sample:protocol.marker_1_sample + protocol.marker_length_samples, 1
+    ]
+    first_position, second_position = 2_500, 8_500
+    separation = second_position - first_position
+
+    # A fixed linear reference path: direct arrival and two delayed reflections.
+    path = np.zeros(721, dtype=np.float64)
+    path[0] = 1.0
+    path[173] = 0.42
+    path[720] = 0.18
+    received = np.convolve(marker, path)
+    marker_rms = float(np.sqrt(np.mean(received * received)))
+    noise_filter = np.asarray(noise_filter, dtype=np.float64)
+    errors = []
+    peak_scores = []
+
+    for seed in range(5):
+        recording = np.zeros(13_000, dtype=np.float64)
+        recording[first_position:first_position + len(received)] += received
+        recording[second_position:second_position + len(received)] += received
+        white = np.random.default_rng(seed + 100).normal(0.0, 1.0, len(recording))
+        colored = np.convolve(white, noise_filter, mode="same")
+        colored /= max(float(np.std(colored)), np.finfo(np.float64).tiny)
+        recording += colored * marker_rms * noise_ratio
+
+        detected = detect_two_markers(
+            recording,
+            marker,
+            expected_separation_samples=separation,
+            expected_first_marker_sample=first_position,
+            first_marker_search_radius_samples=100,
+            max_separation_error_ppm=100,
+        )
+        errors.append(
+            (detected[1].sample_position - detected[0].sample_position) - separation
+        )
+        peak_scores.extend((detected[0].normalized_peak, detected[1].normalized_peak))
+
+    # The relative interval should remain stable when both markers share the
+    # same linear multipath response. This is a synthetic bound, not a hardware
+    # timing-accuracy or universal in-car SNR specification.
+    assert max(abs(error) for error in errors) < 1.0
+    assert min(peak_scores) > 0.20
+
 def test_marker_detector_rejects_noise_without_a_reference_marker():
     protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3))
     marker = protocol.stereo[
