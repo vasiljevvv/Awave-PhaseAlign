@@ -172,7 +172,22 @@ def optimize_measured_system(
         ])
         if not np.all(np.isfinite(stacked[:, selected])):
             raise ValueError(f"session {index} contains non-finite transfer values in jointly valid bins")
-        responses[index, selected] = np.mean(stacked[:, selected], axis=0)
+        selected_transfers = stacked[:, selected]
+        # Scale real and imaginary components before averaging. A direct
+        # complex mean can overflow its intermediate sum even when the
+        # mathematical mean of finite inputs is itself representable.
+        component_scale = max(
+            float(np.max(np.abs(selected_transfers.real))),
+            float(np.max(np.abs(selected_transfers.imag))),
+        )
+        if component_scale > 0.0:
+            mean_transfer = (
+                np.mean(selected_transfers / component_scale, axis=0)
+                * component_scale
+            )
+        else:
+            mean_transfer = np.zeros(selected_transfers.shape[1], dtype=np.complex128)
+        responses[index, selected] = mean_transfer
         usable_masks[index] = selected
 
     configs = tuple(session.acoustic_crossover for session in sessions)

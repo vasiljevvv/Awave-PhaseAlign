@@ -181,6 +181,24 @@ def test_system_optimizer_consumes_only_repeatability_accepted_sessions():
     assert result.coherence_was_supplied is False
 
 
+def test_system_optimizer_averages_extreme_finite_complex_frfs_without_overflow():
+    frequencies = np.linspace(100.0, 1000.0, 32)
+    sessions = _seven_sessions(frequencies)
+    extreme = np.full(len(frequencies), 1e308 + 1e308j, dtype=np.complex128)
+    for session in sessions:
+        session._series.responses[:] = [
+            replace(response, transfer=extreme.copy())
+            for response in session._series.responses
+        ]
+
+    result = optimize_measured_system(
+        sessions, delay_candidates_ms=np.array([0.0]),
+    )
+
+    assert np.isfinite(result.score)
+    assert result.score == pytest.approx(1.0, abs=1e-12)
+
+
 def test_system_optimizer_rejects_session_before_repeatability_gate():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
