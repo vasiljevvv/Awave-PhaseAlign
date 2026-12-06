@@ -736,3 +736,59 @@ def test_rear_pair_stage_rejects_stale_baseline_and_front_changes():
                   target_delays_ms=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0))
     with pytest.raises(ValueError, match="must not change"):
         build_rear_pair_adjustment_stage(bad, baseline)
+
+
+def test_physical_delay_stage_emits_absolute_nonnegative_values_for_all_emitters():
+    import numpy as np
+    import pytest
+    from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
+    from awave_phasealign.physical_delay import derive_physical_delay_targets
+    from awave_phasealign.a10d_guided_plan import build_physical_delay_adjustment_stage
+
+    distances = np.array([0.80, 1.40, 1.10, 1.20, 1.50, 1.60, 1.80])
+    current = np.zeros(7)
+    arrivals = distances / 343.0 * 1000.0
+    solution = derive_physical_delay_targets(
+        arrivals, current, distances,
+        participating_emitter_indices=tuple(range(7)),
+        reference_emitter_index=1,
+        geometry_tolerance_ms=0.01,
+    )
+    state = A10DDSPState(
+        tuple((i, A10DEmitterDSPState(0.0, 0, 0)) for i in range(7)),
+        user_confirmed=True,
+    )
+    stage = build_physical_delay_adjustment_stage(solution, state)
+    delay_actions = [a for a in stage.actions if a.category == "dsp"]
+    assert stage.stage_id == "apply-physical-arrival-delays"
+    assert all(0.0 <= a.desired_value <= 15.0 for a in delay_actions)
+    assert any(a.key == "dsp.output_1.delay_ms" for a in delay_actions)
+    assert any(a.key == "dsp.output_2.delay_ms" for a in delay_actions)
+    assert any(a.key == "dsp.output_7.delay_ms" for a in delay_actions)
+    assert any(a.key == "dsp.output_8.delay_ms" for a in delay_actions)
+    left = next(a.desired_value for a in delay_actions if a.key == "dsp.output_1.delay_ms")
+    right = next(a.desired_value for a in delay_actions if a.key == "dsp.output_2.delay_ms")
+    assert left > right
+
+
+def test_physical_delay_stage_rejects_partial_emitter_solution():
+    import numpy as np
+    import pytest
+    from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
+    from awave_phasealign.physical_delay import derive_physical_delay_targets
+    from awave_phasealign.a10d_guided_plan import build_physical_delay_adjustment_stage
+
+    distances = np.array([0.80, 1.40, 1.10, 1.20, 1.50, 1.60, 1.80])
+    arrivals = distances / 343.0 * 1000.0
+    solution = derive_physical_delay_targets(
+        arrivals, np.zeros(7), distances,
+        participating_emitter_indices=(0, 1),
+        reference_emitter_index=1,
+        geometry_tolerance_ms=0.01,
+    )
+    state = A10DDSPState(
+        tuple((i, A10DEmitterDSPState(0.0, 0, 0)) for i in range(7)),
+        user_confirmed=True,
+    )
+    with pytest.raises(ValueError, match="all seven"):
+        build_physical_delay_adjustment_stage(solution, state)

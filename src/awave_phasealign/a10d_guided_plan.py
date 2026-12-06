@@ -18,6 +18,7 @@ from .guided_workflow import WorkflowAction, WorkflowStage
 from .summation_diagnostics import A10D_SUMMATION_GROUPS
 from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 from .a10d_dsp_state import A10DDSPState
+from .physical_delay import PhysicalDelaySolution
 
 
 # Physical emitter order: CDT-L, CDT-R, front R6-L/R, rear Tonemix-L/R, sub.
@@ -787,6 +788,61 @@ def build_rear_fill_guidance_stage(
         "Дополнительная настройка тылового rear fill",
         tuple(actions),
     )
+
+
+def build_physical_delay_adjustment_stage(
+    solution: PhysicalDelaySolution,
+    current_state: A10DDSPState,
+) -> WorkflowStage:
+    """Create absolute DSP delay instructions from geometry-checked arrivals.
+
+    This stage covers all seven physical emitters, including the linked
+    subwoofer outputs 7+8. It deliberately does not use phase-optimizer delay
+    candidates: the absolute targets come only from the shared-timeline direct
+    arrival measurements and the acoustic-centre geometry check.
+    """
+    if not isinstance(solution, PhysicalDelaySolution):
+        raise TypeError("solution must be a PhysicalDelaySolution")
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
+    if solution.participating_emitter_indices != tuple(range(7)):
+        raise ValueError("physical delay stage requires all seven emitters")
+    if solution.reference_emitter_index != A10D_REFERENCE_EMITTER_INDEX:
+        raise ValueError("physical delay stage must use right CDT output 2 as timing reference")
+    if len(solution.target_delays_ms) != 7:
+        raise ValueError("physical delay solution must contain seven absolute targets")
+
+    baseline = current_state.as_emitter_dict()
+    actions = []
+    for index, target in enumerate(solution.target_delays_ms):
+        if (isinstance(target, bool) or not isinstance(target, (int, float))
+                or not math.isfinite(target) or not 0.0 <= target <= 15.0):
+            raise ValueError(f"physical target delay for emitter {index} must be within A10D 0..15 ms")
+        channels = A10D_EMITTER_CHANNEL_GROUPS[index]
+        previous = baseline[index].delay_ms
+        for channel in channels:
+            if not math.isclose(float(target), float(previous), rel_tol=0.0, abs_tol=1e-9):
+                actions.append(WorkflowAction(
+                    f"physical-delay-output-{channel}",
+                    f"dsp.output_{channel}.delay_ms",
+                    "dsp",
+                    f"Установите абсолютную задержку выхода DSP {channel}: {float(target):.3f} мс. Это физическая коррекция по измеренному времени прихода и геометрии; отрицательные значения не используются. Полярность, Phase Rotation, кроссоверы и PEQ на этом этапе не меняйте.",
+                    float(target),
+                ))
+    actions.append(WorkflowAction(
+        "physical-delay-geometry-review",
+        "alignment.physical_delay_geometry_review",
+        "verification",
+        "Проверьте, что расчёт использовал расстояния от акустических центров всех семи излучателей до микрофона, а времена прихода получены на общей временной шкале. Если геометрическая проверка не прошла, физические задержки не применяйте.",
+        "all_seven_emitters_geometry_checked",
+    ))
+    return WorkflowStage(
+        "apply-physical-arrival-delays",
+        "Физическая временная привязка всех семи излучателей",
+        tuple(actions),
+    )
+
 
 def build_front_alignment_followup_stages(
     recommendations,
