@@ -483,7 +483,7 @@ class A10DAlignmentPhase:
                     or (0, 1, 2, 3) not in groups
                     or self.reference_emitter_index not in (0, 1, 2, 3)):
                 raise ValueError(
-                    "only the front/subwoofer phase may move the right-CDT marker with the front block"
+                    "reference marker may move only as part of the complete front block in the front/subwoofer phase"
                 )
         elif self.reference_emitter_index in flattened:
             raise ValueError("the reference marker may move only as part of the complete front block")
