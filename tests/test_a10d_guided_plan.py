@@ -135,7 +135,7 @@ def test_dsp_plan_maps_delay_polarity_and_rotation_to_each_physical_output():
 
 def test_dsp_plan_rejects_unoptimized_emitter_and_illegal_a10d_values():
     with pytest.raises(ValueError, match="valid alignment candidate"):
-        build_dsp_adjustment_stage(_recommendations(optimized=False))
+        build_dsp_adjustment_stage(_recommendations(optimized=False), _baseline())
 
     invalid = _recommendations()
     bad = list(invalid.emitters)
@@ -145,7 +145,7 @@ def test_dsp_plan_rejects_unoptimized_emitter_and_illegal_a10d_values():
     )
     invalid.emitters = tuple(bad)
     with pytest.raises(ValueError, match="delay"):
-        build_dsp_adjustment_stage(invalid)
+        build_dsp_adjustment_stage(invalid, _baseline())
 
     invalid = _recommendations()
     bad = list(invalid.emitters)
@@ -172,7 +172,7 @@ def test_dsp_plan_surfaces_nonconvergence_and_preserves_360_degree_limit():
         delay_ms=0.0, phase_rotation_deg=360, polarity_inverted=False,
     )
     result.emitters = tuple(changed)
-    stage = build_dsp_adjustment_stage(result)
+    stage = build_dsp_adjustment_stage(result, _baseline())
     actions = {action.key: action for action in stage.actions}
     assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 360
 
