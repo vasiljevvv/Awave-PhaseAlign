@@ -208,7 +208,12 @@ def test_group_capture_pipeline_commits_only_group_evidence(monkeypatch):
         result = execute_group_protocol_capture(_Backend(protocol), **args)
         assert result.analysis.frf is combined_response
     assert group.remaining_repeats == 0
-    assert group.assess().diagnostic.weighted_rms_complex_residual_fraction == 0.0
+    assert all(item.capture_context_fingerprint == "group-capture-context" for item in group._captures)
+    assert all(item.context_fingerprint == group.system_context_fingerprint for item in group._captures)
+    report = group.assess()
+    assert report.diagnostic.weighted_rms_complex_residual_fraction == 0.0
+    assert len(report.level_calibrations) == 2
+    assert all(item.context_fingerprint == "group-capture-context" for item in report.level_calibrations)
 
 
 
