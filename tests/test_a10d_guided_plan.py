@@ -122,3 +122,34 @@ def test_dsp_plan_rejects_unoptimized_emitter_and_illegal_a10d_values():
     invalid.emitters = tuple(bad)
     with pytest.raises(ValueError, match="Phase Rotation"):
         build_dsp_adjustment_stage(invalid)
+
+
+def test_dsp_plan_surfaces_nonconvergence_and_preserves_360_degree_limit():
+    result = _recommendations()
+    result.converged = False
+    stage = build_dsp_adjustment_stage(result)
+    actions = {action.key: action for action in stage.actions}
+    assert actions["dsp.optimizer_convergence_acknowledgement"].category == "warning"
+
+    result = _recommendations()
+    changed = list(result.emitters)
+    changed[0] = SimpleNamespace(
+        channel_group=(1,), is_reference=False, optimized=True,
+        delay_ms=0.0, phase_rotation_deg=360, polarity_inverted=False,
+    )
+    result.emitters = tuple(changed)
+    stage = build_dsp_adjustment_stage(result)
+    actions = {action.key: action for action in stage.actions}
+    assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 360
+
+
+def test_dsp_plan_rejects_wrong_reference_assignment():
+    result = _recommendations()
+    changed = list(result.emitters)
+    changed[0] = SimpleNamespace(
+        channel_group=(1,), is_reference=True, optimized=True,
+        delay_ms=1.0, phase_rotation_deg=0, polarity_inverted=False,
+    )
+    result.emitters = tuple(changed)
+    with pytest.raises(ValueError, match="only the right CDT"):
+        build_dsp_adjustment_stage(result)
