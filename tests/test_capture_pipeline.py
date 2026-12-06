@@ -308,12 +308,15 @@ def test_band_limited_capture_is_not_vetoed_by_low_broadband_average():
 
 
 def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(monkeypatch):
+    import json
     import awave_phasealign.capture_pipeline as pipeline_module
+    from awave_phasealign.session_logging import SessionLogger
 
     protocol = make_protocol()
     session = make_ready_session()
     analysis = make_ready_analysis()
     analyzed = []
+    logger = SessionLogger.start(__import__('pathlib').Path.cwd())
 
     def fake_analyze(recording, received_protocol, *, capture_sample_rate):
         analyzed.append((len(recording), received_protocol, capture_sample_rate))
@@ -335,6 +338,7 @@ def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(
             protocol=protocol,
             session=session,
             context_fingerprint="ctx",
+            session_logger=logger,
         )
         results.append(result)
 
@@ -346,6 +350,14 @@ def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(
     assert session.remaining_repeats == 0
     assert len(session.responses) == 3
     assert session.state is MeasurementState.REPEATABILITY_CHECK
+    logger.close()
+    records = [json.loads(line) for line in logger.path.read_text(encoding='utf-8').splitlines()]
+    events = [item['event'] for item in records]
+    assert events.count('capture_preflight_passed') == 3
+    assert events.count('capture_stream_integrity') == 3
+    assert events.count('capture_analysis_completed') == 3
+    assert events.count('operation_started') == 3
+    assert events.count('operation_completed') == 3
 
 
 def test_pipeline_rejects_analyzed_capture_that_fails_quality_gate(monkeypatch):
