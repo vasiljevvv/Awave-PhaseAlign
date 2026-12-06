@@ -170,7 +170,13 @@ def test_system_optimizer_consumes_only_repeatability_accepted_sessions():
     assert len(result.emitters) == 7
     assert result.emitters[1].is_reference
     assert result.reference_channel_group == (2,)
-    assert all(item.optimized for index, item in enumerate(result.emitters) if index != 1)
+    assert [item.optimized for item in result.emitters] == [
+        True, False, True, True, False, False, True,
+    ]
+    assert result.emitters[4].optimized is False  # rear left, output 5
+    assert result.emitters[5].optimized is False  # rear right, output 6
+    assert result.emitters[6].optimized is True   # subwoofer, outputs 7-8
+    assert result.alignment_scope == "front_stage"
     assert result.phase_model_verified is False
     assert result.coherence_was_supplied is False
 
