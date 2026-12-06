@@ -352,6 +352,7 @@ def execute_group_protocol_capture(
         raise ValueError("protocol sweep channel does not match the selected group measurement contract")
     if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
         raise ValueError("context_fingerprint must be a non-empty group-capture identity")
+    group_session.validate_capture_level(calibration.calibration.selected_level_dbfs)
     carrier = MeasurementSession(
         f"group:{group_session.group_name}",
         context_fingerprint=context_fingerprint,
