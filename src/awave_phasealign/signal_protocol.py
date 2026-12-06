@@ -341,41 +341,55 @@ def _refine_template_peak(
 ) -> float:
     """Refine marker start by direct fractional-delay template fitting.
 
-    The raw matched-filter peak is only a coarse locator. We resample the
-    recording at candidate fractional starts and maximize normalized dot
-    product against the known marker waveform. This avoids relying on a
-    parabolic fit to the already-normalized correlation envelope.
+    Candidate starts are restricted to positions where the complete marker
+    lies inside the recording. This is important near the end of a capture:
+    the coarse matched-filter search may include partial windows, but fitting
+    a complete template against zero-padded/out-of-range samples would bias
+    the score and can create a degenerate interpolation kernel.
     """
     x = np.asarray(recording, dtype=np.float64)
     t = np.asarray(template, dtype=np.float64)
     if x.ndim != 1 or t.ndim != 1 or len(t) < 16:
         raise ValueError("recording and marker template must be one-dimensional")
+    if len(x) < len(t):
+        raise ValueError("recording is shorter than the marker template")
     template_energy = float(np.dot(t, t))
+    if not np.isfinite(template_energy) or template_energy <= 1e-24:
+        raise ValueError("marker template has negligible energy")
+
+    # The full template must remain within the captured signal. Keep the
+    # fractional endpoints inclusive; interpolation itself handles the
+    # finite support at the recording boundaries.
+    min_start = 0.0
+    max_start = float(len(x) - len(t))
 
     def fit_grid(shifts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        valid_shifts = shifts[(shifts >= min_start) & (shifts <= max_start)]
+        if len(valid_shifts) == 0:
+            raise ValueError("marker refinement window lies outside recording")
         sample_positions = (
-            shifts[:, None] + np.arange(len(t), dtype=np.float64)[None, :]
+            valid_shifts[:, None] + np.arange(len(t), dtype=np.float64)[None, :]
         )
         sampled = _sample_fractional_positions(x, sample_positions.ravel()).reshape(
-            len(shifts), len(t)
+            len(valid_shifts), len(t)
         )
         local_energy = np.sum(sampled * sampled, axis=1)
         denominator = np.sqrt(np.maximum(local_energy * template_energy, 1e-24))
-        return np.abs(sampled @ t) / denominator, sampled
+        return np.abs(sampled @ t) / denominator, valid_shifts
 
-    # The integer matched-filter peak can be displaced by a tapered marker's
-    # broad correlation lobe. First search a wider neighborhood coarsely, then
-    # refine locally at 1/128-sample resolution.
+    # The integer matched-filter peak is only a coarse locator. A tapered
+    # marker can have a broad correlation lobe, so search ±8 samples first.
     coarse_step = 1.0 / 8.0
     coarse_shifts = coarse_position + np.arange(-64, 65, dtype=np.float64) * coarse_step
-    coarse_scores, _ = fit_grid(coarse_shifts)
-    coarse_best = coarse_shifts[int(np.argmax(coarse_scores))]
+    coarse_scores, valid_coarse_shifts = fit_grid(coarse_shifts)
+    coarse_best = valid_coarse_shifts[int(np.argmax(coarse_scores))]
+
     fine_step = 1.0 / 128.0
     fine_shifts = coarse_best + np.arange(-64, 65, dtype=np.float64) * fine_step
-    fine_scores, _ = fit_grid(fine_shifts)
+    fine_scores, valid_fine_shifts = fit_grid(fine_shifts)
     best = int(np.argmax(fine_scores))
     offset = _parabolic_offset(fine_scores, best) * fine_step
-    return float(fine_shifts[best] + offset)
+    return float(valid_fine_shifts[best] + offset)
 
 
 def _refine_correlation_peak(values: np.ndarray, peak_index: int) -> float:
