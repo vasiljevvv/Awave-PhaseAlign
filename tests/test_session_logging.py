@@ -77,3 +77,18 @@ def test_logged_operation_records_start_completion_and_failure(tmp_path):
     assert ("operation_started", "synthetic_operation") in names
     assert ("operation_completed", "synthetic_operation") in names
     assert ("operation_failed", "synthetic_failure") in names
+
+
+def test_session_logger_closes_file_even_if_final_flush_fails(tmp_path, monkeypatch):
+    logger = SessionLogger.start(tmp_path)
+    stream = logger._stream
+
+    def fail_final_event(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(logger, "event", fail_final_event)
+    with pytest.raises(OSError, match="disk full"):
+        logger.close()
+    assert stream.closed
+    with pytest.raises(RuntimeError, match="closed"):
+        logger.event("after_close")
