@@ -504,7 +504,6 @@ def test_multi_level_linearity_requires_two_repeats_per_level_and_matching_conte
         summation_context=_summation_context(frequencies),
     )
     kwargs = dict(
-        minimum_level_separation_db=6.0,
         low_level_calibration=_level_result(selected=-42.0),
         high_level_calibration=_level_result(selected=-30.0),
         low_level_dbfs=-42.0, high_level_dbfs=-30.0,
