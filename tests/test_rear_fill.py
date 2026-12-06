@@ -22,15 +22,15 @@ def test_rear_fill_guidance_is_a_separate_post_front_stage():
     for output in (5, 6):
         assert actions[f"dsp.output_{output}.enabled_during_front_alignment"].desired_value is False
         assert actions[f"rear_fill.output_{output}.target_relative_spl_db"].desired_value == -15.0
-        assert actions[f"dsp.output_{output}.rear_fill_bandwidth_policy"].desired_value == (
-            "reduced_high_frequency_content_no_fixed_cutoff"
+        assert actions[f"rear_fill.output_{output}.high_frequency_assessment"].desired_value == (
+            "measure_before_any_high_frequency_reduction"
         )
         assert actions[f"rear_fill.output_{output}.delay_assessment"].desired_value == (
             "measurement_and_listening_required"
         )
     assert actions["optimizer.rear_emitters.front_stage_weight"].desired_value == 0.0
     assert "15 мс" in actions["rear_fill.output_5.delay_assessment"].instruction
-    assert "не задаётся заранее" in actions["dsp.output_5.rear_fill_delay_policy"].instruction
+    assert "не задаётся заранее" in actions["rear_fill.output_5.delay_assessment"].instruction
 
 
 def test_rear_fill_stage_can_be_confirmed_through_guided_workflow():
@@ -38,7 +38,7 @@ def test_rear_fill_stage_can_be_confirmed_through_guided_workflow():
     workflow = GuidedWorkflow((stage,))
     workflow.confirm_current_stage(tuple(action.action_id for action in workflow.pending_actions))
     assert workflow.current_stage_confirmed
-    assert workflow.confirmed_snapshot.as_dict()["dsp.output_5.rear_fill_attenuation_db"] == -15.0
+    assert workflow.confirmed_snapshot.as_dict()["rear_fill.output_5.target_relative_spl_db"] == -15.0
 
 
 def test_rear_fill_policy_rejects_front_optimizer_weight_and_invalid_attenuation():
