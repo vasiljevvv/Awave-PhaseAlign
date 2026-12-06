@@ -542,3 +542,4 @@ class MeasurementSession:
         )
         self._level_calibration = None
         self._linearity_validation = None
+        self._repeatability_result = None
