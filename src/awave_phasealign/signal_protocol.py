@@ -134,13 +134,19 @@ class ProtocolSignal:
             raise ValueError("protocol reference markers must be present only on the right channel")
         sweep = self.stereo[self.sweep_start_sample:sweep_end]
         if self.sweep_channel == "both":
-            if not np.array_equal(sweep[:, 0], sweep[:, 1]):
+            if not np.any(sweep[:, 0]) or not np.array_equal(sweep[:, 0], sweep[:, 1]):
                 raise ValueError("a stereo group sweep requires identical synchronized excitation on left and right")
         elif self.sweep_channel == "left":
             if not np.any(sweep[:, 0]) or np.any(sweep[:, 1]):
                 raise ValueError("left-only sweep channel layout is inconsistent")
         elif not np.any(sweep[:, 1]) or np.any(sweep[:, 0]):
             raise ValueError("right-only sweep channel layout is inconsistent")
+        active = np.zeros(len(self.stereo), dtype=np.bool_)
+        active[self.marker_1_sample:marker_1_end] = True
+        active[self.sweep_start_sample:sweep_end] = True
+        active[self.marker_2_sample:marker_2_end] = True
+        if np.any(self.stereo[~active]):
+            raise ValueError("protocol contains unexpected playback outside marker and sweep windows")
 
     @property
     def marker_separation_samples(self) -> int:
