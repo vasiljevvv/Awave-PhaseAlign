@@ -217,6 +217,12 @@ This check is distinct from repeatability:
 dependence visible in the measured band, at the selected microphone
 position and operating conditions.
 
-The initial implementation is a diagnostic primitive. It is not yet wired
-into the session workflow and must not be treated as an automatic permission
-to proceed with group-summation validation.
+The session workflow now stores an auditable two-level validation record. Each
+level requires at least two independent FRFs and passes its own repeatability
+assessment before the level means are compared. Threshold values and a
+non-empty threshold-basis description/fingerprint are mandatory inputs; the
+optimizer rejects missing, stale, rejected or inconclusive evidence. The
+current API accepts completed FRFs and their declared levels from its caller;
+connecting those records directly to the hardware capture orchestration and
+calibration UI remains a separate integration task. Synthetic test thresholds
+are not production recommendations.
