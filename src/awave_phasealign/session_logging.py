@@ -29,8 +29,13 @@ class SessionLogger:
         self._closed = False
         self._sequence = 0
         self._stream = path.open("x", encoding="utf-8", newline="\n")
-        self.event("session_started", app="Awave PhaseAlign",
-                   python=platform.python_version(), platform=platform.platform())
+        try:
+            self.event("session_started", app="Awave PhaseAlign",
+                       python=platform.python_version(), platform=platform.platform())
+        except BaseException:
+            self._stream.close()
+            self._closed = True
+            raise
 
     @classmethod
     def start(cls, directory: str | os.PathLike[str]) -> "SessionLogger":
