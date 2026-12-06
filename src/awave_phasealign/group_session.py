@@ -496,7 +496,7 @@ class GroupMeasurementSession:
         if any(not np.isclose(level, levels[0], rtol=0.0, atol=1e-6) for level in levels[1:]):
             raise ValueError("all group repeats must use the same fixed playback level")
         if group_repeatability is None or not group_repeatability.accepted:
-            return GroupMeasurementResult(
+            result = GroupMeasurementResult(
                 group_name=self.group_name,
                 diagnostic=None,
                 group_repeatability_report=group_repeatability,
@@ -506,49 +506,54 @@ class GroupMeasurementSession:
                 level_calibrations=tuple(item.level_calibration for item in self._captures),
                 status=("group_repeatability_inconclusive" if group_repeatability is None else "group_repeatability_rejected"),
             )
-        measured_routes = {
-            route.emitter_index: route
-            for route in self._captures[0].level_calibration.emitter_routes
-        }
-        route_mismatches = tuple(
-            index for index in self.emitter_indices
-            if measured_routes.get(index) != self._individual[index].excitation_route
-        )
-        if route_mismatches:
-            return GroupMeasurementResult(
-                group_name=self.group_name,
-                diagnostic=None,
-                group_repeatability_report=group_repeatability,
-                group_repeat_count=len(self._captures),
-                group_playback_level_dbfs=levels[0],
-                routing_fingerprint=self.routing_fingerprint,
-                status="emitter_excitation_route_mismatch",
-                level_calibrations=tuple(item.level_calibration for item in self._captures),
-                route_mismatched_emitters=route_mismatches,
+        else:
+            measured_routes = {
+                route.emitter_index: route
+                for route in self._captures[0].level_calibration.emitter_routes
+            }
+            route_mismatches = tuple(
+                index for index in self.emitter_indices
+                if measured_routes.get(index) != self._individual[index].excitation_route
             )
-        group_mean = np.asarray(group_repeatability.mean_transfer, dtype=np.complex128)
-        group_common = np.asarray(group_repeatability.valid_bins, dtype=bool)
-        diagnostic = diagnose_complex_summation(
-            frequency, individual, individual_masks, group_mean, group_common,
-            emitter_indices=self.emitter_indices,
-            individual_context=self._individual_context,
-            group_context=self._group_context,
-        )
-        result = GroupMeasurementResult(
-            group_name=self.group_name,
-            diagnostic=diagnostic,
-            group_repeatability_report=group_repeatability,
-            group_repeat_count=len(self._captures),
-            group_playback_level_dbfs=levels[0],
-            routing_fingerprint=self.routing_fingerprint,
-                level_calibrations=tuple(item.level_calibration for item in self._captures),
-        )
-
+            if route_mismatches:
+                result = GroupMeasurementResult(
+                    group_name=self.group_name,
+                    diagnostic=None,
+                    group_repeatability_report=group_repeatability,
+                    group_repeat_count=len(self._captures),
+                    group_playback_level_dbfs=levels[0],
+                    routing_fingerprint=self.routing_fingerprint,
+                    status="emitter_excitation_route_mismatch",
+                    level_calibrations=tuple(item.level_calibration for item in self._captures),
+                    route_mismatched_emitters=route_mismatches,
+                )
+            else:
+                group_mean = np.asarray(group_repeatability.mean_transfer, dtype=np.complex128)
+                group_common = np.asarray(group_repeatability.valid_bins, dtype=bool)
+                diagnostic = diagnose_complex_summation(
+                    frequency, individual, individual_masks, group_mean, group_common,
+                    emitter_indices=self.emitter_indices,
+                    individual_context=self._individual_context,
+                    group_context=self._group_context,
+                )
+                result = GroupMeasurementResult(
+                    group_name=self.group_name,
+                    diagnostic=diagnostic,
+                    group_repeatability_report=group_repeatability,
+                    group_repeat_count=len(self._captures),
+                    group_playback_level_dbfs=levels[0],
+                    routing_fingerprint=self.routing_fingerprint,
+                    level_calibrations=tuple(item.level_calibration for item in self._captures),
+                )
         if self._session_logger is not None:
-            self._session_logger.event('group_measurement_assessed', group_name=self.group_name,
-                                       status=result.status,
-                                       diagnostic_status=None if result.diagnostic is None else result.diagnostic.status)
+            self._session_logger.event(
+                "group_measurement_assessed",
+                group_name=self.group_name,
+                status=result.status,
+                diagnostic_status=None if result.diagnostic is None else result.diagnostic.status,
+            )
         return result
+
 
 @dataclass(frozen=True)
 class SystemSummationReport:
