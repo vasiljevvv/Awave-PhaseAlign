@@ -304,11 +304,17 @@ class GuidedWorkflow:
             raise ValueError("saved journal length does not match stage index")
         if [entry.stage_id for entry in journal] != expected_ids[:len(journal)]:
             raise ValueError("saved journal is not a valid sequential history")
+        # Earlier stages are historical: a later, valid stage may deliberately
+        # overwrite shared routing keys (for example LEFT -> RIGHT input).
+        # Only the most recently confirmed stage must agree with the current
+        # snapshot. Older acknowledgements remain in the journal but are no
+        # longer valid gates once their configuration has been superseded.
         snapshot_values = snapshot.as_dict()
-        for entry in journal:
-            for action in stage_by_id[entry.stage_id].actions:
+        if journal:
+            latest_stage = stage_by_id[journal[-1].stage_id]
+            for action in latest_stage.actions:
                 if snapshot_values.get(action.key, object()) != action.desired_value:
-                    raise ValueError("saved snapshot conflicts with confirmed workflow history")
+                    raise ValueError("saved snapshot conflicts with latest confirmed workflow state")
         workflow._stage_index = index
         workflow._journal = journal
         return workflow
