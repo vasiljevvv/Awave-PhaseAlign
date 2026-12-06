@@ -93,3 +93,60 @@ def test_session_logger_closes_file_even_if_final_flush_fails(tmp_path, monkeypa
     monkeypatch.undo()
     with pytest.raises(RuntimeError, match="closed"):
         logger.event("after_close")
+
+
+def test_session_logger_serializes_concurrent_events_without_corrupting_jsonl(tmp_path):
+    import threading
+
+    logger = SessionLogger.start(tmp_path)
+    worker_count = 8
+    events_per_worker = 25
+    barrier = threading.Barrier(worker_count)
+
+    def write_events(worker):
+        barrier.wait()
+        for sequence in range(events_per_worker):
+            logger.event("concurrent_event", worker=worker, sequence=sequence)
+
+    threads = [threading.Thread(target=write_events, args=(worker,))
+               for worker in range(worker_count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    logger.close()
+
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    concurrent = [item for item in records if item["event"] == "concurrent_event"]
+    assert len(concurrent) == worker_count * events_per_worker
+    assert len({(item["details"]["worker"], item["details"]["sequence"])
+                for item in concurrent}) == worker_count * events_per_worker
+
+
+def test_session_logger_sanitizes_nonfinite_values_and_arbitrary_objects(tmp_path):
+    logger = SessionLogger.start(tmp_path)
+
+    class SecretObject:
+        def __repr__(self):
+            raise AssertionError("repr must never be called")
+
+    logger.event("safe_values", values=[float("nan"), float("inf"), SecretObject()])
+    logger.close()
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    values = records[1]["details"]["values"]
+    assert values == ["nan", "inf", "<SecretObject>"]
+
+
+def test_context_manager_closes_stream_if_exception_logging_fails(tmp_path, monkeypatch):
+    logger = SessionLogger.start(tmp_path)
+    stream = logger._stream
+
+    def fail_exception(*args, **kwargs):
+        raise OSError("exception log write failed")
+
+    monkeypatch.setattr(logger, "exception", fail_exception)
+    with pytest.raises(OSError, match="exception log write failed"):
+        with logger:
+            raise RuntimeError("original application error")
+    assert stream.closed
