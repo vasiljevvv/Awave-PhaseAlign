@@ -162,7 +162,8 @@ def test_linearity_rejects_non_monotonic_frequency_grid_and_nonfinite_phase_orig
     low = make_frf(np.ones(64, dtype=complex))
     high = make_frf(np.ones(64, dtype=complex))
     low.frequencies_hz[10] = low.frequencies_hz[9]
-    with pytest.raises(ValueError, match="identical frequency grid"):
+    high.frequencies_hz[10] = high.frequencies_hz[9]
+    with pytest.raises(ValueError, match="strictly increasing"):
         compare(low, high)
 
     low = make_frf(np.ones(64, dtype=complex), origin=float("nan"))
