@@ -350,21 +350,32 @@ def _refine_template_peak(
     t = np.asarray(template, dtype=np.float64)
     if x.ndim != 1 or t.ndim != 1 or len(t) < 16:
         raise ValueError("recording and marker template must be one-dimensional")
-    step = 1.0 / 128.0
-    shifts = coarse_position + np.arange(-64, 65, dtype=np.float64) * step
-    sample_positions = (
-        shifts[:, None] + np.arange(len(t), dtype=np.float64)[None, :]
-    )
-    sampled = _sample_fractional_positions(x, sample_positions.ravel()).reshape(
-        len(shifts), len(t)
-    )
     template_energy = float(np.dot(t, t))
-    local_energy = np.sum(sampled * sampled, axis=1)
-    denominator = np.sqrt(np.maximum(local_energy * template_energy, 1e-24))
-    scores = np.abs(sampled @ t) / denominator
-    best = int(np.argmax(scores))
-    offset = _parabolic_offset(scores, best) * step
-    return float(shifts[best] + offset)
+
+    def fit_grid(shifts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        sample_positions = (
+            shifts[:, None] + np.arange(len(t), dtype=np.float64)[None, :]
+        )
+        sampled = _sample_fractional_positions(x, sample_positions.ravel()).reshape(
+            len(shifts), len(t)
+        )
+        local_energy = np.sum(sampled * sampled, axis=1)
+        denominator = np.sqrt(np.maximum(local_energy * template_energy, 1e-24))
+        return np.abs(sampled @ t) / denominator, sampled
+
+    # The integer matched-filter peak can be displaced by a tapered marker's
+    # broad correlation lobe. First search a wider neighborhood coarsely, then
+    # refine locally at 1/128-sample resolution.
+    coarse_step = 1.0 / 8.0
+    coarse_shifts = coarse_position + np.arange(-64, 65, dtype=np.float64) * coarse_step
+    coarse_scores, _ = fit_grid(coarse_shifts)
+    coarse_best = coarse_shifts[int(np.argmax(coarse_scores))]
+    fine_step = 1.0 / 128.0
+    fine_shifts = coarse_best + np.arange(-64, 65, dtype=np.float64) * fine_step
+    fine_scores, _ = fit_grid(fine_shifts)
+    best = int(np.argmax(fine_scores))
+    offset = _parabolic_offset(fine_scores, best) * fine_step
+    return float(fine_shifts[best] + offset)
 
 
 def _refine_correlation_peak(values: np.ndarray, peak_index: int) -> float:
