@@ -803,7 +803,12 @@ def build_final_rear_fill_stage(
         raise RuntimeError(
             "rear fill requires the latest confirmed DSP state after final front/subwoofer validation"
         )
-    return build_rear_fill_guidance_stage(policy)
+    guidance = build_rear_fill_guidance_stage(policy)
+    return WorkflowStage(
+        "optional-rear-fill-after-global-alignment",
+        guidance.title,
+        guidance.actions,
+    )
 
 
 def build_rear_fill_guidance_stage(
@@ -845,7 +850,7 @@ def build_rear_fill_guidance_stage(
                 f"rear-fill-output-{output}-delay-assessment",
                 f"rear_fill.output_{output}.delay_assessment",
                 "rear_fill_diagnostic",
-                f"Не назначайте задержку выхода {output} заранее. Сначала измерьте акустический приход тылового канала относительно подтверждённого фронтального базиса, затем проверьте влияние на сцену с водительского места. Итоговая задержка должна быть абсолютной, неотрицательной и не превышать 15 мс.",
+                f"Задержка выхода {output} не задаётся заранее. Сначала измерьте акустический приход тылового канала относительно подтверждённого фронтального базиса, затем проверьте влияние на сцену с водительского места. Итоговая задержка должна быть абсолютной, неотрицательной и не превышать 15 мс.",
                 "measurement_and_listening_required",
             ),
         ))
