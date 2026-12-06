@@ -308,12 +308,12 @@ def execute_protocol_capture(
         if session_logger is not None:
             session_logger.event(
                 "capture_analysis_completed",
-                quality_accepted=analysis.quality.accepted,
-                quality_reasons=analysis.quality.reasons,
-                clipping_fraction=analysis.quality.clipping_fraction,
-                marker_1_peak=analysis.quality.marker_1_peak,
-                marker_2_peak=analysis.quality.marker_2_peak,
-                drift_ppm=analysis.quality.drift_ppm,
+                quality_accepted=analysis.quality_report.accepted,
+                quality_reasons=analysis.quality_report.reasons,
+                clipping_fraction=analysis.quality_report.clipping_fraction,
+                marker_1_peak=analysis.quality_report.marker_1_peak,
+                marker_2_peak=analysis.quality_report.marker_2_peak,
+                drift_ppm=analysis.quality_report.drift_ppm,
                 frf_available=analysis.frf is not None,
                 capture_sample_rate=input_format.sample_rate,
             )
