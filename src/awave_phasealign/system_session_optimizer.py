@@ -28,6 +28,7 @@ def optimize_measured_system(
     delay_candidates_ms: np.ndarray,
     allow_polarity_inversion: bool = True,
     max_iterations: int = 20,
+    alignment_scope: str = "front_stage",
 ) -> SystemAlignmentResult:
     """Optimize seven measured emitters in physical A10D output order.
 
@@ -52,6 +53,8 @@ def optimize_measured_system(
         raise TypeError("sessions must be a sequence of seven MeasurementSession objects")
     if len(sessions) != 7:
         raise ValueError("exactly seven sessions are required in A10D physical output order")
+    if alignment_scope not in {"front_stage", "all_emitters"}:
+        raise ValueError("alignment_scope must be front_stage or all_emitters")
     if any(not isinstance(session, MeasurementSession) for session in sessions):
         raise TypeError("every item in sessions must be a MeasurementSession")
     if len({id(session) for session in sessions}) != 7:
@@ -182,6 +185,7 @@ def optimize_measured_system(
         delay_candidates_ms=delay_candidates_ms,
         allow_polarity_inversion=allow_polarity_inversion,
         max_iterations=max_iterations,
+        alignment_scope=alignment_scope,
     )
     return replace(
         result,
