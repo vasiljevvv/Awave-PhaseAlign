@@ -17,6 +17,7 @@ def test_session_logger_writes_structured_events_and_closes(tmp_path):
         "session_started", "device_selected", "session_ended"
     ]
     assert all(item["schema_version"] == 1 for item in records)
+    assert [item["sequence"] for item in records] == list(range(1, len(records) + 1))
     assert records[1]["details"]["input_rate"] == 48000
     assert records[-1]["details"]["status"] == "completed"
     with pytest.raises(RuntimeError, match="closed"):
@@ -119,6 +120,7 @@ def test_session_logger_serializes_concurrent_events_without_corrupting_jsonl(tm
     logger.close()
 
     records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    assert [item["sequence"] for item in records] == list(range(1, len(records) + 1))
     concurrent = [item for item in records if item["event"] == "concurrent_event"]
     assert len(concurrent) == worker_count * events_per_worker
     assert len({(item["details"]["worker"], item["details"]["sequence"])
