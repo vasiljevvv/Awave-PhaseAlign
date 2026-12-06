@@ -86,7 +86,7 @@ def compare_level_responses(
             or not np.all(np.isfinite(h0[v0].imag))
             or not np.all(np.isfinite(h1[v1].real))
             or not np.all(np.isfinite(h1[v1].imag))):
-        raise ValueError("valid FRF bins must contain finite values")
+        raise ValueError("frequency grid must be finite, non-negative and strictly increasing; valid FRF bins must contain finite values")
     if (not np.isfinite(low_level_frf.time_origin_samples)
             or not np.isfinite(high_level_frf.time_origin_samples)):
         raise ValueError("FRF phase/time origins must be finite")
