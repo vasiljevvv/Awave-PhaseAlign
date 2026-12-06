@@ -114,6 +114,7 @@ def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
             sweep_channel="both",
             routing_fingerprint="cdt-left-right-confirmed",
             level_calibration=_group_calibration(context, (0, 1), "both", "cdt-left-right-confirmed"),
+            capture_context_fingerprint="system-v1",
         ))
     result = session.assess()
     assert result.status == "diagnostic_available"
@@ -147,6 +148,7 @@ def test_group_session_rejects_wrong_active_emitters_or_sweep_route():
         sweep_channel="left",
         routing_fingerprint="cdt-confirmed",
         level_calibration=_group_calibration(context, (0, 2), "left", "cdt-confirmed"),
+        capture_context_fingerprint="system-v1",
     )
     with pytest.raises(ValueError, match="active emitter set"):
         session.add_capture(bad)
@@ -176,6 +178,7 @@ def test_group_session_rejects_group_level_outside_any_emitter_linearity_range()
             sweep_channel="both",
             routing_fingerprint="cdt-confirmed",
             level_calibration=_group_calibration(context, (0, 1), "both", "cdt-confirmed", -24.0),
+            capture_context_fingerprint="system-v1",
         ))
 
 
@@ -253,6 +256,7 @@ def test_group_session_with_unstable_repeats_does_not_publish_sum_diagnostic():
             sweep_channel="both",
             routing_fingerprint="cdt-confirmed",
             level_calibration=_group_calibration(context, (0, 1), "both", "cdt-confirmed"),
+            capture_context_fingerprint="system-v1",
         ))
     result = session.assess()
     assert result.status == "group_repeatability_rejected"
@@ -300,6 +304,7 @@ def test_system_summation_report_requires_and_assesses_all_five_groups():
                 sweep_channel=session.expected_sweep_channel,
                 routing_fingerprint=routing,
                 level_calibration=_group_calibration(context, emitter_indices, session.expected_sweep_channel, routing),
+                capture_context_fingerprint="system-v1",
             ))
         sessions[group_name] = session
 
@@ -337,4 +342,5 @@ def test_group_capture_rejects_nonfinite_complex_transfer():
             sweep_channel="both",
             routing_fingerprint="nan-test-route",
             level_calibration=_group_calibration(context, (0, 1), "both", "nan-test-route"),
+            capture_context_fingerprint="system-v1",
         )
