@@ -501,7 +501,7 @@ def test_front_stage_scope_excludes_rear_emitters_from_objective_and_recommendat
         assert first.emitters[index] == second.emitters[index]
 
 
-@pytest.mark.parametrize("scale", [1e-200, 1e200])
+@pytest.mark.parametrize("scale", [1e-320, 1e-200, 1e200])
 def test_optimizer_is_invariant_to_extreme_common_frf_amplitude_scale(scale):
     frequencies, responses, active, _, _ = _synthetic_system()
     baseline = optimize_system_alignment(

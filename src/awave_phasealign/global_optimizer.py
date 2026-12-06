@@ -166,7 +166,9 @@ def optimize_system_alignment(
         if coherence_scale > 0.0:
             coh_input = coh_input / coherence_scale
     input_magnitudes = np.abs(h_input)
-    active_response = objective_masks & (input_magnitudes > np.finfo(float).tiny)
+    # Subnormal but non-zero FRF amplitudes remain usable: the common
+    # scale normalization below brings them into a safe numerical range.
+    active_response = objective_masks & (input_magnitudes > 0.0)
     active_response &= coh_input > 0
     # The objective is invariant to a common FRF gain scale. Normalize before
     # summation/squaring so very large or very small but finite measurement
@@ -174,7 +176,7 @@ def optimize_system_alignment(
     if not np.any(active_response):
         raise ValueError("no non-zero active emitter responses")
     response_scale = float(np.max(input_magnitudes[active_response]))
-    if not math.isfinite(response_scale) or response_scale <= np.finfo(float).tiny:
+    if not math.isfinite(response_scale) or response_scale <= 0.0:
         raise ValueError("active emitter responses have no numerically usable amplitude")
     h = np.where(active_response, h_input / response_scale, 0.0 + 0.0j)
     magnitudes = np.abs(h)
@@ -188,7 +190,7 @@ def optimize_system_alignment(
     )
     usable = (
         (active_count >= 2)
-        & (sum_magnitudes > np.finfo(float).tiny)
+        & (sum_magnitudes > 0.0)
         & (reliability > 0)
     )
     if np.count_nonzero(usable) < 3:
