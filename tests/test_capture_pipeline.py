@@ -601,7 +601,6 @@ def test_pipeline_user_cancellation_stops_playback_and_does_not_commit_repeat():
     backend.protocol = protocol
     session = make_ready_session()
     cancel_event = Event()
-    original_read = backend.capture.read if backend.capture is not None else None
 
     # Set cancellation as soon as the first capture block is returned.
     class CancellingCapture:
