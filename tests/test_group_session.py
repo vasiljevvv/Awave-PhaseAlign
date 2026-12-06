@@ -55,6 +55,7 @@ def _individual(index, frequency, transfer):
         responses=(response, response),
         context_fingerprint=f"emitter-{index}-context",
         system_context_fingerprint="system-v1",
+        summation_context_fingerprint=_context().fingerprint(),
         reference_path_fingerprint="right-cdt-v1",
         playback_level_dbfs=-36.0,
         linearity_validation=validation,
@@ -109,6 +110,7 @@ def test_group_session_rejects_wrong_active_emitters_or_sweep_route():
     bad = GroupCaptureEvidence(
         response=_frf(frequency, 1.4 + 0j),
         context_fingerprint="system-v1",
+        summation_context_fingerprint=context.fingerprint(),
         reference_path_fingerprint="right-cdt-v1",
         playback_level_dbfs=-36.0,
         active_emitter_indices=(0, 2),
