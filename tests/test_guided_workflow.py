@@ -121,3 +121,10 @@ def test_guided_workflow_validates_unique_ids_and_configuration_values():
         )
     with pytest.raises(ValueError, match="finite"):
         DSPConfigurationSnapshot((("delay", float("nan")),))
+
+
+def test_guided_workflow_rejects_duplicate_confirmation_for_same_stage():
+    workflow = GuidedWorkflow(_stages())
+    workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
+    with pytest.raises(RuntimeError, match="already been confirmed"):
+        workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
