@@ -160,6 +160,10 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
     emitters = getattr(recommendations, "emitters", None)
     if not isinstance(emitters, tuple) or len(emitters) != 7:
         raise ValueError("recommendations must contain exactly seven ordered emitter results")
+    alignment_scope = getattr(recommendations, "alignment_scope", "all_emitters")
+    if alignment_scope not in {"all_emitters", "front_stage"}:
+        raise ValueError("unsupported optimizer alignment scope")
+    excluded_rear = {4, 5} if alignment_scope == "front_stage" else set()
     actions = []
     seen_channels: set[int] = set()
     for index, result in enumerate(emitters):
@@ -169,6 +173,10 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
         if index == A10D_REFERENCE_EMITTER_INDEX:
             if not getattr(result, "is_reference", False):
                 raise ValueError("output 2 must remain the fixed right-CDT reference")
+            continue
+        if index in excluded_rear:
+            if getattr(result, "optimized", False):
+                raise ValueError("rear emitters must not be optimized in front_stage scope")
             continue
         if getattr(result, "is_reference", False):
             raise ValueError("only the right CDT on output 2 may be marked as reference")
@@ -213,8 +221,17 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
                     phase,
                 ),
             ))
-    if seen_channels != {1, 3, 4, 5, 6, 7, 8}:
-        raise ValueError("optimizer result does not cover every non-reference A10D output")
+    expected_channels = {1, 3, 4, 7, 8} if alignment_scope == "front_stage" else {1, 3, 4, 5, 6, 7, 8}
+    if seen_channels != expected_channels:
+        raise ValueError("optimizer result does not cover the expected A10D outputs for its alignment scope")
+    if alignment_scope == "front_stage":
+        actions.append(WorkflowAction(
+            "dsp-rear-fill-separate-stage",
+            "optimizer.rear_emitters.front_stage_weight",
+            "optimizer_policy",
+            "Выходы 5 и 6 намеренно исключены из согласования передней сцены. Их настройка выполняется отдельно на необязательном этапе rear fill после завершения фронта.",
+            0.0,
+        ))
     if not getattr(recommendations, "converged", True):
         actions.insert(0, WorkflowAction(
             "dsp-optimizer-convergence-warning",
