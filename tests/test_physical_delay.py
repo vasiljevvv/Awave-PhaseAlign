@@ -59,3 +59,78 @@ def test_microphone_delay_targets_respect_a10d_limits():
     ])
     with pytest.raises(ValueError, match="cannot fit"):
         derive_acoustic_delay_targets(arrivals, np.zeros(7), max_relative_uncertainty_ms=0.01)
+
+
+
+def test_arrival_detector_uses_first_sustained_arrival_not_later_larger_reflection():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import arrival_latency_from_capture
+
+    sample_rate = 48_000
+    ir_start = 10_000.0
+    impulse = np.zeros(7_200, dtype=np.float64)
+    impulse[3_500:3_560] = 0.02       # weak direct arrival
+    impulse[3_800:3_900] = 1.0        # stronger later reflection
+    deconvolution = SimpleNamespace(
+        impulse_response=impulse,
+        sample_rate=sample_rate,
+        ir_start_sample=ir_start,
+        expected_linear_peak_sample=ir_start + 3_500,
+        detected_peak_sample=ir_start + 3_800,
+    )
+    analysis = SimpleNamespace(
+        capture_quality_ready=True,
+        quality_report=SimpleNamespace(accepted=True),
+        deconvolution=deconvolution,
+    )
+    assert arrival_latency_from_capture(analysis) == pytest.approx(0.0, abs=0.15)
+
+
+def test_arrival_detector_rejects_missing_or_unqualified_ir():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import arrival_latency_from_capture
+
+    with pytest.raises(ValueError, match="quality gates"):
+        arrival_latency_from_capture(SimpleNamespace(capture_quality_ready=False))
+    with pytest.raises(ValueError, match="deconvolved impulse"):
+        arrival_latency_from_capture(SimpleNamespace(
+            capture_quality_ready=True,
+            quality_report=SimpleNamespace(accepted=True),
+            deconvolution=None,
+        ))
+
+
+def test_delay_targets_can_be_assembled_from_seven_matching_measurement_sessions():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets_from_sessions
+
+    base = np.array([3.0, 4.0, 3.5, 3.6, 4.2, 4.3, 5.0])
+    groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    sessions = tuple(SimpleNamespace(
+        channel_group=group,
+        system_context_fingerprint="same-system-v1",
+        arrival_times_ms=tuple((base[index] + delta) for delta in (0.0, 0.01, -0.01)),
+        responses=(object(), object(), object()),
+    ) for index, group in enumerate(groups))
+    result = derive_acoustic_delay_targets_from_sessions(
+        sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
+    )
+    assert result.measurement_count == 3
+    assert result.target_delays_ms == pytest.approx((2.0, 1.0, 1.5, 1.4, 0.8, 0.7, 0.0))
+
+
+def test_delay_targets_reject_sessions_with_different_system_contexts():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets_from_sessions
+
+    groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    sessions = tuple(SimpleNamespace(
+        channel_group=group,
+        system_context_fingerprint=f"system-{index}",
+        arrival_times_ms=(1.0, 1.0, 1.0),
+        responses=(object(), object(), object()),
+    ) for index, group in enumerate(groups))
+    with pytest.raises(ValueError, match="same system measurement context"):
+        derive_acoustic_delay_targets_from_sessions(
+            sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
+        )

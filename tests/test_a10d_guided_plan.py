@@ -32,12 +32,15 @@ def _physical_workflow(state):
     solution = PhysicalDelaySolution(
         target_delays_ms=delays,
         relative_arrival_ms=(0.0,) * 7,
-        geometry_residual_ms=(0.0,) * 7,
+        geometry_residual_ms=None,
         common_offset_ms=0.0,
         reference_emitter_index=1,
         participating_emitter_indices=tuple(range(7)),
-        sound_speed_m_s=343.0,
-        geometry_tolerance_ms=0.0,
+        sound_speed_m_s=None,
+        geometry_tolerance_ms=None,
+        arrival_uncertainty_ms=(0.0,) * 7,
+        measurement_count=3,
+        method="microphone_arrival_median_with_repeatability_bound",
     )
     stage = build_physical_delay_adjustment_stage(solution, state)
     workflow = GuidedWorkflow((stage,))

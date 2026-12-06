@@ -40,8 +40,8 @@ def require_confirmed_physical_delay_baseline(workflow: GuidedWorkflow, current_
                 or not isinstance(value, (int, float)) or not math.isfinite(value)
                 or not math.isclose(float(value), float(expected[key]), rel_tol=0.0, abs_tol=1e-9)):
             raise RuntimeError("current DSP delays no longer match the confirmed seven-emitter physical baseline")
-    if snapshot.get("alignment.physical_delay_geometry_review") != "all_seven_emitters_geometry_checked":
-        raise RuntimeError("seven-emitter acoustic geometry review has not been confirmed")
+    if snapshot.get("alignment.physical_delay_measurements") != "all_seven_emitters_microphone_arrivals_confirmed":
+        raise RuntimeError("seven-emitter microphone arrival measurements have not been confirmed")
 
 
 
@@ -905,6 +905,15 @@ def build_physical_delay_adjustment_stage(
         raise ValueError("physical delay stage must use right CDT output 2 as timing reference")
     if len(solution.target_delays_ms) != 7:
         raise ValueError("physical delay solution must contain seven absolute targets")
+    if solution.method != "microphone_arrival_median_with_repeatability_bound":
+        raise ValueError("physical delay stage requires microphone-arrival evidence, not geometry estimates")
+    if type(solution.measurement_count) is not int or solution.measurement_count < 3:
+        raise ValueError("physical delay stage requires at least three repeated captures per emitter")
+    if (len(solution.arrival_uncertainty_ms) != 7
+            or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   or not math.isfinite(value) or value < 0
+                   for value in solution.arrival_uncertainty_ms)):
+        raise ValueError("physical delay stage requires finite repeatability bounds for all seven emitters")
 
     baseline = current_state.as_emitter_dict()
     actions = []
@@ -930,11 +939,11 @@ def build_physical_delay_adjustment_stage(
                 float(target),
             ))
     actions.append(WorkflowAction(
-        "physical-delay-geometry-review",
-        "alignment.physical_delay_geometry_review",
+        "physical-delay-microphone-evidence",
+        "alignment.physical_delay_measurements",
         "verification",
-        "Проверьте повторяемость измерений всех семи излучателей и подтвердите, что правый CDT использовался как общий акустический временной маркер. Расстояния вручную измерять не нужно.",
-        "all_seven_emitters_geometry_checked",
+        f"Подтвердите исходные повторные измерения всех семи излучателей: по {solution.measurement_count} принятым захватам на каждый. Правый CDT (выход 2) использовался как общий акустический временной маркер; разброс прихода проверен, ручные расстояния и геометрические оценки не применялись.",
+        "all_seven_emitters_microphone_arrivals_confirmed",
     ))
     return WorkflowStage(
         "apply-physical-arrival-delays",

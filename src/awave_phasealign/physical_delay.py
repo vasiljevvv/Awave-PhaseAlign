@@ -28,6 +28,138 @@ class PhysicalDelaySolution:
     method: str = "microphone_arrival"
 
 
+def arrival_latency_from_capture(
+    analysis,
+    *,
+    relative_threshold: float = 0.01,
+    noise_sigma: float = 8.0,
+    hold_duration_ms: float = 0.20,
+) -> float:
+    """Estimate the first sustained acoustic arrival in a quality-approved sweep IR.
+
+    The strongest deconvolved peak is not assumed to be the direct arrival:
+    the earliest sustained IR energy above both a pre-arrival noise bound and
+    1% of the response peak is used. This is a conservative onset estimate,
+    not a substitute for checking repeatability across independent captures.
+    The returned latency is relative to the expected linear sweep peak and
+    therefore includes the currently applied DSP delay.
+    """
+    if not bool(getattr(analysis, "capture_quality_ready", False)):
+        raise ValueError("capture has not passed the single-capture quality gates")
+    quality = getattr(analysis, "quality_report", None)
+    if quality is None or getattr(quality, "accepted", False) is not True:
+        raise ValueError("capture quality report is not accepted")
+    deconvolution = getattr(analysis, "deconvolution", None)
+    if deconvolution is None:
+        raise ValueError("capture does not contain a deconvolved impulse response")
+
+    try:
+        impulse = np.asarray(deconvolution.impulse_response, dtype=np.float64)
+        sample_rate = int(deconvolution.sample_rate)
+        ir_start = float(deconvolution.ir_start_sample)
+        expected_peak = float(deconvolution.expected_linear_peak_sample)
+        detected_peak = float(deconvolution.detected_peak_sample)
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("deconvolution is missing valid timing or impulse-response data") from exc
+    if (impulse.ndim != 1 or len(impulse) < 64 or sample_rate < 8_000
+            or not np.all(np.isfinite(impulse))
+            or not all(math.isfinite(v) for v in (ir_start, expected_peak, detected_peak))):
+        raise ValueError("deconvolved impulse response or timing metadata is invalid")
+    for name, value in (
+        ("relative_threshold", relative_threshold),
+        ("noise_sigma", noise_sigma),
+        ("hold_duration_ms", hold_duration_ms),
+    ):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"{name} must be finite")
+    if not (0 < relative_threshold < 0.25 and noise_sigma >= 3 and 0 < hold_duration_ms <= 2):
+        raise ValueError("arrival detector thresholds are outside their supported range")
+
+    peak_position = detected_peak - ir_start
+    peak_index = int(round(peak_position))
+    if not (32 <= peak_index < len(impulse) - 16):
+        raise ValueError("detected response peak is outside the stored impulse-response window")
+    peak_amplitude = float(np.max(np.abs(impulse)))
+    if not math.isfinite(peak_amplitude) or peak_amplitude <= 0:
+        raise ValueError("impulse response has no measurable peak")
+
+    # The final 20 ms before the strongest peak are excluded from the noise
+    # estimate so an early direct arrival is not mistaken for background noise.
+    noise_end = peak_index - int(round(0.020 * sample_rate))
+    noise_start = peak_index - int(round(0.060 * sample_rate))
+    if noise_start < 0 or noise_end - noise_start < max(32, int(0.005 * sample_rate)):
+        raise ValueError("impulse response does not contain enough pre-arrival noise for onset detection")
+    pre = impulse[noise_start:noise_end]
+    pre_median = float(np.median(pre))
+    robust_noise = float(np.median(np.abs(pre - pre_median))) * 1.4826
+    threshold = max(noise_sigma * robust_noise, relative_threshold * peak_amplitude)
+    if not math.isfinite(threshold) or threshold >= peak_amplitude:
+        raise ValueError("pre-arrival noise floor is too high to identify a direct arrival")
+
+    # Forward RMS windows avoid triggering on isolated single-sample spikes.
+    window = max(3, int(round(0.00015 * sample_rate)))
+    hold = max(1, int(round((hold_duration_ms / 1000.0) * sample_rate)))
+    squared = np.square(impulse)
+    rms = np.sqrt(np.convolve(squared, np.ones(window, dtype=np.float64) / window, mode="valid"))
+    above = rms >= threshold
+    if len(above) < hold:
+        raise ValueError("impulse response is too short for sustained-arrival detection")
+    runs = np.convolve(above.astype(np.int32), np.ones(hold, dtype=np.int32), mode="valid")
+    candidates = np.flatnonzero(runs == hold)
+    if not len(candidates):
+        raise ValueError("no sustained direct-arrival energy was found above the measured noise floor")
+    onset_index = int(candidates[0])
+    if onset_index >= peak_index:
+        raise ValueError("detected acoustic onset does not precede the response peak")
+    arrival_sample = ir_start + onset_index
+    return float((arrival_sample - expected_peak) * 1000.0 / sample_rate)
+
+
+def derive_acoustic_delay_targets_from_sessions(
+    sessions,
+    current_delay_ms,
+    *,
+    max_relative_uncertainty_ms: float,
+) -> PhysicalDelaySolution:
+    """Build the seven-emitter arrival matrix from seven accepted measurement sessions."""
+    session_items = tuple(sessions)
+    expected_groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    if len(session_items) != 7:
+        raise ValueError("physical delay calculation requires exactly seven emitter sessions")
+    rows = []
+    common_context = None
+    repeat_counts = set()
+    for index, (session, expected_group) in enumerate(zip(session_items, expected_groups)):
+        if getattr(session, "channel_group", None) != expected_group:
+            raise ValueError(
+                f"session {index} must represent A10D physical output group {expected_group}"
+            )
+        context = getattr(session, "system_context_fingerprint", None)
+        if not isinstance(context, str) or not context.strip():
+            raise ValueError("all seven sessions must share a confirmed system_context_fingerprint")
+        if common_context is None:
+            common_context = context
+        elif context != common_context:
+            raise ValueError("seven emitter sessions do not share the same system measurement context")
+        arrivals = tuple(getattr(session, "arrival_times_ms", ()))
+        responses = tuple(getattr(session, "responses", ()))
+        if len(arrivals) < 3 or len(arrivals) != len(responses):
+            raise ValueError("each emitter requires at least three accepted captures with matching arrival data")
+        if any(value is None or isinstance(value, bool)
+               or not isinstance(value, (int, float)) or not math.isfinite(value)
+               for value in arrivals):
+            raise ValueError(f"emitter session {index} contains a capture without a valid acoustic arrival")
+        rows.append(tuple(float(value) for value in arrivals))
+        repeat_counts.add(len(arrivals))
+    if len(repeat_counts) != 1:
+        raise ValueError("all seven emitters must have the same number of accepted repeated captures")
+    return derive_acoustic_delay_targets(
+        np.asarray(rows, dtype=np.float64),
+        current_delay_ms,
+        max_relative_uncertainty_ms=max_relative_uncertainty_ms,
+    )
+
+
 def derive_acoustic_delay_targets(
     repeated_arrival_times_ms,
     current_delay_ms,

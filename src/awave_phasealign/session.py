@@ -16,6 +16,7 @@ from .summation_context import SummationMeasurementContext, frequency_grid_finge
 from .linearity import LinearityReport, compare_level_responses
 from .workflow import MeasurementState, MeasurementWorkflow
 from .guided_workflow import GuidedWorkflow
+from .physical_delay import arrival_latency_from_capture
 
 
 @dataclass(frozen=True)
@@ -182,6 +183,7 @@ class MeasurementSession:
         self._level_calibration: LevelCalibrationResult | None = None
         self._linearity_validation: SessionLinearityValidation | None = None
         self._repeatability_result: SessionRepeatabilityResult | None = None
+        self._arrival_times_ms: list[float | None] = []
         if self._session_logger is not None:
             crossover = self._acoustic_crossover
             self._session_logger.event(
@@ -265,6 +267,11 @@ class MeasurementSession:
     def responses(self) -> tuple[ComplexFrequencyResponse, ...]:
         """Read-only snapshot of accepted FRFs; callers cannot mutate the series."""
         return tuple(self._series.responses)
+
+    @property
+    def arrival_times_ms(self) -> tuple[float | None, ...]:
+        """Accepted-capture acoustic arrival latencies relative to the sweep origin."""
+        return tuple(self._arrival_times_ms)
 
     @property
     def repeatability_result(self) -> SessionRepeatabilityResult | None:
@@ -382,6 +389,8 @@ class MeasurementSession:
         ready = analysis.capture_quality_ready
         if not isinstance(ready, bool):
             raise TypeError("capture_quality_ready must be boolean")
+        arrival_ms = None
+        arrival_error = None
         if ready:
             if not isinstance(analysis.frf, ComplexFrequencyResponse):
                 raise ValueError("a ready capture must contain a valid complex FRF")
@@ -391,9 +400,18 @@ class MeasurementSession:
                     raise ValueError("capture frequency grid does not match summation context frequency_grid_fingerprint")
             if len(self._series.responses) != self._workflow.completed_repeats:
                 raise RuntimeError("capture series and workflow repeat counters diverged")
+            try:
+                arrival_ms = arrival_latency_from_capture(analysis)
+            except ValueError as exc:
+                # A valid FRF can still be useful for EQ/repeatability while
+                # lacking a defensible physical-arrival estimate. Keep that
+                # distinction explicit; the seven-emitter delay stage will
+                # refuse a series containing any missing arrival.
+                arrival_error = str(exc)
             # Add first: if the frequency grid is incompatible, leave the
             # workflow in PLAYBACK_CAPTURE and do not consume a repeat.
             self._series.add(analysis.frf)
+            self._arrival_times_ms.append(arrival_ms)
 
         self._linearity_validation = None
         self._repeatability_result = None
@@ -404,6 +422,7 @@ class MeasurementSession:
         if self._session_logger is not None:
             self._session_logger.event('capture_analysis_committed', speaker_id=self.speaker_id,
                                        accepted=ready, capture_count=len(self._series.responses),
+                                       acoustic_arrival_ms=arrival_ms, acoustic_arrival_error=arrival_error,
                                        state=self.state.value)
         return ready
 
