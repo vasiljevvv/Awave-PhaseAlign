@@ -66,7 +66,7 @@ def optimize_system_alignment(
     convergence_tolerance: float = 1e-10,
     alignment_scope: str = "all_emitters",
 ) -> SystemAlignmentResult:
-    """Jointly optimize all six speakers and the linked subwoofer group.
+    """Optimize the selected emitter scope; default low-level scope includes all emitters.
 
     responses and active_masks have shape [7, frequency_bins], in the physical
     A10D order: outputs 1, 2, 3, 4, 5, 6, then linked 7-8.
