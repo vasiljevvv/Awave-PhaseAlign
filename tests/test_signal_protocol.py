@@ -1472,3 +1472,38 @@ def test_stereo_group_analysis_rejects_mismatched_channel_excitation():
     malformed = replace(protocol, stereo=stereo)
     with pytest.raises(ValueError, match="identical synchronized excitation"):
         analyze_capture(np.zeros(int(protocol.sample_rate * 7), dtype=np.float64), malformed)
+
+
+
+def test_stereo_group_sweep_frf_equals_sum_of_individual_channel_frfs():
+    config = ProtocolConfig(sweep_duration_s=1.0)
+    left_path = np.zeros(420, dtype=np.float64)
+    right_path = np.zeros(420, dtype=np.float64)
+    left_path[145] = 0.72
+    right_path[173] = 0.61
+
+    def capture(protocol):
+        left = np.convolve(protocol.stereo[:, 0], left_path)
+        right = np.convolve(protocol.stereo[:, 1], right_path)
+        return left + right
+
+    def measure(channel):
+        protocol = build_protocol(config, sweep_channel=channel)
+        result = analyze_capture(
+            capture(protocol), protocol,
+            min_marker_peak=0.05,
+            min_broadband_snr_db=0.0,
+            min_frequency_band_snr_db=0.0,
+        )
+        assert result.frf is not None, result.quality.reasons
+        return result.frf
+
+    left = measure("left")
+    right = measure("right")
+    combined = measure("both")
+    common = left.valid_bins & right.valid_bins & combined.valid_bins
+    assert np.count_nonzero(common) > 20
+    predicted = left.transfer[common] + right.transfer[common]
+    residual = combined.transfer[common] - predicted
+    relative_rms = np.sqrt(np.mean(np.abs(residual) ** 2)) / np.sqrt(np.mean(np.abs(predicted) ** 2))
+    assert relative_rms < 2e-3
