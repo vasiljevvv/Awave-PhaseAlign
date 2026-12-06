@@ -170,8 +170,14 @@ class GroupLevelCalibrationEvidence:
             raise ValueError("group calibration context fingerprints are required")
         if self.calibration.context_fingerprint != self.context_fingerprint:
             raise ValueError("group calibration belongs to a different capture context")
-        if self.calibration.selected_level_dbfs is None or not self.calibration.reports:
-            raise ValueError("group calibration must retain its selected level and probe evidence")
+        if (self.calibration.selected_level_dbfs is None
+                or isinstance(self.calibration.selected_level_dbfs, bool)
+                or not np.isfinite(self.calibration.selected_level_dbfs)
+                or self.calibration.selected_level_dbfs > 0
+                or not self.calibration.reports):
+            raise ValueError("group calibration must retain a valid selected level and probe evidence")
+        for report in self.calibration.reports:
+            report.validate()
         if not np.isclose(
             self.calibration.reports[-1].playback_level_dbfs,
             self.calibration.selected_level_dbfs,
@@ -183,7 +189,7 @@ class GroupLevelCalibrationEvidence:
                 or any(type(index) is not int or not 0 <= index < 7 for index in self.active_emitter_indices)
                 or len(set(self.active_emitter_indices)) != len(self.active_emitter_indices)):
             raise ValueError("group calibration must name a valid unique active-emitter set")
-        if self.sweep_channel not in {"left", "right", "both"}:
+        if not isinstance(self.sweep_channel, str) or self.sweep_channel not in {"left", "right", "both"}:
             raise ValueError("group calibration sweep channel must be left, right or both")
         if not isinstance(self.routing_fingerprint, str) or not self.routing_fingerprint.strip():
             raise ValueError("group calibration requires a confirmed routing fingerprint")
@@ -204,19 +210,25 @@ class GroupCaptureEvidence:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "response", _snapshot_response(self.response))
-        if (not self.context_fingerprint.strip() or not self.summation_context_fingerprint.strip()
-                or not self.reference_path_fingerprint.strip()):
+        if any(not isinstance(value, str) or not value.strip() for value in (
+            self.context_fingerprint, self.summation_context_fingerprint,
+            self.reference_path_fingerprint,
+        )):
             raise ValueError("group capture context and reference fingerprints are required")
-        if not np.isfinite(self.playback_level_dbfs) or self.playback_level_dbfs > 0:
+        if (isinstance(self.playback_level_dbfs, bool)
+                or not isinstance(self.playback_level_dbfs, (int, float))
+                or not np.isfinite(self.playback_level_dbfs)
+                or self.playback_level_dbfs > 0):
             raise ValueError("group playback level must be finite and non-positive")
-        if self.sweep_channel not in {"left", "right", "both"}:
+        if not isinstance(self.sweep_channel, str) or self.sweep_channel not in {"left", "right", "both"}:
             raise ValueError("sweep_channel must be left, right or both")
         if not isinstance(self.routing_fingerprint, str) or not self.routing_fingerprint.strip():
             raise ValueError("routing_fingerprint must be a non-empty confirmed routing identity")
         if (not isinstance(self.active_emitter_indices, tuple)
+                or not self.active_emitter_indices
                 or any(type(index) is not int or not 0 <= index < 7 for index in self.active_emitter_indices)
                 or len(set(self.active_emitter_indices)) != len(self.active_emitter_indices)):
-            raise ValueError("active_emitter_indices must be a tuple of unique physical indices")
+            raise ValueError("active_emitter_indices must be a non-empty tuple of unique physical indices")
 
 
 @dataclass(frozen=True)
