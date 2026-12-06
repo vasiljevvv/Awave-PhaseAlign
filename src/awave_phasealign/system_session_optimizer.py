@@ -334,4 +334,5 @@ def optimize_measured_system(
         result,
         acoustic_crossover_fingerprint=crossover_fingerprint,
         crossover_diagnostics=crossover_diagnostics,
+        source_dsp_state_fingerprint=first_context.dsp_state_fingerprint,
     )

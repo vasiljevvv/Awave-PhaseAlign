@@ -89,6 +89,7 @@ class SystemAlignmentResult:
     crossover_diagnostics: tuple[CrossoverTrendDiagnostic, ...] = ()
     alignment_scope: str = "all_emitters"
     phase_repeatability_was_supplied: bool = False
+    source_dsp_state_fingerprint: str | None = None
 
 
 def optimize_system_alignment(

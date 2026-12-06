@@ -49,7 +49,7 @@ def _physical_workflow(state):
     return workflow
 
 
-def _recommendations(*, optimized=True, phase_model_verified=False):
+def _recommendations(*, optimized=True, phase_model_verified=False, source_dsp_state_fingerprint=None):
     channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
     emitters = tuple(
         SimpleNamespace(
@@ -65,6 +65,11 @@ def _recommendations(*, optimized=True, phase_model_verified=False):
     return SimpleNamespace(
         emitters=emitters,
         phase_model_verified=phase_model_verified,
+        source_dsp_state_fingerprint=(
+            _baseline().fingerprint()
+            if source_dsp_state_fingerprint is None
+            else source_dsp_state_fingerprint
+        ),
     )
 
 
@@ -154,7 +159,10 @@ def test_dsp_plan_preserves_physical_delays_and_applies_only_phase_controls():
     baseline_items[0] = (0, A10DEmitterDSPState(4.25, 180, 0))
     baseline_items[2] = (2, A10DEmitterDSPState(6.25, 0, 6))
     baseline = A10DDSPState(tuple(baseline_items), True)
-    stage = build_dsp_adjustment_stage(result, baseline, workflow=_physical_workflow(baseline))
+    stage = build_dsp_adjustment_stage(
+        _recommendations(source_dsp_state_fingerprint=baseline.fingerprint()),
+        baseline, workflow=_physical_workflow(baseline),
+    )
     actions = {action.key: action for action in stage.actions}
     assert not any(key.endswith(".delay_ms") for key in actions)
     assert actions["dsp.output_1.polarity_deg"].desired_value == 0

@@ -190,6 +190,12 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState, *, 
     if not isinstance(current_state, A10DDSPState):
         raise TypeError("current_state must be an A10DDSPState")
     require_confirmed_physical_delay_baseline(workflow, current_state)
+    source_fingerprint = getattr(recommendations, "source_dsp_state_fingerprint", None)
+    if (not isinstance(source_fingerprint, str) or not source_fingerprint.strip()
+            or source_fingerprint != current_state.fingerprint()):
+        raise RuntimeError(
+            "optimizer measurements were not captured with the currently confirmed DSP state"
+        )
     current = current_state.as_emitter_dict()
 
     emitters = getattr(recommendations, "emitters", None)
