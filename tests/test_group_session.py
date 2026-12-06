@@ -13,7 +13,7 @@ from awave_phasealign.signal_protocol import ComplexFrequencyResponse
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from awave_phasealign.summation_diagnostics import A10D_SUMMATION_GROUPS
 from awave_phasealign.a10d_guided_plan import build_group_routing_stage
-from awave_phasealign.guided_workflow import GuidedWorkflow
+from awave_phasealign.guided_workflow import GuidedWorkflow, WorkflowAction, WorkflowStage
 
 
 def _context():
@@ -505,3 +505,36 @@ def test_group_session_requires_guided_routing_acknowledgement():
     session = GroupMeasurementSession(**arguments)
     assert session.routing_confirmed
     assert session.routing_stage_id == stage.stage_id
+
+
+def test_group_session_rejects_route_acknowledgement_overwritten_after_confirmation():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    individual = {
+        0: _individual(0, frequency, 0.8 + 0.1j),
+        1: _individual(1, frequency, 0.6 - 0.1j),
+    }
+    route_stage = build_group_routing_stage("cdt_stereo")
+    later_stage = WorkflowStage(
+        "later-route-change",
+        "Later routing change",
+        (WorkflowAction(
+            "change-input", "routing.playback_input", "routing",
+            "Change the playback input", "left",
+        ),),
+    )
+    guided = GuidedWorkflow((route_stage, later_stage))
+    guided.confirm_current_stage(tuple(a.action_id for a in guided.pending_actions))
+    guided.advance()
+    guided.confirm_current_stage(("change-input",))
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        GroupMeasurementSession(
+            "cdt_stereo",
+            individual_evidence=individual,
+            individual_context=context,
+            group_context=context,
+            routing_fingerprint="guided-cdt-route",
+            routing_confirmed=True,
+            guided_workflow=guided,
+            routing_stage_id=route_stage.stage_id,
+        )
