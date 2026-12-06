@@ -64,8 +64,10 @@ def derive_acoustic_delay_targets(
     if max_relative_uncertainty_ms <= 0 or not math.isclose(float(max_delay_ms), A10D_MAX_DELAY_MS, rel_tol=0, abs_tol=1e-12):
         raise ValueError("uncertainty limit must be positive and A10D delay range is fixed at 0..15 ms")
 
-    medians = np.median(samples, axis=1)
-    deviations = np.max(np.abs(samples - medians[:, None]), axis=1)
+    # Remove the already-applied DSP delays before comparing acoustic paths.
+    acoustic_paths = samples - current[:, None]
+    medians = np.median(acoustic_paths, axis=1)
+    deviations = np.max(np.abs(acoustic_paths - medians[:, None]), axis=1)
     reference_deviation = float(deviations[reference_emitter_index])
     relative_uncertainty = deviations + reference_deviation
     relative_uncertainty[reference_emitter_index] = 0.0
@@ -78,7 +80,7 @@ def derive_acoustic_delay_targets(
         )
 
     relative = medians - medians[reference_emitter_index]
-    raw_targets = current - relative
+    raw_targets = current[reference_emitter_index] - relative
     lower_common = max(0.0, max(-float(raw_targets[i]) for i in range(7)))
     upper_common = min(A10D_MAX_DELAY_MS - float(raw_targets[i]) for i in range(7))
     if lower_common > upper_common + 1e-12:
