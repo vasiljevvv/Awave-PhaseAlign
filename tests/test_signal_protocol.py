@@ -1520,8 +1520,10 @@ def test_protocol_signal_copies_caller_buffer_before_freezing_it():
     protocol = build_protocol(ProtocolConfig(sweep_duration_s=0.3), sweep_channel="both")
     caller_buffer = protocol.stereo.copy()
     copied = replace(protocol, stereo=caller_buffer)
-    caller_buffer[copied.sweep_start_sample, 0] = 0.0
-    assert copied.stereo[copied.sweep_start_sample, 0] != 0.0
+    probe_sample = copied.sweep_start_sample + 100
+    assert copied.stereo[probe_sample, 0] != 0.0
+    caller_buffer[probe_sample, 0] = 0.0
+    assert copied.stereo[probe_sample, 0] != 0.0
     with pytest.raises(ValueError):
         copied.stereo.setflags(write=True)
 
