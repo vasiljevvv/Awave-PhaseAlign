@@ -37,6 +37,18 @@ def test_identical_repeated_frfs_pass_repeatability_gate():
     assert np.all(report.phase_consistency[report.valid_bins] >= 0.0)
 
 
+def test_phase_consistency_is_clamped_to_its_mathematical_range():
+    f = np.linspace(100.0, 1000.0, 32)
+    for phase_deg in (18.0, 37.0, 123.4, -71.2):
+        h = np.exp(1j * np.deg2rad(phase_deg)) * np.ones(len(f))
+        report = assess_repeatability(
+            [_response(h, frequencies=f) for _ in range(3)]
+        )
+        assert np.all(report.phase_consistency[report.valid_bins] <= 1.0)
+        assert np.all(report.phase_consistency[report.valid_bins] >= 0.0)
+        assert report.phase_std_p95_deg < 1e-5
+
+
 def test_repeatability_gate_rejects_magnitude_and_phase_variation():
     f = np.linspace(100, 10_000, 128)
     h = np.ones(len(f), dtype=np.complex128)
