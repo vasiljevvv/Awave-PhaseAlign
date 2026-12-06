@@ -27,6 +27,9 @@ class EmitterAlignment:
     channel_group: tuple[int, ...]
     overlap_bin_count: int
     reference_overlap_strength: float
+    direct_reference_overlap_low_hz: float | None
+    direct_reference_overlap_high_hz: float | None
+    direct_reference_overlap_span_octaves: float | None
     is_reference: bool
     optimized: bool
     relative_delay_ms: float
@@ -285,6 +288,28 @@ def optimize_system_alignment(
             "through at least three common usable bins per link"
         )
 
+    # Report the actual frequency extent of each emitter's direct overlap
+    # with the fixed reference. This is diagnostic only: a three-bin edge can
+    # be topologically connected while covering a very narrow band.
+    direct_reference_ranges = []
+    for emitter_index in range(7):
+        common = (
+            usable
+            & active_response[emitter_index]
+            & active_response[A10D_REFERENCE_EMITTER_INDEX]
+        )
+        if np.any(common):
+            overlap_frequencies = f[common]
+            low_hz = float(overlap_frequencies[0])
+            high_hz = float(overlap_frequencies[-1])
+            span_octaves = (
+                float(np.log2(high_hz / low_hz))
+                if high_hz > low_hz else 0.0
+            )
+            direct_reference_ranges.append((low_hz, high_hz, span_octaves))
+        else:
+            direct_reference_ranges.append((None, None, None))
+
     f = f[usable]
     h = h[:, usable]
     magnitudes = magnitudes[:, usable]
@@ -388,6 +413,9 @@ def optimize_system_alignment(
             channel_group=channel_group,
             overlap_bin_count=overlap_count,
             reference_overlap_strength=float(reference_strength[index]),
+            direct_reference_overlap_low_hz=direct_reference_ranges[index][0],
+            direct_reference_overlap_high_hz=direct_reference_ranges[index][1],
+            direct_reference_overlap_span_octaves=direct_reference_ranges[index][2],
             is_reference=(index == A10D_REFERENCE_EMITTER_INDEX),
             optimized=(
                 index != A10D_REFERENCE_EMITTER_INDEX and overlap_count >= 3

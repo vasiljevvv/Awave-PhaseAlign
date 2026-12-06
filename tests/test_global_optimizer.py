@@ -580,3 +580,31 @@ def test_optimizer_preserves_phase_rotation_354_degree_boundary():
     assert net_phase == 354
     assert target.phase_rotation_deg == 174
     assert target.polarity_inverted is True
+
+def test_optimizer_reports_frequency_extent_of_narrow_direct_reference_overlap():
+    frequencies = np.geomspace(100.0, 10_000.0, 100)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    active = np.zeros(responses.shape, dtype=bool)
+    active[1, :] = True
+    active[0, 40:43] = True
+    responses[0] = 1.0
+    responses[1] = 1.0
+
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+    )
+
+    emitter = result.emitters[0]
+    assert emitter.optimized
+    assert emitter.overlap_bin_count == 3
+    assert emitter.direct_reference_overlap_low_hz == pytest.approx(frequencies[40])
+    assert emitter.direct_reference_overlap_high_hz == pytest.approx(frequencies[42])
+    assert emitter.direct_reference_overlap_span_octaves == pytest.approx(
+        np.log2(frequencies[42] / frequencies[40])
+    )
+    assert emitter.direct_reference_overlap_span_octaves < 0.21
+    assert result.emitters[2].direct_reference_overlap_low_hz is None
+    assert result.emitters[2].direct_reference_overlap_high_hz is None
+    assert result.emitters[2].direct_reference_overlap_span_octaves is None
+
