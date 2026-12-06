@@ -644,3 +644,30 @@ def test_measurement_session_requires_guided_routing_acknowledgement_before_capt
     session.confirm_routing()
     assert session.routing_confirmed
     assert session.state is MeasurementState.LEVEL_CALIBRATION
+
+
+def test_measurement_session_rechecks_guided_route_before_capture_if_workflow_changes():
+    stages = (
+        WorkflowStage(
+            "route-left", "Route left",
+            (WorkflowAction("left", "routing.input", "routing", "Use left", "left"),),
+        ),
+        WorkflowStage(
+            "route-right", "Route right",
+            (WorkflowAction("right", "routing.input", "routing", "Use right", "right"),),
+        ),
+    )
+    guided = GuidedWorkflow(stages)
+    session = MeasurementSession(
+        "speaker",
+        context_fingerprint="ctx",
+        guided_workflow=guided,
+        routing_stage_id="route-left",
+    )
+    session.routing_prepared()
+    guided.confirm_current_stage(("left",))
+    session.confirm_routing()
+    guided.advance()
+    guided.confirm_current_stage(("right",))
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        session.validate_guided_routing()
