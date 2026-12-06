@@ -400,6 +400,20 @@ def _normalized_template_score_at_position(
     return float(np.clip(abs(np.dot(window, t)) / denominator, 0.0, 1.0))
 
 
+def _both_marker_fits_improved(
+    original_fits: tuple[float, float],
+    scaled_fits: tuple[float, float],
+    *,
+    min_improvement: float = 1e-4,
+) -> bool:
+    """Require the scaled template to improve each marker independently."""
+    return all(
+        np.isfinite(original) and np.isfinite(scaled)
+        and scaled > original + min_improvement
+        for original, scaled in zip(original_fits, scaled_fits)
+    ) and len(original_fits) == 2 and len(scaled_fits) == 2
+
+
 def _scale_marker_template_for_capture_clock(
     template: np.ndarray,
     capture_samples_per_playback_sample: float,
@@ -596,18 +610,18 @@ def detect_two_markers(
         # Compare fits after each template has received its own fractional
         # position refinement. A score at an integer coarse peak can unfairly
         # penalize the correctly scaled template by half a sample.
-        original_fit = min(
+        original_fits = (
             _normalized_template_score_at_position(x, template, p1_original),
             _normalized_template_score_at_position(x, template, p2_original),
         )
-        scaled_fit = min(
+        scaled_fits = (
             _normalized_template_score_at_position(x, scaled_template, scaled_p1),
             _normalized_template_score_at_position(x, scaled_template, scaled_p2),
         )
         # A separation change alone is ambiguous: it may be clock scale or an
-        # acoustic-path delay change. Require a clear fit improvement at both
-        # markers before using the capture-clock-scaled template.
-        if scaled_fit > original_fit + 1e-4:
+        # acoustic-path delay change. Require a clear fit improvement at each
+        # marker independently before using the capture-clock-scaled template.
+        if _both_marker_fits_improved(original_fits, scaled_fits):
             capture_template = scaled_template
             p1, p2 = scaled_p1, scaled_p2
     p2, _pair_similarity = _refine_marker_pair_separation(

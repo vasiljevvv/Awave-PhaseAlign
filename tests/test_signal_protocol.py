@@ -8,6 +8,7 @@ from awave_phasealign.signal_protocol import (
     _refine_marker_pair_separation, compute_complex_frf_from_sweep,
     _fft_full_convolution, _unwrap_phase_by_valid_runs,
     _apply_additional_frf_validity_mask, ComplexFrequencyResponse,
+    _both_marker_fits_improved,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 from awave_phasealign.quality import assess_ess_harmonic_levels
@@ -1835,6 +1836,14 @@ def test_marker_pair_timing_with_noise_spectrum_and_shared_multipath(
 
 @pytest.mark.parametrize("clock_ratio", [0.9996, 1.0, 1.0004])
 @pytest.mark.parametrize("capture_offset", [137.25, 811.75])
+def test_scaled_marker_template_must_improve_each_marker_independently():
+    # A better worst-case score is not enough: one marker must not get a worse
+    # fit merely because the other marker improves by a larger amount.
+    assert not _both_marker_fits_improved((0.99, 0.90), (0.91, 0.92))
+    assert _both_marker_fits_improved((0.90, 0.90), (0.91, 0.92))
+    assert not _both_marker_fits_improved((0.90, 0.90), (0.91, 0.90001))
+
+
 def test_marker_clock_estimate_recovers_fractional_clock_scale_and_capture_offset(
     clock_ratio, capture_offset,
 ):
