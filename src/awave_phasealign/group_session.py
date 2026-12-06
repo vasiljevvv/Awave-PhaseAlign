@@ -557,11 +557,24 @@ class GroupMeasurementSession:
                     level_calibrations=tuple(item.level_calibration for item in self._captures),
                 )
         if self._session_logger is not None:
+            diagnostic = result.diagnostic
             self._session_logger.event(
                 "group_measurement_assessed",
                 group_name=self.group_name,
                 status=result.status,
-                diagnostic_status=None if result.diagnostic is None else result.diagnostic.status,
+                diagnostic_status=None if diagnostic is None else diagnostic.status,
+                emitter_indices=None if diagnostic is None else diagnostic.emitter_indices,
+                frequency_bin_count=None if diagnostic is None else diagnostic.frequency_bin_count,
+                common_frequency_bin_count=None if diagnostic is None else diagnostic.common_frequency_bin_count,
+                frequency_min_hz=None if diagnostic is None else diagnostic.frequency_min_hz,
+                frequency_max_hz=None if diagnostic is None else diagnostic.frequency_max_hz,
+                weighted_rms_complex_residual_fraction=None if diagnostic is None else diagnostic.weighted_rms_complex_residual_fraction,
+                weighted_median_magnitude_error_db=None if diagnostic is None else diagnostic.weighted_median_magnitude_error_db,
+                weighted_median_phase_error_deg=None if diagnostic is None else diagnostic.weighted_median_phase_error_deg,
+                weighted_median_predicted_cancellation_ratio=None if diagnostic is None else diagnostic.weighted_median_predicted_cancellation_ratio,
+                weighted_median_measured_cancellation_ratio=None if diagnostic is None else diagnostic.weighted_median_measured_cancellation_ratio,
+                weighted_median_overlap_balance=None if diagnostic is None else diagnostic.weighted_median_overlap_balance,
+                unweighted_rms_complex_residual_fraction=None if diagnostic is None else diagnostic.unweighted_rms_complex_residual_fraction,
             )
         return result
 
