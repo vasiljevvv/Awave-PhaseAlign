@@ -41,8 +41,8 @@ class LinearityCaptureEvidence:
                 and (not isinstance(self.reference_path_fingerprint, str)
                      or not self.reference_path_fingerprint.strip())):
             raise ValueError("reference_path_fingerprint must be None or a non-empty fingerprint")
-        if self.sweep_channel not in {"left", "right"}:
-            raise ValueError("sweep_channel must be left or right")
+        if self.sweep_channel not in {"left", "right", "both"}:
+            raise ValueError("sweep_channel must be left, right or both")
         source = self.frf
         arrays = (
             np.array(source.frequencies_hz, dtype=np.float64, copy=True),
