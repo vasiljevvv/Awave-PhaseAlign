@@ -128,3 +128,18 @@ def test_guided_workflow_rejects_duplicate_confirmation_for_same_stage():
     workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
     with pytest.raises(RuntimeError, match="already been confirmed"):
         workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
+
+
+def test_guided_workflow_rejects_journal_that_disagrees_with_snapshot():
+    stages = _stages()
+    workflow = GuidedWorkflow(stages)
+    workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
+    payload = workflow.to_dict()
+    payload["journal"][0]["acknowledged_action_ids"] = ["route-cdt-r"]
+    with pytest.raises(ValueError, match="does not match"):
+        GuidedWorkflow.from_dict(stages, payload)
+
+    payload = workflow.to_dict()
+    payload["confirmed_snapshot"][0][1] = "left"
+    with pytest.raises(ValueError, match="conflicts"):
+        GuidedWorkflow.from_dict(stages, payload)
