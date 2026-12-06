@@ -41,7 +41,11 @@ def _snapshot_response(response: ComplexFrequencyResponse) -> ComplexFrequencyRe
     )
     if (arrays[0].ndim != 1 or len(arrays[0]) < 3
             or any(item.shape != arrays[0].shape for item in arrays[1:])
+            or arrays[4].dtype != np.bool_
             or not np.all(np.isfinite(arrays[0]))
+            or not np.all(np.isfinite(arrays[1].real) & np.isfinite(arrays[1].imag))
+            or not np.all(np.isfinite(arrays[2][arrays[4]]))
+            or not np.all(np.isfinite(arrays[3][arrays[4]]))
             or np.any(np.diff(arrays[0]) <= 0)
             or not np.isfinite(response.time_origin_samples)):
         raise ValueError("FRF arrays or phase origin are invalid")
