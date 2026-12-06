@@ -430,3 +430,28 @@ def build_rear_fill_guidance_stage(
         "Дополнительная настройка тылового rear fill",
         tuple(actions),
     )
+
+def build_front_alignment_followup_stages(
+    recommendations,
+    current_state: A10DDSPState,
+    *,
+    include_rear_fill: bool = True,
+    rear_fill_policy: RearFillPolicy = DEFAULT_REAR_FILL_POLICY,
+) -> tuple[WorkflowStage, ...]:
+    """Build the ordered post-optimization stages for a front-stage SQ system.
+
+    The differential front alignment instructions are always first. The
+    optional rear-fill guidance is appended only after those instructions,
+    so the rear speakers cannot participate in or precede front-stage tuning.
+    This is a stage factory: callers add these stages only after the front
+    measurements have been accepted and the optimizer has produced a result.
+    """
+    if not isinstance(include_rear_fill, bool):
+        raise TypeError("include_rear_fill must be boolean")
+    if getattr(recommendations, "alignment_scope", None) != "front_stage":
+        raise ValueError("front alignment follow-up requires front_stage optimizer scope")
+    stages = [build_dsp_adjustment_stage(recommendations, current_state)]
+    if include_rear_fill:
+        stages.append(build_rear_fill_guidance_stage(rear_fill_policy))
+    return tuple(stages)
+
