@@ -305,7 +305,8 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
                        max_iterations=20, alignment_scope="all_emitters"):
         captured["frequency_hz"] = frequency_hz.copy()
         captured["responses"] = responses.copy()
-        captured["active_masks"] = active_masks.copy()\n        captured["alignment_scope"] = alignment_scope
+        captured["active_masks"] = active_masks.copy()
+        captured["alignment_scope"] = alignment_scope
         return SystemAlignmentResult(
             emitters=(), score=0.0, iterations=0, converged=False,
             evaluated_candidates=0, overlap_bin_count=3,
@@ -320,7 +321,8 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
     )
 
     expected_mean = np.mean(np.exp(1j * np.deg2rad([0.0, 2.0, 4.0])))
-    assert captured["alignment_scope"] == "front_stage"\n    assert result.acoustic_crossover_fingerprint is not None\n    assert len(result.crossover_diagnostics) == 1
+    assert captured["alignment_scope"] == "front_stage"
+    assert result.acoustic_crossover_fingerprint is not None\n    assert len(result.crossover_diagnostics) == 1
     assert result.crossover_diagnostics[0].filter_kind == "HPF"
     assert result.crossover_diagnostics[0].status == "no_directional_trend"
     assert np.count_nonzero(captured["active_masks"][0]) == len(frequencies) - 6
