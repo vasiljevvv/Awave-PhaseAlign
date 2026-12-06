@@ -274,8 +274,12 @@ class GuidedWorkflow:
             stage = stage_by_id[stage_id]
             valid_ids = {action.action_id for action in stage.actions}
             valid_keys = {action.key for action in stage.actions}
+            expected_acknowledged = {
+                action.action_id for action in stage.actions if action.key in set(changed)
+            }
             if (any(item not in valid_ids for item in acknowledged)
                     or any(item not in valid_keys for item in changed)
+                    or set(acknowledged) != expected_acknowledged
                     or raw.get("acknowledgement") != "user_confirmed"):
                 raise ValueError("saved journal entry does not match workflow definition")
             journal.append(WorkflowJournalEntry(
@@ -285,6 +289,11 @@ class GuidedWorkflow:
             raise ValueError("saved journal length does not match stage index")
         if [entry.stage_id for entry in journal] != expected_ids[:index]:
             raise ValueError("saved journal is not a valid sequential history")
+        snapshot_values = snapshot.as_dict()
+        for entry in journal:
+            for action in stage_by_id[entry.stage_id].actions:
+                if snapshot_values.get(action.key, object()) != action.desired_value:
+                    raise ValueError("saved snapshot conflicts with confirmed workflow history")
         workflow._stage_index = index
         workflow._journal = journal
         return workflow
