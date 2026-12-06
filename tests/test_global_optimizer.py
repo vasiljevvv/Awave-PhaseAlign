@@ -65,7 +65,7 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
     assert result.converged
     assert result.phase_model_verified is False
     assert not result.coherence_was_supplied
-    assert result.optimization_method == "coordinate_descent_local_candidate"
+    assert result.optimization_method == "bidirectional_coordinate_descent_local_candidate"
 
 
 
@@ -646,9 +646,19 @@ def test_optimizer_is_invariant_to_frequency_sampling_density_per_octave():
     uniform_emitter = uniform_result.emitters[0]
     nonuniform_emitter = nonuniform_result.emitters[0]
 
-    assert uniform_emitter.phase_rotation_deg == nonuniform_emitter.phase_rotation_deg
-    assert uniform_emitter.polarity_inverted == nonuniform_emitter.polarity_inverted
-    assert nonuniform_result.score == pytest.approx(uniform_result.score, abs=2e-3)
+    uniform_net_phase = (
+        uniform_emitter.phase_rotation_deg
+        + (180 if uniform_emitter.polarity_inverted else 0)
+    ) % 360
+    nonuniform_net_phase = (
+        nonuniform_emitter.phase_rotation_deg
+        + (180 if nonuniform_emitter.polarity_inverted else 0)
+    ) % 360
+    phase_difference = abs((uniform_net_phase - nonuniform_net_phase + 180) % 360 - 180)
+    # The 6-degree DSP phase grid can choose either adjacent state at an exact
+    # midpoint; both are equivalent within one hardware step.
+    assert phase_difference <= 6
+    assert nonuniform_result.score == pytest.approx(uniform_result.score, abs=1e-7)
 
 
 def test_log_frequency_quadrature_does_not_bridge_invalid_frequency_gaps():
@@ -725,3 +735,21 @@ def test_bidirectional_coordinate_descent_escapes_update_order_local_maximum():
         ) % 360
         assert item.relative_delay_ms == pytest.approx(expected[0])
         assert net_phase == expected[1]
+
+
+def test_optimizer_rejects_three_isolated_bins_as_a_spectral_overlap_edge():
+    frequencies = np.geomspace(100.0, 10_000.0, 40)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    active = np.zeros(responses.shape, dtype=bool)
+    active[1, :] = True  # fixed right-CDT reference
+    active[2, :] = True  # a broad emitter keeps the objective grid continuous
+    active[0, [3, 17, 34]] = True  # three isolated bins are not a usable band
+    responses[0] = 1.0
+    responses[1] = 1.0
+    responses[2] = 1.0
+
+    with pytest.raises(ValueError, match="connected to the right CDT reference"):
+        optimize_system_alignment(
+            frequencies, responses, active_masks=active,
+            delay_candidates_ms=np.array([0.0]),
+        )

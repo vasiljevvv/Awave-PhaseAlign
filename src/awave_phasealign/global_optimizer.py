@@ -117,8 +117,9 @@ def optimize_system_alignment(
 
     Each emitter also receives a continuous reference_overlap_strength: the
     strongest bottleneck path of pairwise spectral-overlap strengths to the
-    right-CDT reference. Pair strength is 2*sum(|Ha||Hb|)/sum(|Ha|^2+|Hb|^2)
-    over common valid bins. This bounded diagnostic exposes weak-tail-only
+    right-CDT reference. Pair strength is the ratio of log-frequency integrals
+    2*integral(|Ha||Hb| d(log2 f)) / integral((|Ha|^2+|Hb|^2) d(log2 f))
+    over contiguous common valid bands. This bounded diagnostic exposes weak-tail-only
     connections without imposing an arbitrary frequency cutoff or claiming a
     calibrated confidence probability. Connectivity still requires at least
     three common usable bins per graph edge.
@@ -284,15 +285,19 @@ def optimize_system_alignment(
                         )
                         pair_strength[left, right] = strength
                         pair_strength[right, left] = strength
-    # Keep connectivity as a topological/validity check, but also calculate
-    # the strongest bottleneck path from the fixed reference. The latter is
+    # Keep connectivity as a topological/validity check, but require positive
+    # integrated bandwidth on every edge; three isolated bins do not form a
+    # continuous overlap. Also calculate the strongest bottleneck path from
+    # the fixed reference. The latter is
     # continuous diagnostic evidence, not a probability or a pass threshold.
     connected = {A10D_REFERENCE_EMITTER_INDEX}
     pending = [A10D_REFERENCE_EMITTER_INDEX]
     while pending:
         current = pending.pop()
         for neighbor in range(7):
-            if pair_overlap[current, neighbor] >= 3 and neighbor not in connected:
+            if (pair_overlap[current, neighbor] >= 3
+                    and pair_strength[current, neighbor] > 0.0
+                    and neighbor not in connected):
                 connected.add(neighbor)
                 pending.append(neighbor)
 
@@ -306,7 +311,8 @@ def optimize_system_alignment(
             if reference_strength[left] <= 0.0:
                 continue
             for right in range(7):
-                if pair_overlap[left, right] < 3:
+                if (pair_overlap[left, right] < 3
+                        or pair_strength[left, right] <= 0.0):
                     continue
                 candidate = min(
                     reference_strength[left], pair_strength[left, right]
