@@ -138,6 +138,7 @@ def test_group_session_rejects_group_level_outside_any_emitter_linearity_range()
         session.add_capture(GroupCaptureEvidence(
             response=_frf(frequency, 1.4 + 0j),
             context_fingerprint="system-v1",
+            summation_context_fingerprint=context.fingerprint(),
             reference_path_fingerprint="right-cdt-v1",
             playback_level_dbfs=-24.0,
             active_emitter_indices=(0, 1),
