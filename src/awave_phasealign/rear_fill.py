@@ -1,0 +1,54 @@
+"""Evidence-based policy for rear speakers in a front-stage SQ car system.
+
+The policy is deliberately conservative: rear channels are not treated as
+equal-priority front-stage sources. Numerical settings are starting points,
+not universal DSP prescriptions. Listening-seat verification remains required.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+
+
+@dataclass(frozen=True)
+class RearFillPolicy:
+    """Front-seat stereo rear-fill policy, distinct from rear-seat playback."""
+
+    mode: str = "front_stage_ambience"
+    default_state_during_front_alignment: str = "muted"
+    initial_attenuation_db: float = 15.0
+    minimum_attenuation_db: float = 10.0
+    maximum_attenuation_db: float = 20.0
+    high_frequency_content: str = "reduced_relative_to_front"
+    delay_policy: str = "moderate_after_front_arrival_measurement_required"
+    front_stage_optimizer_weight: float = 0.0
+    requires_driver_seat_listening_check: bool = True
+    supports_separate_rear_passenger_profile: bool = True
+
+    def __post_init__(self) -> None:
+        if self.mode != "front_stage_ambience":
+            raise ValueError("unsupported rear-fill mode")
+        if self.default_state_during_front_alignment != "muted":
+            raise ValueError("rear channels must be muted during front-stage alignment")
+        values = (
+            self.initial_attenuation_db,
+            self.minimum_attenuation_db,
+            self.maximum_attenuation_db,
+            self.front_stage_optimizer_weight,
+        )
+        if any(isinstance(v, bool) or not isinstance(v, (int, float))
+               or not math.isfinite(float(v)) for v in values):
+            raise ValueError("rear-fill numeric policy values must be finite")
+        if not (0 < self.minimum_attenuation_db
+                <= self.initial_attenuation_db
+                <= self.maximum_attenuation_db):
+            raise ValueError("attenuation range must contain the initial setting")
+        if self.front_stage_optimizer_weight != 0.0:
+            raise ValueError("rear fill must not contribute to front-stage optimizer objective")
+        if self.high_frequency_content != "reduced_relative_to_front":
+            raise ValueError("rear-fill high-frequency content must be reduced relative to front")
+        if self.delay_policy != "moderate_after_front_arrival_measurement_required":
+            raise ValueError("rear-fill delay must be based on measured front arrival and listening tests")
+
+
+DEFAULT_REAR_FILL_POLICY = RearFillPolicy()
