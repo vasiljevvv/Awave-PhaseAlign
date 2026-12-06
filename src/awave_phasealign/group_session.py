@@ -54,7 +54,8 @@ class IndividualEmitterEvidence:
     responses: tuple[ComplexFrequencyResponse, ...]
     context_fingerprint: str
     system_context_fingerprint: str
-    reference_path_fingerprint: str
+    summation_context_fingerprint: str
+    reference_path_fingerprint:
     playback_level_dbfs: float
     linearity_validation: SessionLinearityValidation
 
@@ -64,6 +65,7 @@ class IndividualEmitterEvidence:
         if len(self.responses) < 2:
             raise ValueError("at least two post-correction individual FRF repeats are required")
         if (not self.context_fingerprint.strip() or not self.system_context_fingerprint.strip()
+                or not self.summation_context_fingerprint.strip()
                 or not self.reference_path_fingerprint.strip()):
             raise ValueError("individual capture, system and reference fingerprints are required")
         if not np.isfinite(self.playback_level_dbfs) or self.playback_level_dbfs > 0:
@@ -94,6 +96,7 @@ class GroupCaptureEvidence:
 
     response: ComplexFrequencyResponse
     context_fingerprint: str
+    summation_context_fingerprint: str
     reference_path_fingerprint: str
     playback_level_dbfs: float
     active_emitter_indices: tuple[int, ...]
@@ -102,7 +105,8 @@ class GroupCaptureEvidence:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "response", _snapshot_response(self.response))
-        if not self.context_fingerprint.strip() or not self.reference_path_fingerprint.strip():
+        if (not self.context_fingerprint.strip() or not self.summation_context_fingerprint.strip()
+                or not self.reference_path_fingerprint.strip()):
             raise ValueError("group capture context and reference fingerprints are required")
         if not np.isfinite(self.playback_level_dbfs) or self.playback_level_dbfs > 0:
             raise ValueError("group playback level must be finite and non-positive")
@@ -173,6 +177,8 @@ class GroupMeasurementSession:
             evidence = individual_evidence[index]
             if not isinstance(evidence, IndividualEmitterEvidence) or evidence.emitter_index != index:
                 raise TypeError("individual evidence keys must match their physical emitter indices")
+            if evidence.summation_context_fingerprint != individual_context.fingerprint():
+                raise ValueError("individual emitter summation context is stale")
             if evidence.reference_path_fingerprint != individual_context.reference_path_fingerprint:
                 raise ValueError("individual emitter reference path differs from the shared context")
             if evidence.system_context_fingerprint != individual_context.system_context_fingerprint:
@@ -195,6 +201,8 @@ class GroupMeasurementSession:
             raise TypeError("evidence must be a GroupCaptureEvidence")
         if evidence.context_fingerprint != self._group_context.system_context_fingerprint:
             raise ValueError("group capture context differs from the shared system identity")
+        if evidence.summation_context_fingerprint != self._group_context.fingerprint():
+            raise ValueError("group capture summation context is stale")
         if evidence.reference_path_fingerprint != self._group_context.reference_path_fingerprint:
             raise ValueError("group capture reference path differs from the shared context")
         if evidence.active_emitter_indices != self.emitter_indices:
