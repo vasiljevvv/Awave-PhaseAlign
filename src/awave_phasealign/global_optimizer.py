@@ -361,6 +361,13 @@ def optimize_system_alignment(
     delay_values = delays
     phase_values = A10D_PHASE_STATES_DEG.astype(np.float64)
     phase_factors = np.exp(1j * np.deg2rad(phase_values))
+
+    def current_score(sum_response: np.ndarray) -> float:
+        score = float(
+            np.sum(objective_weights * np.square(np.abs(sum_response)))
+            / total_weight
+        )
+        return min(1.0, max(0.0, score))
     def run_coordinate_descent(emitter_order):
         relative_delays = np.zeros(7, dtype=np.float64)
         net_phases = np.zeros(7, dtype=np.int16)
