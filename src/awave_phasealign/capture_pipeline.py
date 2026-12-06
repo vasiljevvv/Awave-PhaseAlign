@@ -15,7 +15,7 @@ import numpy as np
 
 from .audio_backend import AudioBackend, AudioDevice, AudioFormat, AudioBlock
 from .session import LinearityCaptureEvidence, MeasurementSession
-from .group_session import GroupCaptureEvidence, GroupMeasurementSession
+from .group_session import GroupCaptureEvidence, GroupLevelCalibrationEvidence, GroupMeasurementSession
 from .level_calibration import LevelCalibrationResult
 from .signal_protocol import ProtocolSignal, CaptureAnalysis, analyze_capture
 from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
@@ -321,7 +321,7 @@ def execute_group_protocol_capture(
     output_format: AudioFormat,
     protocol: ProtocolSignal,
     group_session: GroupMeasurementSession,
-    calibration: LevelCalibrationResult,
+    calibration: GroupLevelCalibrationEvidence,
     context_fingerprint: str,
     input_channel: int | None = None,
     read_timeout_s: float = 1.0,
@@ -337,8 +337,18 @@ def execute_group_protocol_capture(
     """
     if not isinstance(group_session, GroupMeasurementSession):
         raise TypeError("group_session must be a GroupMeasurementSession")
-    if not isinstance(calibration, LevelCalibrationResult) or not calibration.accepted:
-        raise ValueError("an accepted fixed-level calibration is required for group capture")
+    if not isinstance(calibration, GroupLevelCalibrationEvidence):
+        raise TypeError("calibration must be GroupLevelCalibrationEvidence")
+    if calibration.context_fingerprint != context_fingerprint:
+        raise ValueError("group calibration context differs from the requested capture context")
+    if calibration.summation_context_fingerprint != group_session.summation_context.fingerprint():
+        raise ValueError("group calibration belongs to a stale summation context")
+    if calibration.active_emitter_indices != group_session.emitter_indices:
+        raise ValueError("group calibration active-emitter set differs from the selected group")
+    if calibration.sweep_channel != protocol.sweep_channel:
+        raise ValueError("group calibration sweep channel differs from the capture protocol")
+    if calibration.routing_fingerprint != group_session.routing_fingerprint:
+        raise ValueError("group calibration routing differs from the user-confirmed group route")
     if protocol.sweep_channel != group_session.expected_sweep_channel:
         raise ValueError("protocol sweep channel does not match the selected group measurement contract")
     if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
@@ -351,7 +361,7 @@ def execute_group_protocol_capture(
     )
     carrier.routing_prepared()
     carrier.confirm_routing()
-    carrier.level_calibration_finished(calibration)
+    carrier.level_calibration_finished(calibration.calibration)
     result = execute_protocol_capture(
         backend,
         input_device=input_device,
@@ -375,7 +385,7 @@ def execute_group_protocol_capture(
         context_fingerprint=group_session.system_context_fingerprint,
         summation_context_fingerprint=group_session.summation_context.fingerprint(),
         reference_path_fingerprint=group_session.summation_context.reference_path_fingerprint,
-        playback_level_dbfs=calibration.selected_level_dbfs,
+        playback_level_dbfs=calibration.calibration.selected_level_dbfs,
         active_emitter_indices=group_session.emitter_indices,
         sweep_channel=protocol.sweep_channel,
         routing_fingerprint=group_session.routing_fingerprint,
