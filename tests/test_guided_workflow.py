@@ -231,3 +231,22 @@ def test_guided_workflow_records_stage_confirmation_and_advance(tmp_path):
     assert "guided_workflow_created" in names
     assert "workflow_stage_confirmed" in names
     assert "workflow_stage_advanced" in names
+
+
+def test_restored_guided_workflow_continues_writing_to_same_session_log(tmp_path):
+    import json
+    from awave_phasealign.session_logging import SessionLogger
+
+    stage = WorkflowStage(
+        "route", "Route",
+        (WorkflowAction("route-action", "routing.input", "routing", "Select LEFT", "left"),),
+    )
+    original = GuidedWorkflow((stage,))
+    original.confirm_current_stage(("route-action",))
+    payload = original.to_dict()
+    logger = SessionLogger.start(tmp_path)
+    restored = GuidedWorkflow.from_dict((stage,), payload, session_logger=logger)
+    assert restored.current_stage_confirmed
+    logger.close()
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    assert any(item["event"] == "guided_workflow_restored" for item in records)
