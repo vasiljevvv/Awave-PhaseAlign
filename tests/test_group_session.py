@@ -1,0 +1,143 @@
+import numpy as np
+import pytest
+
+from awave_phasealign.group_session import (
+    GroupCaptureEvidence, GroupMeasurementSession, IndividualEmitterEvidence,
+)
+from awave_phasealign.session import SessionLinearityValidation
+from awave_phasealign.signal_protocol import ComplexFrequencyResponse
+from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
+
+
+def _context():
+    f = np.geomspace(30.0, 18000.0, 64)
+    return SummationMeasurementContext(
+        system_context_fingerprint="system-v1",
+        microphone_position_fingerprint="mic-position-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        timebase_reference_fingerprint="dual-marker-v1",
+        dsp_state_fingerprint="post-correction-dsp-v1",
+        playback_level_reference_fingerprint="marker-level-v1",
+        playback_level_dbfs=-36.0,
+        signal_chain_fingerprint="usb-chain-v1",
+        frequency_grid_fingerprint=frequency_grid_fingerprint(f),
+    )
+
+
+def _frf(frequency, transfer):
+    values = np.full(len(frequency), transfer, dtype=np.complex128)
+    return ComplexFrequencyResponse(
+        frequencies_hz=frequency.copy(),
+        transfer=values,
+        magnitude_db=np.full(len(frequency), 20.0 * np.log10(abs(transfer))),
+        phase_deg=np.full(len(frequency), np.rad2deg(np.angle(transfer))),
+        time_origin_samples=0.0,
+        valid_bins=np.ones(len(frequency), dtype=bool),
+    )
+
+
+def _individual(index, frequency, transfer):
+    validation = SessionLinearityValidation(
+        accepted=True, status="accepted",
+        context_fingerprint=f"emitter-{index}-context",
+        reference_path_fingerprint="right-cdt-v1",
+        low_level_dbfs=-42.0, high_level_dbfs=-30.0,
+        minimum_level_separation_db=6.0,
+        low_level_calibration=None, high_level_calibration=None,
+        low_level_captures=(), high_level_captures=(),
+        low_repeatability=None, high_repeatability=None, comparison=None,
+        threshold_basis="test-only", threshold_basis_fingerprint="test-basis",
+        max_magnitude_delta_db=0.5, max_phase_delta_deg=5.0, reasons=(),
+    )
+    response = _frf(frequency, transfer)
+    return IndividualEmitterEvidence(
+        emitter_index=index,
+        responses=(response, response),
+        context_fingerprint=f"emitter-{index}-context",
+        system_context_fingerprint="system-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        playback_level_dbfs=-36.0,
+        linearity_validation=validation,
+    )
+
+
+def test_group_session_compares_measured_complex_sum_for_cdt_stereo():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    left = 0.8 * np.exp(1j * 0.2)
+    right = 0.6 * np.exp(-1j * 0.1)
+    individual = {
+        0: _individual(0, frequency, left),
+        1: _individual(1, frequency, right),
+    }
+    session = GroupMeasurementSession(
+        "cdt_stereo", individual_evidence=individual,
+        individual_context=context, group_context=context,
+        routing_fingerprint="cdt-left-right-confirmed",
+        required_group_repeats=2,
+    )
+    combined = left + right
+    for _ in range(2):
+        session.add_capture(GroupCaptureEvidence(
+            response=_frf(frequency, combined),
+            context_fingerprint="system-v1",
+            reference_path_fingerprint="right-cdt-v1",
+            playback_level_dbfs=-36.0,
+            active_emitter_indices=(0, 1),
+            sweep_channel="both",
+            routing_fingerprint="cdt-left-right-confirmed",
+        ))
+    result = session.assess()
+    assert result.status == "diagnostic_available"
+    assert result.group_repeat_count == 2
+    assert result.diagnostic.status == "available"
+    assert result.diagnostic.weighted_rms_complex_residual_fraction == pytest.approx(0.0, abs=1e-14)
+
+
+def test_group_session_rejects_wrong_active_emitters_or_sweep_route():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    individual = {
+        0: _individual(0, frequency, 0.8 + 0j),
+        1: _individual(1, frequency, 0.6 + 0j),
+    }
+    session = GroupMeasurementSession(
+        "cdt_stereo", individual_evidence=individual,
+        individual_context=context, group_context=context,
+        routing_fingerprint="cdt-confirmed",
+    )
+    bad = GroupCaptureEvidence(
+        response=_frf(frequency, 1.4 + 0j),
+        context_fingerprint="system-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        playback_level_dbfs=-36.0,
+        active_emitter_indices=(0, 2),
+        sweep_channel="left",
+        routing_fingerprint="cdt-confirmed",
+    )
+    with pytest.raises(ValueError, match="active emitter set"):
+        session.add_capture(bad)
+
+
+def test_group_session_rejects_group_level_outside_any_emitter_linearity_range():
+    context = _context()
+    frequency = np.geomspace(30.0, 18000.0, 64)
+    individual = {
+        0: _individual(0, frequency, 0.8 + 0j),
+        1: _individual(1, frequency, 0.6 + 0j),
+    }
+    session = GroupMeasurementSession(
+        "cdt_stereo", individual_evidence=individual,
+        individual_context=context, group_context=context,
+        routing_fingerprint="cdt-confirmed",
+    )
+    with pytest.raises(ValueError, match="outside emitter 0"):
+        session.add_capture(GroupCaptureEvidence(
+            response=_frf(frequency, 1.4 + 0j),
+            context_fingerprint="system-v1",
+            reference_path_fingerprint="right-cdt-v1",
+            playback_level_dbfs=-24.0,
+            active_emitter_indices=(0, 1),
+            sweep_channel="both",
+            routing_fingerprint="cdt-confirmed",
+        ))
