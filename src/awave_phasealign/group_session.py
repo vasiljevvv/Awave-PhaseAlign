@@ -383,6 +383,9 @@ class GroupMeasurementSession:
         self.routing_confirmed = routing_confirmed
         self.guided_workflow = guided_workflow
         self.routing_stage_id = routing_stage_id
+        if session_logger is not None and not callable(getattr(session_logger, 'event', None)):
+            raise TypeError('session_logger must provide an event() method')
+        self._session_logger = session_logger
         self.required_group_repeats = required_group_repeats
         self._captures: list[GroupCaptureEvidence] = []
         if self._session_logger is not None:
