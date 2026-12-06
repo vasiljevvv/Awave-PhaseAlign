@@ -393,6 +393,8 @@ class GroupMeasurementSession:
         self.validate_capture_level(evidence.playback_level_dbfs)
         reference = self._captures[0].response if self._captures else None
         if reference is not None:
+            if evidence.capture_context_fingerprint != self._captures[0].capture_context_fingerprint:
+                raise ValueError("group repeats must share the same calibrated capture context")
             if not np.isclose(self._captures[0].playback_level_dbfs, evidence.playback_level_dbfs, rtol=0.0, atol=1e-6):
                 raise ValueError("group repeats must use the same fixed playback level")
             if (not np.array_equal(reference.frequencies_hz, evidence.response.frequencies_hz)
