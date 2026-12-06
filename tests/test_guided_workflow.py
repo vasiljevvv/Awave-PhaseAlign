@@ -345,3 +345,47 @@ def test_guided_workflow_round_trips_deferred_stages_and_history():
     assert restored.current_stage.stage_id == "rear-fill"
     assert restored.journal == workflow.journal
 
+
+
+def test_appended_guided_stages_log_full_instructions_and_values(tmp_path):
+    import json
+    from awave_phasealign.session_logging import SessionLogger
+
+    initial = WorkflowStage(
+        "front", "Front alignment",
+        (WorkflowAction("front-done", "front.complete", "workflow", "Confirm front alignment", True),),
+    )
+    deferred = WorkflowStage(
+        "rear-fill", "Rear fill",
+        (WorkflowAction(
+            "rear-level", "rear.output_5.target_relative_spl_db", "rear_fill",
+            "Adjust rear acoustic level to the guided target", -15.0,
+        ),),
+    )
+    logger = SessionLogger.start(tmp_path)
+    workflow = GuidedWorkflow((initial,), session_logger=logger)
+    workflow.confirm_current_stage(("front-done",))
+    workflow.advance()
+    workflow.append_stages((deferred,))
+    logger.close()
+
+    records = [
+        json.loads(line)
+        for line in logger.path.read_text(encoding="utf-8").splitlines()
+    ]
+    event = next(
+        item for item in records
+        if item["event"] == "guided_workflow_stages_appended"
+    )
+    assert event["details"]["stage_ids"] == ["rear-fill"]
+    assert event["details"]["stages"] == [{
+        "stage_id": "rear-fill",
+        "title": "Rear fill",
+        "actions": [{
+            "action_id": "rear-level",
+            "key": "rear.output_5.target_relative_spl_db",
+            "category": "rear_fill",
+            "instruction": "Adjust rear acoustic level to the guided target",
+            "desired_value": -15.0,
+        }],
+    }]
