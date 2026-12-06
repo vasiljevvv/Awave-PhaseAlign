@@ -169,6 +169,8 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
             if not getattr(result, "is_reference", False):
                 raise ValueError("output 2 must remain the fixed right-CDT reference")
             continue
+        if getattr(result, "is_reference", False):
+            raise ValueError("only the right CDT on output 2 may be marked as reference")
         if not getattr(result, "optimized", False):
             raise ValueError(
                 f"optimizer did not produce a valid alignment candidate for emitter {index}"
@@ -212,6 +214,14 @@ def build_dsp_adjustment_stage(recommendations) -> WorkflowStage:
             ))
     if seen_channels != {1, 3, 4, 5, 6, 7, 8}:
         raise ValueError("optimizer result does not cover every non-reference A10D output")
+    if not getattr(recommendations, "converged", True):
+        actions.insert(0, WorkflowAction(
+            "dsp-optimizer-convergence-warning",
+            "dsp.optimizer_convergence_acknowledgement",
+            "warning",
+            "ВНИМАНИЕ: оптимизатор остановился до подтверждения сходимости. Значения являются предварительным кандидатом; проверьте повторными измерениями и не считайте их доказанным оптимумом",
+            "non_converged_candidate_acknowledged",
+        ))
     if not getattr(recommendations, "phase_model_verified", False):
         actions.insert(0, WorkflowAction(
             "dsp-phase-model-warning",
