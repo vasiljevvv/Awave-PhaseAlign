@@ -174,6 +174,36 @@ def build_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> 
     excluded_rear = {4, 5} if alignment_scope == "front_stage" else set()
     actions = []
     seen_channels: set[int] = set()
+    # Surface continuous overlap diagnostics in the same guided stage as the
+    # candidate settings. They are evidence about spectral coupling, not a
+    # confidence probability and deliberately have no arbitrary pass threshold.
+    if all(
+        hasattr(item, "reference_overlap_strength")
+        and hasattr(item, "overlap_bin_count")
+        for item in emitters
+    ):
+        diagnostic_lines = []
+        for index, item in enumerate(emitters):
+            strength = getattr(item, "reference_overlap_strength")
+            count = getattr(item, "overlap_bin_count")
+            if (isinstance(strength, bool)
+                    or not isinstance(strength, (int, float))
+                    or not math.isfinite(strength)
+                    or not 0.0 <= strength <= 1.0
+                    or type(count) is not int or count < 0):
+                raise ValueError(f"invalid overlap diagnostic for emitter {index}")
+            diagnostic_lines.append(
+                f"{_EMITTER_NAMES[index]}: strength={strength:.6g}, bins={count}"
+            )
+        actions.append(WorkflowAction(
+            "dsp-reference-overlap-diagnostic",
+            "dsp.reference_overlap_diagnostic_acknowledgement",
+            "diagnostic",
+            "Диагностика спектральной связи с правым CDT (reference_overlap_strength, 0…1; bins — число валидных overlap-частот):\n"
+            + "\n".join(diagnostic_lines)
+            + "\nМетрика не является вероятностью достоверности и не имеет универсального порога допуска. Низкое значение означает, что связь по измеренным спектральным вкладам слабая, даже если граф overlap формально связен. Перед ручным применением оцените исходные FRF и подтвердите результат повторными измерениями.",
+            "overlap_diagnostics_reviewed",
+        ))
     common_offset = getattr(recommendations, "common_delay_offset_ms", 0.0)
     if (isinstance(common_offset, bool)
             or not isinstance(common_offset, (int, float))
