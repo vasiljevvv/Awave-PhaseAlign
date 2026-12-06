@@ -313,6 +313,7 @@ def test_system_optimizer_averages_repeats_and_intersects_validity_masks(monkeyp
             common_delay_offset_ms=0.0, reference_channel_group=(2,),
             phase_model="test", phase_model_verified=False,
             coherence_was_supplied=False, optimization_method="test",
+            alignment_scope=alignment_scope,
         )
 
     monkeypatch.setattr(integration, "optimize_system_alignment", fake_optimizer)
