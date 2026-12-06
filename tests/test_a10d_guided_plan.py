@@ -6,7 +6,8 @@ from awave_phasealign.a10d_guided_plan import (
     A10DAlignmentPhase,
     build_a10d_alignment_sequence,
     build_dsp_adjustment_stage,
-    build_rigid_front_subwoofer_adjustment_stage,\n    build_rear_pair_adjustment_stage,
+    build_rigid_front_subwoofer_adjustment_stage,
+    build_rear_pair_adjustment_stage,
     build_front_alignment_followup_stages,
     build_group_routing_stage,
     build_individual_routing_stage,
@@ -726,8 +727,11 @@ def test_rear_pair_stage_rejects_stale_baseline_and_front_changes():
         source_dsp_state_fingerprint=baseline.fingerprint(),
         phase_repeatability_was_supplied=True,
     )
+    changed_items = list(baseline.emitters)
+    changed_items[4] = (4, A10DEmitterDSPState(0.25, 0, 0))
+    changed_baseline = A10DDSPState(tuple(changed_items), True)
     with pytest.raises(ValueError, match="different DSP baseline"):
-        build_rear_pair_adjustment_stage(result, _baseline(user_confirmed=False))
+        build_rear_pair_adjustment_stage(result, changed_baseline)
     bad = replace(result, delay_shifts_ms=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
                   target_delays_ms=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0))
     with pytest.raises(ValueError, match="must not change"):
