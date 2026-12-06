@@ -307,7 +307,7 @@ def test_band_limited_capture_is_not_vetoed_by_low_broadband_average():
     assert band_valid_analysis.capture_quality_ready
 
 
-def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(monkeypatch):
+def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(monkeypatch, tmp_path):
     import json
     import awave_phasealign.capture_pipeline as pipeline_module
     from awave_phasealign.session_logging import SessionLogger
@@ -316,7 +316,7 @@ def test_pipeline_commits_three_valid_captures_then_stops_at_repeatability_gate(
     session = make_ready_session()
     analysis = make_ready_analysis()
     analyzed = []
-    logger = SessionLogger.start(__import__('pathlib').Path.cwd())
+    logger = SessionLogger.start(tmp_path)
 
     def fake_analyze(recording, received_protocol, *, capture_sample_rate):
         analyzed.append((len(recording), received_protocol, capture_sample_rate))
