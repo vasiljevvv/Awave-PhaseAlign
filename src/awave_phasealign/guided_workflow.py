@@ -87,14 +87,14 @@ class WorkflowStage:
             raise ValueError("stage title must be a non-empty string")
         if not isinstance(self.actions, tuple):
             raise TypeError("stage actions must be a tuple")
+        if any(not isinstance(action, WorkflowAction) for action in self.actions):
+            raise TypeError("stage actions must contain WorkflowAction instances")
         ids = [action.action_id for action in self.actions]
         if len(ids) != len(set(ids)):
             raise ValueError("action IDs must be unique within a stage")
         keys = [action.key for action in self.actions]
         if len(keys) != len(set(keys)):
             raise ValueError("configuration keys must be unique within a stage")
-        if any(not isinstance(action, WorkflowAction) for action in self.actions):
-            raise TypeError("stage actions must contain WorkflowAction instances")
 
 
 @dataclass(frozen=True)
@@ -245,10 +245,9 @@ class GuidedWorkflow:
         snapshot_data = payload.get("confirmed_snapshot")
         if not isinstance(snapshot_data, list):
             raise ValueError("saved confirmed_snapshot must be a list")
-        snapshot = DSPConfigurationSnapshot(tuple(
-            (item[0], item[1]) for item in snapshot_data
-            if isinstance(item, list) and len(item) == 2
-        ))
+        if any(not isinstance(item, list) or len(item) != 2 for item in snapshot_data):
+            raise ValueError("saved snapshot entries must be two-item lists")
+        snapshot = DSPConfigurationSnapshot(tuple((item[0], item[1]) for item in snapshot_data))
         workflow = cls(stages, confirmed_snapshot=snapshot)
         index = payload.get("stage_index")
         if type(index) is not int or not 0 <= index <= len(stages):
