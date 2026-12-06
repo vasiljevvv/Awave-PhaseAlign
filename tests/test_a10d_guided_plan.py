@@ -480,24 +480,18 @@ def test_front_alignment_followup_places_rear_fill_after_front_dsp_actions():
     stages = build_front_alignment_followup_stages(
         _front_stage_recommendations(), _baseline(), workflow=_physical_workflow(_baseline())
     )
-    assert [stage.stage_id for stage in stages] == [
-        "apply-alignment-recommendations",
-        "optional-rear-fill-after-front-alignment",
-    ]
+    assert [stage.stage_id for stage in stages] == ["apply-alignment-recommendations"]
     front_keys = {action.key for action in stages[0].actions}
-    rear_keys = {action.key for action in stages[1].actions}
     assert "dsp.output_5.delay_ms" not in front_keys
     assert "dsp.output_6.phase_rotation_deg" not in front_keys
-    assert "rear_fill.output_5.target_relative_spl_db" in rear_keys
-    assert "rear_fill.output_6.target_relative_spl_db" in rear_keys
 
 
-def test_front_alignment_followup_can_omit_rear_fill():
-    stages = build_front_alignment_followup_stages(
-        _front_stage_recommendations(), _baseline(), workflow=_physical_workflow(_baseline()), include_rear_fill=False
-    )
-    assert len(stages) == 1
-    assert stages[0].stage_id == "apply-alignment-recommendations"
+def test_front_alignment_followup_rejects_rear_fill_before_final_validation():
+    with pytest.raises(ValueError, match="only after final front/subwoofer validation"):
+        build_front_alignment_followup_stages(
+            _front_stage_recommendations(), _baseline(),
+            workflow=_physical_workflow(_baseline()), include_rear_fill=True,
+        )
 
 
 def test_front_alignment_followup_rejects_all_emitter_optimization_scope():
@@ -561,12 +555,11 @@ def test_a10d_alignment_sequence_follows_front_to_sub_integration_order():
         "front-midbass-stereo-pair",
         "front-cdt-midbass-integration",
         "front-subwoofer-integration",
-        "rear-midbass-stereo-pair",
-        "global-seven-emitter-refinement",
+        "global-front-subwoofer-refinement",
     ]
     assert [phase.emitter_indices for phase in phases] == [
         (0, 1), (2, 3), (0, 1, 2, 3), (2, 3, 6),
-        (4, 5), tuple(range(7)),
+        (0, 1, 2, 3, 6),
     ]
     assert phases[3].adjustable_delay_groups == ((0, 1, 2, 3), (6,))
     assert phases[3].reference_marker_moves_with_front is True
@@ -575,11 +568,11 @@ def test_a10d_alignment_sequence_follows_front_to_sub_integration_order():
     assert phases[2].reference_marker_moves_with_front is False
     assert [phase.kind for phase in phases] == [
         "stereo_pair", "stereo_pair", "system_group", "system_group",
-        "stereo_pair", "global_system",
+        "global_front_system",
     ]
     assert all(phase.reference_emitter_index == 1 for phase in phases)
     assert all(phase.provisional for phase in phases[:-1])
-    assert phases[-1].kind == "global_system"
+    assert phases[-1].kind == "global_front_system"
     assert not phases[-1].provisional
 
 
@@ -617,6 +610,7 @@ def test_reference_marker_cannot_be_adjusted_as_an_individual_emitter():
         ("stereo_pair", (0,), True),
         ("single_emitter", (5,), True),
         ("global_system", tuple(range(6)), False),
+        ("global_front_system", (0, 1, 2, 3, 6), True),
         ("stereo_pair", (0, 1), False),
         ("global_system", tuple(range(7)), True),
     ],
@@ -765,3 +759,35 @@ def test_physical_delay_calculation_rejects_partial_emitter_measurements():
             np.zeros((2, 3)), np.zeros(7), max_relative_uncertainty_ms=0.01,
         )
 
+
+
+def test_final_rear_fill_requires_confirmed_final_front_subwoofer_validation():
+    from awave_phasealign.a10d_guided_plan import (
+        build_final_rear_fill_stage,
+        build_front_subwoofer_final_validation_stage,
+    )
+    state = _baseline()
+    workflow = GuidedWorkflow((
+        build_front_subwoofer_final_validation_stage(),
+    ))
+    with pytest.raises(RuntimeError, match="not confirmed"):
+        build_final_rear_fill_stage(state, workflow=workflow)
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    stage = build_final_rear_fill_stage(state, workflow=workflow)
+    assert stage.stage_id == "optional-rear-fill-after-global-alignment"
+
+
+def test_final_rear_fill_rejects_stale_dsp_state_after_front_validation():
+    from awave_phasealign.a10d_guided_plan import (
+        build_final_rear_fill_stage,
+        build_front_subwoofer_final_validation_stage,
+    )
+    state = _baseline()
+    workflow = GuidedWorkflow((build_front_subwoofer_final_validation_stage(),))
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    changed = A10DDSPState(
+        tuple((i, A10DEmitterDSPState(0.5 if i == 2 else 0.0, 0, 0) for i in range(7)),
+        user_confirmed=True,
+    )
+    with pytest.raises(RuntimeError, match="latest confirmed DSP state"):
+        build_final_rear_fill_stage(changed, workflow=workflow)
