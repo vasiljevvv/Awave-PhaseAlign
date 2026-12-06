@@ -1150,6 +1150,38 @@ class CaptureAnalysis:
         return self.capture_quality_ready
 
 
+def _apply_additional_frf_validity_mask(
+    frf: ComplexFrequencyResponse, additional_valid_bins: np.ndarray,
+) -> ComplexFrequencyResponse:
+    """Apply a later quality mask and keep every FRF representation consistent."""
+    if not isinstance(frf, ComplexFrequencyResponse):
+        raise TypeError("frf must be a ComplexFrequencyResponse")
+    additional = np.asarray(additional_valid_bins)
+    base_valid = np.asarray(frf.valid_bins)
+    frequencies = np.asarray(frf.frequencies_hz, dtype=np.float64)
+    transfer = np.asarray(frf.transfer, dtype=np.complex128)
+    magnitude_db = np.asarray(frf.magnitude_db, dtype=np.float64)
+    if (additional.dtype != np.bool_ or base_valid.dtype != np.bool_
+            or additional.ndim != 1 or additional.shape != base_valid.shape
+            or frequencies.shape != base_valid.shape or transfer.shape != base_valid.shape
+            or magnitude_db.shape != base_valid.shape):
+        raise ValueError("FRF arrays and additional boolean validity mask must have matching shapes")
+    valid = base_valid & additional
+    masked_transfer = transfer.copy()
+    masked_transfer[~valid] = np.nan + 1j * np.nan
+    masked_magnitude = magnitude_db.copy()
+    masked_magnitude[~valid] = np.nan
+    phase = _unwrap_phase_by_valid_runs(masked_transfer, valid)
+    return ComplexFrequencyResponse(
+        frequencies_hz=frequencies.copy(),
+        transfer=masked_transfer,
+        magnitude_db=masked_magnitude,
+        phase_deg=phase,
+        time_origin_samples=frf.time_origin_samples,
+        valid_bins=valid.copy(),
+    )
+
+
 def analyze_capture(
     recording: np.ndarray,
     protocol: ProtocolSignal,
@@ -1327,14 +1359,7 @@ def analyze_capture(
         )
         if np.count_nonzero(band_bins) >= 3:
             snr_valid_bins |= band_bins
-    frf = ComplexFrequencyResponse(
-        frequencies_hz=frf.frequencies_hz,
-        transfer=frf.transfer,
-        magnitude_db=frf.magnitude_db,
-        phase_deg=frf.phase_deg,
-        time_origin_samples=frf.time_origin_samples,
-        valid_bins=frf.valid_bins & snr_valid_bins,
-    )
+    frf = _apply_additional_frf_validity_mask(frf, snr_valid_bins)
     return CaptureAnalysis(
         clock, quality, corrected, sweep_start, deconvolution, frf,
         broadband_snr, ir_tail, frequency_snr,

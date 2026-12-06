@@ -7,6 +7,7 @@ from awave_phasealign.signal_protocol import (
     estimate_sweep_start_sample, MarkerDetection, _sample_fractional_positions,
     _refine_marker_pair_separation, compute_complex_frf_from_sweep,
     _fft_full_convolution, _unwrap_phase_by_valid_runs,
+    _apply_additional_frf_validity_mask, ComplexFrequencyResponse,
 )
 from awave_phasealign.workflow import MeasurementWorkflow, MeasurementState
 from awave_phasealign.quality import assess_ess_harmonic_levels
@@ -1660,3 +1661,43 @@ def test_phase_unwrap_rejects_malformed_validity_mask():
         _unwrap_phase_by_valid_runs(transfer, np.ones(8, dtype=np.int8))
     with pytest.raises(ValueError, match="matching 1D arrays"):
         _unwrap_phase_by_valid_runs(transfer, np.ones(7, dtype=bool))
+
+
+def test_later_snr_mask_restarts_phase_and_marks_all_invalid_frf_values_nan():
+    true_phase = np.array([0.0, 90.0, 170.0, 200.0, 230.0, 260.0, 350.0, 440.0])
+    transfer = np.exp(1j * np.deg2rad(true_phase))
+    base_valid = np.ones(8, dtype=bool)
+    frf = ComplexFrequencyResponse(
+        frequencies_hz=np.arange(8, dtype=float) + 100.0,
+        transfer=transfer,
+        magnitude_db=np.zeros(8),
+        phase_deg=np.rad2deg(np.unwrap(np.angle(transfer))),
+        time_origin_samples=12.5,
+        valid_bins=base_valid,
+    )
+    snr_valid = np.array([True, True, True, False, False, True, True, True])
+
+    masked = _apply_additional_frf_validity_mask(frf, snr_valid)
+
+    np.testing.assert_allclose(masked.phase_deg[:3], [0.0, 90.0, 170.0], atol=1e-10)
+    np.testing.assert_allclose(masked.phase_deg[5:], [-100.0, -10.0, 80.0], atol=1e-10)
+    assert np.isnan(masked.transfer[3:5].real).all()
+    assert np.isnan(masked.transfer[3:5].imag).all()
+    assert np.isnan(masked.magnitude_db[3:5]).all()
+    assert np.isnan(masked.phase_deg[3:5]).all()
+    assert masked.time_origin_samples == pytest.approx(12.5)
+
+
+def test_later_frf_mask_rejects_non_boolean_or_mismatched_mask():
+    frf = ComplexFrequencyResponse(
+        frequencies_hz=np.arange(8, dtype=float) + 100.0,
+        transfer=np.ones(8, dtype=np.complex128),
+        magnitude_db=np.zeros(8),
+        phase_deg=np.zeros(8),
+        time_origin_samples=0.0,
+        valid_bins=np.ones(8, dtype=bool),
+    )
+    with pytest.raises(ValueError, match="matching shapes"):
+        _apply_additional_frf_validity_mask(frf, np.ones(8, dtype=np.int8))
+    with pytest.raises(ValueError, match="matching shapes"):
+        _apply_additional_frf_validity_mask(frf, np.ones(7, dtype=bool))
