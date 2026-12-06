@@ -178,7 +178,16 @@ def optimize_system_alignment(
     response_scale = float(np.max(input_magnitudes[active_response]))
     if not math.isfinite(response_scale) or response_scale <= 0.0:
         raise ValueError("active emitter responses have no numerically usable amplitude")
-    h = np.where(active_response, h_input / response_scale, 0.0 + 0.0j)
+    # Divide real and imaginary components separately. Complex scalar
+    # division can overflow internally for subnormal denominators even when
+    # each normalized component is mathematically bounded by one.
+    h = np.zeros(h_input.shape, dtype=np.complex128)
+    np.divide(
+        h_input.real, response_scale, out=h.real, where=active_response,
+    )
+    np.divide(
+        h_input.imag, response_scale, out=h.imag, where=active_response,
+    )
     magnitudes = np.abs(h)
     sum_magnitudes = np.sum(magnitudes, axis=0)
     active_count = np.sum(active_response, axis=0)
