@@ -331,6 +331,7 @@ class GroupMeasurementSession:
         routing_confirmed: bool = False,
         guided_workflow: GuidedWorkflow | None = None,
         routing_stage_id: str | None = None,
+        session_logger=None,
     ) -> None:
         definitions = {name: tuple(indices) for name, indices in A10D_SUMMATION_GROUPS}
         if group_name not in definitions:
@@ -384,6 +385,10 @@ class GroupMeasurementSession:
         self.routing_stage_id = routing_stage_id
         self.required_group_repeats = required_group_repeats
         self._captures: list[GroupCaptureEvidence] = []
+        if self._session_logger is not None:
+            self._session_logger.event('group_measurement_session_created', group_name=group_name,
+                                       emitter_indices=self.emitter_indices,
+                                       routing_fingerprint=routing_fingerprint)
 
     def validate_guided_routing(self) -> None:
         """Reject group capture if its acknowledged DSP route has since changed."""
@@ -464,6 +469,10 @@ class GroupMeasurementSession:
                     or reference.time_origin_samples != evidence.response.time_origin_samples):
                 raise ValueError("group repeats must share the exact frequency grid and phase time origin")
         self._captures.append(evidence)
+        if self._session_logger is not None:
+            self._session_logger.event('group_capture_committed', group_name=self.group_name,
+                                       capture_count=len(self._captures),
+                                       playback_level_dbfs=evidence.playback_level_dbfs)
 
     def assess(self) -> GroupMeasurementResult:
         if len(self._captures) != self.required_group_repeats:
@@ -484,7 +493,7 @@ class GroupMeasurementSession:
         if any(not np.isclose(level, levels[0], rtol=0.0, atol=1e-6) for level in levels[1:]):
             raise ValueError("all group repeats must use the same fixed playback level")
         if group_repeatability is None or not group_repeatability.accepted:
-            return GroupMeasurementResult(
+            result = GroupMeasurementResult(
                 group_name=self.group_name,
                 diagnostic=None,
                 group_repeatability_report=group_repeatability,
@@ -494,6 +503,11 @@ class GroupMeasurementSession:
                 level_calibrations=tuple(item.level_calibration for item in self._captures),
                 status=("group_repeatability_inconclusive" if group_repeatability is None else "group_repeatability_rejected"),
             )
+        if self._session_logger is not None:
+            self._session_logger.event('group_measurement_assessed', group_name=self.group_name,
+                                       status=result.status,
+                                       diagnostic_status=None if result.diagnostic is None else result.diagnostic.status)
+        return result
         measured_routes = {
             route.emitter_index: route
             for route in self._captures[0].level_calibration.emitter_routes
