@@ -211,3 +211,23 @@ def test_guided_workflow_restores_history_after_later_stage_overwrites_route():
     with pytest.raises(RuntimeError, match="configuration has since changed"):
         restored.require_stage_confirmation("route-left")
     restored.require_stage_confirmation("route-right")
+
+
+def test_guided_workflow_records_stage_confirmation_and_advance(tmp_path):
+    import json
+    from awave_phasealign.session_logging import SessionLogger
+
+    logger = SessionLogger.start(tmp_path)
+    stage = WorkflowStage(
+        "route", "Route",
+        (WorkflowAction("route-action", "routing.input", "routing", "Select LEFT", "left"),),
+    )
+    workflow = GuidedWorkflow((stage,), session_logger=logger)
+    workflow.confirm_current_stage(("route-action",))
+    workflow.advance()
+    logger.close()
+    records = [json.loads(line) for line in logger.path.read_text(encoding="utf-8").splitlines()]
+    names = [item["event"] for item in records]
+    assert "guided_workflow_created" in names
+    assert "workflow_stage_confirmed" in names
+    assert "workflow_stage_advanced" in names
