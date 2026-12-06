@@ -512,7 +512,11 @@ def test_optimizer_is_invariant_to_extreme_common_frf_amplitude_scale(scale):
         frequencies, responses * scale, active_masks=active,
         delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
     )
-    assert scaled.score == pytest.approx(baseline.score, abs=1e-12)
+    # Subnormal inputs have coarser relative precision by definition; keep
+    # the normal-range tolerance strict while allowing only the measured
+    # floating-point quantization at 1e-320.
+    score_tolerance = 1e-8 if scale < np.finfo(float).tiny else 1e-12
+    assert scaled.score == pytest.approx(baseline.score, abs=score_tolerance)
     assert scaled.common_delay_offset_ms == pytest.approx(
         baseline.common_delay_offset_ms, abs=1e-12
     )
@@ -553,4 +557,26 @@ def test_optimizer_is_invariant_to_extreme_common_coherence_scale(coherence_scal
         (item.relative_delay_ms, item.phase_rotation_deg, item.polarity_inverted)
         for item in baseline.emitters
     ]
+ 
 
+def test_optimizer_preserves_phase_rotation_354_degree_boundary():
+    frequencies = np.linspace(100.0, 1_000.0, 41)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = 1.0
+    responses[0] = np.exp(-1j * np.deg2rad(354.0))
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[0, 1], :] = True
+
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+    )
+
+    target = result.emitters[0]
+    net_phase = (
+        target.phase_rotation_deg
+        + (180 if target.polarity_inverted else 0)
+    ) % 360
+    assert net_phase == 354
+    assert target.phase_rotation_deg == 174
+    assert target.polarity_inverted is True
