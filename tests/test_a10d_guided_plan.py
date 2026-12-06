@@ -316,3 +316,34 @@ def test_front_stage_dsp_plan_rejects_rear_result_marked_as_optimized():
     result = SimpleNamespace(**{**vars(result), "alignment_scope": "front_stage", "emitters": tuple(emitters)})
     with pytest.raises(ValueError, match="rear emitters"):
         build_dsp_adjustment_stage(result)
+
+
+def test_dsp_plan_applies_common_delay_offset_to_reference_without_changing_its_phase_controls():
+    result = _recommendations()
+    emitters = list(result.emitters)
+    emitters[1] = SimpleNamespace(
+        channel_group=(2,), is_reference=True, optimized=False,
+        delay_ms=2.5, phase_rotation_deg=0, polarity_inverted=False,
+    )
+    result = SimpleNamespace(**{
+        **vars(result),
+        "emitters": tuple(emitters),
+        "common_delay_offset_ms": 2.5,
+    })
+
+    stage = build_dsp_adjustment_stage(result)
+    actions = {action.key: action for action in stage.actions}
+    assert actions["dsp.output_2.delay_ms"].desired_value == 2.5
+    assert actions["dsp.output_2.delay_ms"].category == "dsp"
+    assert "dsp.output_2.phase_rotation_deg" not in actions
+    assert "dsp.output_2.polarity_deg" not in actions
+
+
+def test_dsp_plan_rejects_reference_delay_inconsistent_with_common_offset():
+    result = _recommendations()
+    result = SimpleNamespace(**{
+        **vars(result),
+        "common_delay_offset_ms": 2.5,
+    })
+    with pytest.raises(ValueError, match="reference delay must equal"):
+        build_dsp_adjustment_stage(result)
