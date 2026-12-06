@@ -16,6 +16,17 @@ from .workflow import MeasurementState, MeasurementWorkflow
 
 
 @dataclass(frozen=True)
+class LinearityCaptureEvidence:
+    """FRF plus immutable acquisition metadata emitted by the capture pipeline."""
+
+    frf: ComplexFrequencyResponse
+    playback_level_dbfs: float
+    context_fingerprint: str
+    reference_path_fingerprint: str
+    sweep_channel: str
+
+
+@dataclass(frozen=True)
 class SessionLinearityValidation:
     """Auditable multi-level linearity gate bound to one acquisition context."""
 
@@ -261,8 +272,8 @@ class MeasurementSession:
 
     def assess_linearity(
         self,
-        low_level_responses: tuple[ComplexFrequencyResponse, ...],
-        high_level_responses: tuple[ComplexFrequencyResponse, ...],
+        low_level_captures: tuple[LinearityCaptureEvidence, ...],
+        high_level_captures: tuple[LinearityCaptureEvidence, ...],
         *,
         low_level_calibration: LevelCalibrationResult,
         high_level_calibration: LevelCalibrationResult,
@@ -329,11 +340,32 @@ class MeasurementSession:
             raise ValueError("threshold_basis must explain the repeatability/uncertainty derivation")
         if not isinstance(threshold_basis_fingerprint, str) or not threshold_basis_fingerprint.strip():
             raise ValueError("threshold_basis_fingerprint must be non-empty")
-        if len(low_level_responses) < 2 or len(high_level_responses) < 2:
+        if len(low_level_captures) < 2 or len(high_level_captures) < 2:
             raise ValueError("at least two independent repeats are required at each excitation level")
-        all_responses = tuple(low_level_responses) + tuple(high_level_responses)
-        if any(not isinstance(item, ComplexFrequencyResponse) for item in all_responses):
-            raise TypeError("all linearity observations must be ComplexFrequencyResponse objects")
+        all_captures = tuple(low_level_captures) + tuple(high_level_captures)
+        if any(not isinstance(item, LinearityCaptureEvidence) for item in all_captures):
+            raise TypeError("all linearity observations must be LinearityCaptureEvidence objects emitted by capture")
+        for label, captures, declared_level in (
+            ("low", low_level_captures, low_level_dbfs),
+            ("high", high_level_captures, high_level_dbfs),
+        ):
+            for capture in captures:
+                if not isinstance(capture.frf, ComplexFrequencyResponse):
+                    raise TypeError(f"{label}-level capture must contain a ComplexFrequencyResponse")
+                if not math.isclose(capture.playback_level_dbfs, declared_level, rel_tol=0.0, abs_tol=1e-6):
+                    raise ValueError(f"{label}-level captured sweep does not match its calibrated excitation level")
+                if capture.context_fingerprint != self._context_fingerprint:
+                    raise ValueError(f"{label}-level captured sweep context does not match the measurement session")
+                if capture.reference_path_fingerprint != reference_path_fingerprint:
+                    raise ValueError(f"{label}-level captured sweep reference path does not match")
+                if capture.sweep_channel not in {"left", "right"}:
+                    raise ValueError(f"{label}-level capture has an invalid sweep channel")
+        sweep_channels = {capture.sweep_channel for capture in all_captures}
+        if len(sweep_channels) != 1:
+            raise ValueError("all linearity captures must use the same sweep channel")
+        low_level_responses = tuple(item.frf for item in low_level_captures)
+        high_level_responses = tuple(item.frf for item in high_level_captures)
+        all_responses = tuple(item.frf for item in all_captures)
         if any(item.time_origin_samples != all_responses[0].time_origin_samples for item in all_responses):
             raise ValueError("all linearity observations must share one phase/time origin")
 
