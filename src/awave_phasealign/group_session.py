@@ -55,7 +55,7 @@ class IndividualEmitterEvidence:
     context_fingerprint: str
     system_context_fingerprint: str
     summation_context_fingerprint: str
-    reference_path_fingerprint:
+    reference_path_fingerprint: str
     playback_level_dbfs: float
     linearity_validation: SessionLinearityValidation
 
