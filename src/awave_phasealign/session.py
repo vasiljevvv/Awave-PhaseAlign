@@ -15,6 +15,7 @@ from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse
 from .summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from .linearity import LinearityReport, compare_level_responses
 from .workflow import MeasurementState, MeasurementWorkflow
+from .guided_workflow import GuidedWorkflow
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,8 @@ class MeasurementSession:
         summation_context: SummationMeasurementContext | None = None,
         sweep_channel: str | None = None,
         routing_fingerprint: str | None = None,
+        guided_workflow: GuidedWorkflow | None = None,
+        routing_stage_id: str | None = None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
             raise ValueError("context_fingerprint must be a non-empty string")
@@ -149,6 +152,14 @@ class MeasurementSession:
             raise ValueError("routing_fingerprint must be a non-empty confirmed route identity")
         if (sweep_channel is None) != (routing_fingerprint is None):
             raise ValueError("sweep_channel and routing_fingerprint must be supplied together")
+        if guided_workflow is not None and not isinstance(guided_workflow, GuidedWorkflow):
+            raise TypeError("guided_workflow must be a GuidedWorkflow when supplied")
+        if (guided_workflow is None) != (routing_stage_id is None):
+            raise ValueError("guided_workflow and routing_stage_id must be supplied together")
+        if routing_stage_id is not None and (
+            not isinstance(routing_stage_id, str) or not routing_stage_id.strip()
+        ):
+            raise ValueError("routing_stage_id must be a non-empty stage identifier")
         self._summation_context = summation_context
         self._acoustic_crossover = acoustic_crossover
         self._context_fingerprint = context_fingerprint
@@ -156,6 +167,8 @@ class MeasurementSession:
         self._channel_group = channel_group
         self._sweep_channel = sweep_channel
         self._routing_fingerprint = routing_fingerprint
+        self._guided_workflow = guided_workflow
+        self._routing_stage_id = routing_stage_id
         self._workflow = MeasurementWorkflow(
             speaker_id, required_repeats=required_repeats
         )
@@ -261,6 +274,8 @@ class MeasurementSession:
         self._workflow.routing_prepared()
 
     def confirm_routing(self) -> None:
+        if self._guided_workflow is not None:
+            self._guided_workflow.require_stage_confirmation(self._routing_stage_id)
         self._workflow.confirm_routing()
 
     def level_calibration_finished(self, result: LevelCalibrationResult) -> None:
