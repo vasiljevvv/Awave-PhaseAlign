@@ -19,6 +19,7 @@ from .workflow import MeasurementState, MeasurementWorkflow
 from .guided_workflow import DSPConfigurationSnapshot, GuidedWorkflow, WorkflowAction, WorkflowJournalEntry, WorkflowStage
 from .session_logging import SessionLogger
 from .session_log_controller import SessionLogController
+from .a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
 from .a10d_guided_plan import (build_acoustic_crossover_metadata_stage, build_a10d_measurement_workflow_stages, build_dsp_adjustment_stage, build_group_routing_stage, build_individual_routing_stage, build_rear_fill_guidance_stage)
 from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 from .session import LinearityCaptureEvidence, MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
@@ -57,7 +58,7 @@ __all__ = [
     "QualityReport", "assess_capture_quality", "build_inverse_sweep", "build_protocol", "deconvolve_log_sweep",
     "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock", "resample_nominal_sample_rate",
     "RearFillPolicy", "DEFAULT_REAR_FILL_POLICY",
-    "DSPConfigurationSnapshot", "GuidedWorkflow", "WorkflowAction", "WorkflowJournalEntry", "WorkflowStage", "SessionLogger", "SessionLogController",
+    "DSPConfigurationSnapshot", "A10DDSPState", "A10DEmitterDSPState", "GuidedWorkflow", "WorkflowAction", "WorkflowJournalEntry", "WorkflowStage", "SessionLogger", "SessionLogController",
     "build_acoustic_crossover_metadata_stage", "build_a10d_measurement_workflow_stages", "build_dsp_adjustment_stage", "build_group_routing_stage", "build_individual_routing_stage", "build_rear_fill_guidance_stage",
     "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "GroupCaptureEvidence", "GroupLevelCalibrationEvidence", "GroupMeasurementResult", "GroupMeasurementSession", "IndividualEmitterEvidence", "SystemSummationReport", "build_system_summation_report", "LinearityCaptureEvidence", "SessionLinearityValidation", "SessionRepeatabilityResult", "optimize_measured_system",
     "A10D_SUMMATION_GROUPS", "ComplexSummationDiagnostic", "diagnose_complex_summation",
