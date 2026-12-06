@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 import math
 
+import numpy as np
+
 from .acoustic_crossover import AcousticCrossoverConfig
 from .global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from .level_calibration import LevelCalibrationResult
@@ -17,13 +19,52 @@ from .workflow import MeasurementState, MeasurementWorkflow
 
 @dataclass(frozen=True)
 class LinearityCaptureEvidence:
-    """FRF plus immutable acquisition metadata emitted by the capture pipeline."""
+    """FRF snapshot plus immutable acquisition metadata emitted by capture."""
 
     frf: ComplexFrequencyResponse
     playback_level_dbfs: float
     context_fingerprint: str
     reference_path_fingerprint: str
     sweep_channel: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.frf, ComplexFrequencyResponse):
+            raise TypeError("frf must be a ComplexFrequencyResponse")
+        if (isinstance(self.playback_level_dbfs, bool)
+                or not isinstance(self.playback_level_dbfs, (int, float))
+                or not math.isfinite(self.playback_level_dbfs)
+                or self.playback_level_dbfs > 0):
+            raise ValueError("playback_level_dbfs must be finite and non-positive")
+        for name, value in (
+            ("context_fingerprint", self.context_fingerprint),
+            ("reference_path_fingerprint", self.reference_path_fingerprint),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty fingerprint")
+        if self.sweep_channel not in {"left", "right"}:
+            raise ValueError("sweep_channel must be left or right")
+        source = self.frf
+        arrays = (
+            np.array(source.frequencies_hz, dtype=np.float64, copy=True),
+            np.array(source.transfer, dtype=np.complex128, copy=True),
+            np.array(source.magnitude_db, dtype=np.float64, copy=True),
+            np.array(source.phase_deg, dtype=np.float64, copy=True),
+            np.array(source.valid_bins, dtype=bool, copy=True),
+        )
+        if (arrays[0].ndim != 1 or len(arrays[0]) < 3
+                or any(item.shape != arrays[0].shape for item in arrays[1:])
+                or not np.all(np.isfinite(arrays[0]))
+                or np.any(np.diff(arrays[0]) <= 0)
+                or not math.isfinite(source.time_origin_samples)):
+            raise ValueError("linearity capture FRF arrays or phase origin are invalid")
+        for item in arrays:
+            item.setflags(write=False)
+        snapshot = ComplexFrequencyResponse(
+            frequencies_hz=arrays[0], transfer=arrays[1], magnitude_db=arrays[2],
+            phase_deg=arrays[3], time_origin_samples=float(source.time_origin_samples),
+            valid_bins=arrays[4],
+        )
+        object.__setattr__(self, "frf", snapshot)
 
 
 @dataclass(frozen=True)
