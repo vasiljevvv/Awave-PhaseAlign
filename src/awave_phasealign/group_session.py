@@ -175,8 +175,8 @@ class GroupMeasurementSession:
                 raise TypeError("individual evidence keys must match their physical emitter indices")
             if evidence.reference_path_fingerprint != individual_context.reference_path_fingerprint:
                 raise ValueError("individual emitter reference path differs from the shared context")
-            if evidence.context_fingerprint != individual_context.system_context_fingerprint:
-                raise ValueError("individual emitter context does not match the shared system identity")
+            if evidence.system_context_fingerprint != individual_context.system_context_fingerprint:
+                raise ValueError("individual emitter system context does not match the shared system identity")
             if frequency_grid_fingerprint(evidence.responses[0].frequencies_hz) != individual_context.frequency_grid_fingerprint:
                 raise ValueError("individual emitter frequency grid differs from the shared context")
             self._individual[index] = evidence
