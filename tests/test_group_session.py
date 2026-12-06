@@ -145,6 +145,13 @@ def test_group_session_compares_measured_complex_sum_for_cdt_stereo(tmp_path):
     assert events.count("group_measurement_session_created") == 1
     assert events.count("group_capture_committed") == 2
     assert events.count("group_measurement_assessed") == 1
+    capture_event = next(item for item in records if item["event"] == "group_capture_committed")
+    assert capture_event["details"]["active_emitter_indices"] == [0, 1]
+    assert capture_event["details"]["sweep_channel"] == "both"
+    assert capture_event["details"]["emitter_routes"] == [
+        {"emitter_index": 0, "input_channel": "left", "routing_fingerprint": "emitter-0-route"},
+        {"emitter_index": 1, "input_channel": "right", "routing_fingerprint": "emitter-1-route"},
+    ]
     assert result.diagnostic.weighted_rms_complex_residual_fraction == pytest.approx(0.0, abs=1e-14)
     assert len(result.level_calibrations) == 2
     assert all(item.calibration.selected_level_dbfs == -36.0 for item in result.level_calibrations)
