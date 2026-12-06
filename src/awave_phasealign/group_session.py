@@ -57,6 +57,23 @@ def _snapshot_response(response: ComplexFrequencyResponse) -> ComplexFrequencyRe
 
 
 @dataclass(frozen=True)
+class EmitterExcitationRoute:
+    """User-confirmed input and DSP route used to excite one physical emitter."""
+
+    emitter_index: int
+    input_channel: str
+    routing_fingerprint: str
+
+    def __post_init__(self) -> None:
+        if type(self.emitter_index) is not int or not 0 <= self.emitter_index < 7:
+            raise ValueError("route emitter_index must be from 0 through 6")
+        if self.input_channel not in {"left", "right"}:
+            raise ValueError("emitter input_channel must be left or right")
+        if not isinstance(self.routing_fingerprint, str) or not self.routing_fingerprint.strip():
+            raise ValueError("emitter route requires a confirmed routing fingerprint")
+
+
+@dataclass(frozen=True)
 class IndividualEmitterEvidence:
     """Post-correction individual FRF repeats and their accepted linearity gate."""
 
@@ -70,6 +87,7 @@ class IndividualEmitterEvidence:
     linearity_validation: SessionLinearityValidation
     repeatability_report: RepeatabilityReport
     routing_confirmed: bool
+    excitation_route: EmitterExcitationRoute
 
     def __post_init__(self) -> None:
         if type(self.emitter_index) is not int or not 0 <= self.emitter_index < 7:
@@ -93,6 +111,9 @@ class IndividualEmitterEvidence:
             raise ValueError("individual emitter requires an accepted repeatability report for every supplied repeat")
         if self.routing_confirmed is not True:
             raise ValueError("individual emitter routing must be explicitly confirmed")
+        if (not isinstance(self.excitation_route, EmitterExcitationRoute)
+                or self.excitation_route.emitter_index != self.emitter_index):
+            raise ValueError("individual evidence requires its matching confirmed excitation route")
         if (self.linearity_validation.context_fingerprint != self.context_fingerprint
                 or self.linearity_validation.reference_path_fingerprint != self.reference_path_fingerprint):
             raise ValueError("individual linearity evidence belongs to a different capture context")
@@ -115,7 +136,9 @@ class IndividualEmitterEvidence:
         object.__setattr__(self, "responses", snapshots)
 
     @classmethod
-    def from_measurement_session(cls, session: MeasurementSession) -> "IndividualEmitterEvidence":
+    def from_measurement_session(
+        cls, session: MeasurementSession, *, excitation_route: EmitterExcitationRoute,
+    ) -> "IndividualEmitterEvidence":
         """Build evidence from a post-correction session that passed all gates."""
         if not isinstance(session, MeasurementSession):
             raise TypeError("session must be a MeasurementSession")
@@ -151,6 +174,7 @@ class IndividualEmitterEvidence:
             linearity_validation=linearity,
             repeatability_report=repeatability.report,
             routing_confirmed=True,
+            excitation_route=excitation_route,
         )
 
 
@@ -164,6 +188,7 @@ class GroupLevelCalibrationEvidence:
     active_emitter_indices: tuple[int, ...]
     sweep_channel: str
     routing_fingerprint: str
+    emitter_routes: tuple[EmitterExcitationRoute, ...]
 
     def __post_init__(self) -> None:
         if not isinstance(self.calibration, LevelCalibrationResult) or not self.calibration.accepted:
@@ -197,6 +222,11 @@ class GroupLevelCalibrationEvidence:
             raise ValueError("group calibration sweep channel must be left, right or both")
         if not isinstance(self.routing_fingerprint, str) or not self.routing_fingerprint.strip():
             raise ValueError("group calibration requires a confirmed routing fingerprint")
+        if (not isinstance(self.emitter_routes, tuple)
+                or tuple(route.emitter_index for route in self.emitter_routes
+                         if isinstance(route, EmitterExcitationRoute)) != self.active_emitter_indices
+                or len(self.emitter_routes) != len(self.active_emitter_indices)):
+            raise ValueError("group calibration requires one ordered excitation route per active emitter")
 
 
 @dataclass(frozen=True)
@@ -261,6 +291,7 @@ class GroupMeasurementResult:
     routing_fingerprint: str
     status: str = "diagnostic_available"
     level_calibrations: tuple[GroupLevelCalibrationEvidence, ...] = ()
+    route_mismatched_emitters: tuple[int, ...] = ()
 
 
 class GroupMeasurementSession:
@@ -395,6 +426,8 @@ class GroupMeasurementSession:
         if reference is not None:
             if evidence.capture_context_fingerprint != self._captures[0].capture_context_fingerprint:
                 raise ValueError("group repeats must share the same calibrated capture context")
+            if evidence.level_calibration.emitter_routes != self._captures[0].level_calibration.emitter_routes:
+                raise ValueError("group repeats must preserve every emitter excitation route")
             if not np.isclose(self._captures[0].playback_level_dbfs, evidence.playback_level_dbfs, rtol=0.0, atol=1e-6):
                 raise ValueError("group repeats must use the same fixed playback level")
             if (not np.array_equal(reference.frequencies_hz, evidence.response.frequencies_hz)
@@ -430,6 +463,26 @@ class GroupMeasurementSession:
                 routing_fingerprint=self.routing_fingerprint,
                 level_calibrations=tuple(item.level_calibration for item in self._captures),
                 status=("group_repeatability_inconclusive" if group_repeatability is None else "group_repeatability_rejected"),
+            )
+        measured_routes = {
+            route.emitter_index: route
+            for route in self._captures[0].level_calibration.emitter_routes
+        }
+        route_mismatches = tuple(
+            index for index in self.emitter_indices
+            if measured_routes.get(index) != self._individual[index].excitation_route
+        )
+        if route_mismatches:
+            return GroupMeasurementResult(
+                group_name=self.group_name,
+                diagnostic=None,
+                group_repeatability_report=group_repeatability,
+                group_repeat_count=len(self._captures),
+                group_playback_level_dbfs=levels[0],
+                routing_fingerprint=self.routing_fingerprint,
+                status="emitter_excitation_route_mismatch",
+                level_calibrations=tuple(item.level_calibration for item in self._captures),
+                route_mismatched_emitters=route_mismatches,
             )
         group_mean = np.asarray(group_repeatability.mean_transfer, dtype=np.complex128)
         group_common = np.asarray(group_repeatability.valid_bins, dtype=bool)
