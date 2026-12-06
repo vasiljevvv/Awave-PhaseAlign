@@ -39,6 +39,8 @@ class SessionLinearityValidation:
     minimum_level_separation_db: float
     low_level_calibration: LevelCalibrationResult
     high_level_calibration: LevelCalibrationResult
+    low_level_captures: tuple[LinearityCaptureEvidence, ...]
+    high_level_captures: tuple[LinearityCaptureEvidence, ...]
     low_repeatability: RepeatabilityReport | None
     high_repeatability: RepeatabilityReport | None
     comparison: LinearityReport | None
@@ -434,6 +436,8 @@ class MeasurementSession:
             minimum_level_separation_db=float(minimum_level_separation_db),
             low_level_calibration=low_level_calibration,
             high_level_calibration=high_level_calibration,
+            low_level_captures=tuple(low_level_captures),
+            high_level_captures=tuple(high_level_captures),
             low_repeatability=low_repeatability,
             high_repeatability=high_repeatability,
             comparison=comparison,
