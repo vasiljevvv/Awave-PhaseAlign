@@ -140,6 +140,7 @@ def test_group_session_rejects_group_level_outside_any_emitter_linearity_range()
         "cdt_stereo", individual_evidence=individual,
         individual_context=context, group_context=context,
         routing_fingerprint="cdt-confirmed",
+        routing_confirmed=True,
     )
     with pytest.raises(ValueError, match="outside emitter 0"):
         session.add_capture(GroupCaptureEvidence(
