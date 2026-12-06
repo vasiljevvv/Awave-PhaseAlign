@@ -405,6 +405,7 @@ class GroupMeasurementSession:
 
     def validate_capture_level(self, playback_level_dbfs: float) -> None:
         """Preflight a proposed group sweep level before any audio is played."""
+        self.validate_guided_routing()
         if (isinstance(playback_level_dbfs, bool)
                 or not isinstance(playback_level_dbfs, (int, float))
                 or not np.isfinite(playback_level_dbfs)
@@ -429,6 +430,7 @@ class GroupMeasurementSession:
         return self.required_group_repeats - len(self._captures)
 
     def add_capture(self, evidence: GroupCaptureEvidence) -> None:
+        self.validate_guided_routing()
         if len(self._captures) >= self.required_group_repeats:
             raise RuntimeError("group measurement series is already complete")
         if not isinstance(evidence, GroupCaptureEvidence):
