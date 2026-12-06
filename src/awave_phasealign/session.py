@@ -352,8 +352,12 @@ class MeasurementSession:
             if not high_repeatability.accepted:
                 reasons.extend(f"high-level repeatability: {item}" for item in high_repeatability.reasons)
             reasons.extend(comparison.reasons)
+        insufficient_comparison_coverage = (
+            comparison is not None and comparison.compared_bin_count < min_compared_bins
+        )
         status = (
-            "inconclusive" if comparison is None
+            "inconclusive"
+            if comparison is None or insufficient_comparison_coverage
             else ("accepted" if not reasons else "rejected")
         )
         validation = SessionLinearityValidation(
