@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (
 
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
-from ..capture_pipeline import execute_protocol_capture
+from ..capture_pipeline import execute_protocol_capture, CaptureCancelledError
+from ..level_calibration import calibrate_playback_level
+from ..level_probe_capture import build_band_limited_level_probe, execute_level_probe_capture
 from ..measurement_context import build_a10d_summation_context
 from ..session_preparation import (
     prepare_and_add_a10d_emitter_session,
@@ -41,6 +43,7 @@ from .widgets import MetricCard, ResponsePlot, SectionCard, VehicleMap
 class _Signals(QObject):
     done=Signal(object)
     failed=Signal(str,str)
+    progress=Signal(object)
 
 
 class _FormatProbe(QRunnable):
@@ -79,6 +82,59 @@ class _CaptureTask(QRunnable):
             self.signals.done.emit(result)
         except Exception as exc:
             self.signals.failed.emit(type(exc).__name__, str(exc))
+
+
+
+class _LevelCalibrationTask(QRunnable):
+    """Run bounded, band-limited playback-level probes away from the GUI thread."""
+    def __init__(self, backend, input_device, output_device, input_format,
+                 output_format, session, input_channel, low_hz, high_hz,
+                 session_logger=None):
+        super().__init__()
+        self.backend=backend
+        self.input_device=input_device
+        self.output_device=output_device
+        self.input_format=input_format
+        self.output_format=output_format
+        self.session=session
+        self.input_channel=input_channel
+        self.low_hz=float(low_hz)
+        self.high_hz=float(high_hz)
+        self.session_logger=session_logger
+        self.cancel_event=threading.Event()
+        self.signals=_Signals()
+
+    def run(self):
+        try:
+            self.session.validate_guided_routing()
+            def probe(level_dbfs):
+                if self.cancel_event.is_set():
+                    raise CaptureCancelledError("level calibration cancelled by user")
+                signal=build_band_limited_level_probe(
+                    low_hz=self.low_hz, high_hz=self.high_hz,
+                    target_peak_dbfs=level_dbfs,
+                    output_channel=self.session.sweep_channel,
+                )
+                report=execute_level_probe_capture(
+                    self.backend,
+                    input_device=self.input_device,
+                    output_device=self.output_device,
+                    input_format=self.input_format,
+                    output_format=self.output_format,
+                    probe=signal,
+                    expected_level_dbfs=level_dbfs,
+                    input_channel=self.input_channel,
+                    cancel_event=self.cancel_event,
+                )
+                self.signals.progress.emit(report)
+                return report
+            result=calibrate_playback_level(
+                probe,context_fingerprint=self.session.context_fingerprint,
+            )
+            self.session.validate_guided_routing()
+            self.signals.done.emit(result)
+        except Exception as exc:
+            self.signals.failed.emit(type(exc).__name__,str(exc))
 
 
 class MainWindow(QMainWindow):
@@ -228,6 +284,10 @@ class MainWindow(QMainWindow):
         self.prepare_session_button.clicked.connect(self._prepare_selected_session)
         self.prepare_session_button.setEnabled(False)
         capture_actions.addWidget(self.prepare_session_button)
+        self.level_calibration_button=QPushButton("Калибровать уровень")
+        self.level_calibration_button.setEnabled(False)
+        self.level_calibration_button.clicked.connect(self._start_level_calibration)
+        capture_actions.addWidget(self.level_calibration_button)
         self.capture_button=QPushButton("Записать один повтор"); self.capture_button.setObjectName("primary"); self.capture_button.setEnabled(False); self.capture_button.clicked.connect(self._start_capture)
         self.capture_stop_button=QPushButton("Остановить"); self.capture_stop_button.setEnabled(False); self.capture_stop_button.clicked.connect(self._stop_capture)
         capture_actions.addWidget(self.capture_button); capture_actions.addWidget(self.capture_stop_button); capture_actions.addStretch(1); capture.body.addLayout(capture_actions); layout.addWidget(capture)
@@ -716,6 +776,198 @@ class MainWindow(QMainWindow):
             "Сессия уже создана" if speaker_id in existing else "Подготовить сессию"
         )
 
+
+    def _level_calibration_band_defaults(self,session):
+        crossover=session.acoustic_crossover
+        low=None if crossover is None or crossover.hpf is None else crossover.hpf.frequency_hz * (2.0 ** 0.5)
+        high=None if crossover is None or crossover.lpf is None else crossover.lpf.frequency_hz / (2.0 ** 0.5)
+        return low,high
+
+    def _update_level_calibration_button(self):
+        if not hasattr(self,"level_calibration_button"):
+            return
+        session=self._selected_session()
+        enabled=False
+        if session is not None and not self.capture_active and session.selected_level_dbfs is None:
+            try:
+                session.validate_guided_routing()
+                if not session.routing_confirmed:
+                    raise RuntimeError("Маршрут DSP ещё не подтверждён")
+                self._microphone_calibration_for_session(session)
+                input_device=self._selected_device("input")
+                output_device=self._selected_device("output")
+                input_format=self.input_format_combo.currentData()
+                output_format=self.output_format_combo.currentData()
+                channel=self.input_channel_combo.currentData()
+                if None in (input_device,output_device,input_format,output_format,channel):
+                    raise RuntimeError("Не выбраны аудиоустройства или форматы")
+                if input_format.sample_rate!=48000 or output_format.sample_rate!=48000:
+                    raise RuntimeError("Для калибровки требуется 48 kHz на входе и выходе")
+                if output_format.channels!=2 or output_format.dtype!="float32":
+                    raise RuntimeError("Выход должен быть stereo float32")
+                enabled=True
+            except Exception:
+                enabled=False
+        self.level_calibration_button.setEnabled(enabled)
+        if session is not None and session.selected_level_dbfs is not None:
+            self.level_calibration_button.setText(f"Уровень принят · ${session.selected_level_dbfs:.1f} dBFS")
+        else:
+            self.level_calibration_button.setText("Калибровать уровень")
+
+    def _start_level_calibration(self):
+        if self.project is None or self.capture_active:
+            return
+        session=self._selected_session()
+        if session is None:
+            return
+        try:
+            session.validate_guided_routing()
+            if not session.routing_confirmed:
+                raise RuntimeError("Сначала подтвердите фактически выполненную маршрутизацию DSP.")
+            self._microphone_calibration_for_session(session)
+            input_device=self._selected_device("input")
+            output_device=self._selected_device("output")
+            input_format=self.input_format_combo.currentData()
+            output_format=self.output_format_combo.currentData()
+            input_channel=self.input_channel_combo.currentData()
+            if None in (input_device,output_device,input_format,output_format,input_channel):
+                raise RuntimeError("Выберите вход, выход, подтверждённые форматы и входной канал.")
+            input_format.validate(max_channels=input_device.max_input_channels)
+            output_format.validate(max_channels=output_device.max_output_channels,allow_integer=False)
+            if input_format.sample_rate!=48000 or output_format.sample_rate!=48000:
+                raise RuntimeError("Калибровка уровня требует 48 kHz на входе и выходе.")
+            if output_format.channels!=2 or output_format.dtype!="float32":
+                raise RuntimeError("Выходной формат должен быть stereo float32.")
+        except Exception as exc:
+            QMessageBox.warning(self,"Калибровка уровня недоступна",str(exc))
+            self._update_level_calibration_button()
+            return
+
+        suggested_low,suggested_high=self._level_calibration_band_defaults(session)
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Безопасная полоса калибровки")
+        dialog.setMinimumWidth(540)
+        layout=QVBoxLayout(dialog)
+        note=QLabel(
+            "Калибровочный сигнал — ограниченный по частоте шум. Укажите полосу, "
+            "в которой выбранный излучатель может безопасно воспроизводить сигнал. "
+            "Предложенные границы отступают примерно на половину октавы от заданных "
+            "акустических срезов; это не подтверждение допустимой мощности или SPL. "
+            "Если физический предел не задан акустическим срезом, границу нужно указать вручную. "
+            "Перед запуском установите умеренную громкость системы и DSP. "
+            "Программа не меняет Windows volume, усиление микрофона или AGC."
+        )
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        layout.addWidget(note)
+        form=QFormLayout()
+        low_edit=QLineEdit("" if suggested_low is None else f"{suggested_low:.1f}")
+        high_edit=QLineEdit("" if suggested_high is None else f"{suggested_high:.1f}")
+        low_edit.setPlaceholderText("Укажите вручную: HPF не задан")
+        high_edit.setPlaceholderText("Укажите вручную: LPF не задан")
+        form.addRow("Нижняя граница, Hz",low_edit)
+        form.addRow("Верхняя граница, Hz",high_edit)
+        layout.addLayout(form)
+        limits=QLabel(
+            "Предложенные ограничения: "
+            + (f"не ниже {suggested_low:.1f} Hz" if suggested_low is not None else "нижняя граница не определена")
+            + " · "
+            + (f"не выше {suggested_high:.1f} Hz" if suggested_high is not None else "верхняя граница не определена")
+        )
+        limits.setObjectName("muted")
+        layout.addWidget(limits)
+        confirm=QCheckBox("Подтверждаю, что выбранная полоса безопасна для этого излучателя и текущих усилений")
+        layout.addWidget(confirm)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Запустить калибровку")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        try:
+            low=float(low_edit.text().replace(",","."))
+            high=float(high_edit.text().replace(",","."))
+            if not confirm.isChecked():
+                raise ValueError("Не подтверждена безопасность выбранной полосы.")
+            if not (20.0<=low<high<=20000.0):
+                raise ValueError("Полоса должна находиться в диапазоне 20–20000 Hz.")
+            if ((suggested_low is not None and low<suggested_low-1e-6)
+                    or (suggested_high is not None and high>suggested_high+1e-6)):
+                raise ValueError("Выбранная полоса выходит за предложенные границы акустических срезов.")
+            if high/low<1.25:
+                raise ValueError("Полоса слишком узкая для устойчивого калибровочного сигнала.")
+        except Exception as exc:
+            QMessageBox.warning(self,"Некорректная полоса",str(exc))
+            return
+
+        task=_LevelCalibrationTask(
+            self.backend,input_device,output_device,input_format,output_format,
+            session,int(input_channel),low,high,
+            session_logger=self.session_log_controller.logger,
+        )
+        task.signals.progress.connect(self._level_calibration_progress)
+        task.signals.done.connect(self._level_calibration_done)
+        task.signals.failed.connect(self._level_calibration_failed)
+        self.capture_task=task
+        self._set_capture_busy(True)
+        self.capture_readiness.setText(
+            f"Калибровка уровня: полоса {low:.0f}–{high:.0f} Hz. "
+            "Не меняйте громкость, микрофон, усиления или маршрут DSP."
+        )
+        self.capture_readiness.setObjectName("muted")
+        self.pool.start(task)
+
+    def _level_calibration_progress(self,report):
+        self.capture_readiness.setText(
+            f"Проба {report.playback_level_dbfs:.1f} dBFS · "
+            f"пик микрофона {report.captured_peak_dbfs:.1f} dBFS · "
+            f"SNR {report.snr_db:.1f} dB · клиппинг {report.clipping_fraction:.3g} · "
+            f"стабильность {'да' if report.stable else 'нет'}"
+        )
+
+    def _level_calibration_done(self,result):
+        self.capture_task=None
+        self._set_capture_busy(False)
+        session=self._selected_session()
+        try:
+            if session is None:
+                raise RuntimeError("Измерительная сессия была изменена во время калибровки.")
+            session.validate_guided_routing()
+            session.level_calibration_finished(result)
+            self._update_project()
+            if result.accepted:
+                self.capture_readiness.setText(
+                    f"Уровень принят: {result.selected_level_dbfs:.1f} dBFS. "
+                    "Этот уровень фиксируется для всех повторов данной сессии."
+                )
+                self.capture_readiness.setObjectName("good")
+                self.statusBar().showMessage("Калибровка уровня принята")
+            else:
+                details="\n".join(result.reasons) or "Не найден допустимый уровень."
+                QMessageBox.warning(self,"Калибровка не принята",details+"\nПроверьте шум, усиления и выбранную полосу; затем повторите.")
+                self.capture_readiness.setText("Калибровка не принята. Исправьте условия и повторите.")
+                self.capture_readiness.setObjectName("warn")
+        except Exception as exc:
+            QMessageBox.warning(self,"Результат калибровки не сохранён",str(exc))
+            self.capture_readiness.setText(f"Калибровка не сохранена: {exc}")
+            self.capture_readiness.setObjectName("warn")
+        self._update_capture_controls()
+        self._update_project()
+
+    def _level_calibration_failed(self,error_type,message):
+        self.capture_task=None
+        self._set_capture_busy(False)
+        if error_type=="CaptureCancelledError":
+            self.capture_readiness.setText("Калибровка отменена. Уровень не изменён.")
+            self.capture_readiness.setObjectName("muted")
+        else:
+            self.capture_readiness.setText(f"Калибровка не выполнена: {error_type}: {message}")
+            self.capture_readiness.setObjectName("warn")
+            QMessageBox.warning(self,"Ошибка калибровки уровня",f"{error_type}: {message}")
+        self._update_capture_controls()
+        self._update_level_calibration_button()
+
     def _prepare_selected_session(self):
         if self.project is None or self.capture_active:
             return
@@ -852,6 +1104,7 @@ class MainWindow(QMainWindow):
             self.capture_readiness.setText("Готово: подтверждённая сессия, калиброванный уровень, выбранные устройства, форматы и входной канал.")
             self.capture_readiness.setObjectName("good")
         self.capture_stop_button.setEnabled(self.capture_active)
+        self._update_level_calibration_button()
 
     def _set_capture_busy(self,busy):
         self.capture_active=bool(busy)
@@ -862,7 +1115,7 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not busy and widget.count()>0 if isinstance(widget,QComboBox) else not busy)
         self.session_combo.setEnabled(not busy and self.session_combo.count()>0)
         self.repeat_combo.setEnabled(not busy and self.repeat_combo.count()>0)
-        for widget in (self.device_refresh_button,self.overview_open_button,self.project_open_button,self.project_create_button,self.prepare_session_button):
+        for widget in (self.device_refresh_button,self.overview_open_button,self.project_open_button,self.project_create_button,self.prepare_session_button,self.level_calibration_button):
             widget.setEnabled(not busy)
         self.save_btn.setEnabled(not busy and self.project is not None)
         self.log_start_button.setEnabled(not busy and not self.session_log_controller.active)
