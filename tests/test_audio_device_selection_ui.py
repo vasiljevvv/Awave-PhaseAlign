@@ -55,7 +55,7 @@ def test_refresh_preserves_selected_endpoint_when_portaudio_indexes_change():
         )
         window.refresh_devices(False)
         assert window._selected_device("input").identity_key == selected_key
-        assert window._selected_device("input").device_index == 1
+        assert window._selected_device("input").device_index == 0
     finally:
         window.close()
         app.processEvents()

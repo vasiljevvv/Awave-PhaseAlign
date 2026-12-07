@@ -334,7 +334,6 @@ class MainWindow(QMainWindow):
     def _show_device(self,direction):
         d=self._selected_device(direction)
         if d is None: return
-        count=d.max_input_channels if direction=="input" else d.max_output_channels
         info=f"{d.host_api} · вход: {d.max_input_channels} ch · выход: {d.max_output_channels} ch · default {d.default_sample_rate:.0f} Hz\nВыбор сохраняется по профилю endpoint; индексы PortAudio временные."
         (self.input_info if direction=="input" else self.output_info).setText(info)
         (self.input_status if direction=="input" else self.output_status).setText(("Микрофон: " if direction=="input" else "Выход: ")+d.name)

@@ -187,7 +187,7 @@ def test_stale_device_index_is_rejected_after_endpoint_change():
     backend, fake = _backend()
     mic = backend.list_devices()[0]
     fake.devices[0]["name"] = "Different Endpoint"
-    with pytest.raises(AudioBackendError, match="enumeration changed"):
+    with pytest.raises(AudioBackendError, match="no longer available"):
         backend.open_input(mic, AudioFormat(48_000, 1))
 
 
@@ -222,7 +222,7 @@ def test_stale_device_descriptor_is_rejected_when_endpoint_capabilities_change()
     backend, fake = _backend()
     mic = backend.list_devices()[0]
     fake.devices[0]["max_input_channels"] = 1
-    with pytest.raises(AudioBackendError, match="enumeration changed"):
+    with pytest.raises(AudioBackendError, match="no longer available"):
         backend.open_input(mic, AudioFormat(48_000, 1))
 
 
@@ -337,9 +337,8 @@ def test_resolve_refuses_to_guess_when_duplicate_endpoint_match_moves():
     backend, fake = _backend()
     mic = backend.list_devices()[0]
     duplicate = dict(fake.devices[0])
-    fake.devices.append(duplicate)
-    # The original index is still a valid matching endpoint, so it remains
-    # usable; PortAudio provides no metadata to distinguish the two devices.
-    session = backend.open_input(mic, AudioFormat(48_000, 1))
-    assert fake.last_input_stream.kwargs["device"] == 0
-    session.close()
+    # Move the original endpoint away from its old index and leave two
+    # indistinguishable matches. The backend must not guess between them.
+    fake.devices = [fake.devices[1], fake.devices[0], duplicate, fake.devices[2]]
+    with pytest.raises(AudioBackendError, match="multiple indistinguishable"):
+        backend.open_input(mic, AudioFormat(48_000, 1))
