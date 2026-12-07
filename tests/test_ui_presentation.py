@@ -104,3 +104,25 @@ def test_audio_format_options_reject_unknown_direction_and_ignore_incompatible_o
     assert format_options((AudioFormat(48_000, 1, "float32"),), "output") == ()
     with pytest.raises(ValueError, match="direction"):
         format_options((), "monitor")
+
+
+
+def test_input_channel_options_expose_each_physical_channel_without_averaging():
+    from awave_phasealign.audio_backend import AudioFormat
+    from awave_phasealign.ui.audio_formats import input_channel_options
+
+    assert input_channel_options(AudioFormat(48_000, 1)) == ((0, "Входной канал 1"),)
+    assert input_channel_options(AudioFormat(48_000, 4)) == (
+        (0, "Входной канал 1"),
+        (1, "Входной канал 2"),
+        (2, "Входной канал 3"),
+        (3, "Входной канал 4"),
+    )
+
+
+def test_input_channel_options_reject_invalid_format():
+    import pytest
+    from awave_phasealign.ui.audio_formats import input_channel_options
+
+    with pytest.raises(TypeError, match="AudioFormat"):
+        input_channel_options(object())

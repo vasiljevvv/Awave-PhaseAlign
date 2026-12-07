@@ -79,8 +79,8 @@ class MainWindow(QMainWindow):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(18); layout.addLayout(self._header("Аудиоустройства","Системные endpoints Windows · WASAPI · без whitelist производителей и моделей"))
         row=QHBoxLayout(); row.setSpacing(14)
         inp=SectionCard("Вход микрофона","Любой USB-микрофон, предоставленный Windows как capture endpoint")
-        self.input_combo=QComboBox(); self.input_combo.currentIndexChanged.connect(lambda:self._device_changed("input")); self.input_format_combo=QComboBox(); self.input_format_combo.setEnabled(False); self.input_info=QLabel("Обновите список устройств"); self.input_info.setObjectName("muted"); self.input_info.setWordWrap(True)
-        self.input_probe=QPushButton("Проверить форматы"); self.input_probe.clicked.connect(lambda:self._probe("input")); inp.body.addWidget(self.input_combo); inp.body.addWidget(self.input_info); inp.body.addWidget(QLabel("Формат захвата")); inp.body.addWidget(self.input_format_combo); inp.body.addWidget(self.input_probe)
+        self.input_combo=QComboBox(); self.input_combo.currentIndexChanged.connect(lambda:self._device_changed("input")); self.input_format_combo=QComboBox(); self.input_format_combo.setEnabled(False); self.input_format_combo.currentIndexChanged.connect(self._input_format_changed); self.input_channel_combo=QComboBox(); self.input_channel_combo.setEnabled(False); self.input_info=QLabel("Обновите список устройств"); self.input_info.setObjectName("muted"); self.input_info.setWordWrap(True)
+        self.input_probe=QPushButton("Проверить форматы"); self.input_probe.clicked.connect(lambda:self._probe("input")); inp.body.addWidget(self.input_combo); inp.body.addWidget(self.input_info); inp.body.addWidget(QLabel("Формат захвата")); inp.body.addWidget(self.input_format_combo); inp.body.addWidget(QLabel("Физический вход микрофона")); inp.body.addWidget(self.input_channel_combo); inp.body.addWidget(self.input_probe)
         out=SectionCard("Выход воспроизведения","Стереовыход компьютера, включая разъём наушников, если он виден Windows")
         self.output_combo=QComboBox(); self.output_combo.currentIndexChanged.connect(lambda:self._device_changed("output")); self.output_format_combo=QComboBox(); self.output_format_combo.setEnabled(False); self.output_info=QLabel("Обновите список устройств"); self.output_info.setObjectName("muted"); self.output_info.setWordWrap(True)
         self.output_probe=QPushButton("Проверить форматы"); self.output_probe.clicked.connect(lambda:self._probe("output")); out.body.addWidget(self.output_combo); out.body.addWidget(self.output_info); out.body.addWidget(QLabel("Формат воспроизведения")); out.body.addWidget(self.output_format_combo); out.body.addWidget(self.output_probe)
@@ -187,7 +187,7 @@ class MainWindow(QMainWindow):
         try: devices=self.backend.list_devices()
         except Exception as exc: self._device_error(f"{type(exc).__name__}: {exc}",show_errors); return
         self.devices=devices
-        self.input_format_combo.clear(); self.input_format_combo.setEnabled(False); self.output_format_combo.clear(); self.output_format_combo.setEnabled(False)
+        self.input_format_combo.clear(); self.input_format_combo.setEnabled(False); self.input_channel_combo.clear(); self.input_channel_combo.setEnabled(False); self.output_format_combo.clear(); self.output_format_combo.setEnabled(False)
         for combo,direction in ((self.input_combo,"input"),(self.output_combo,"output")):
             combo.blockSignals(True); combo.clear()
             for d in devices:
@@ -200,7 +200,7 @@ class MainWindow(QMainWindow):
         if not devices: self._device_error("Windows не вернула аудиоустройства.",False)
 
     def _device_error(self,message,show):
-        self.input_combo.clear(); self.output_combo.clear(); self.input_format_combo.clear(); self.output_format_combo.clear(); self.input_format_combo.setEnabled(False); self.output_format_combo.setEnabled(False); self.input_info.setText(message); self.output_info.setText(message)
+        self.input_combo.clear(); self.output_combo.clear(); self.input_format_combo.clear(); self.output_format_combo.clear(); self.input_channel_combo.clear(); self.input_channel_combo.setEnabled(False); self.input_format_combo.setEnabled(False); self.output_format_combo.setEnabled(False); self.input_info.setText(message); self.output_info.setText(message)
         self.input_status.setText("Микрофон: недоступен"); self.output_status.setText("Выход: недоступен")
         self.statusBar().showMessage("Аудиоустройства недоступны")
         if show: QMessageBox.warning(self,"Аудиоустройства",message)
@@ -212,6 +212,8 @@ class MainWindow(QMainWindow):
     def _device_changed(self,direction):
         format_combo=self.input_format_combo if direction=="input" else self.output_format_combo
         format_combo.clear(); format_combo.setEnabled(False)
+        if direction=="input":
+            self.input_channel_combo.clear(); self.input_channel_combo.setEnabled(False)
         self._show_device(direction)
 
     def _show_device(self,direction):
@@ -240,10 +242,30 @@ class MainWindow(QMainWindow):
         for audio_format in options:
             format_combo.addItem(format_label(audio_format),audio_format)
         format_combo.setEnabled(bool(options))
+        if direction=="input":
+            self._input_format_changed()
         if not options:
             self.format_result.setText("Драйвер не подтвердил пригодный формат. Для воспроизведения требуется стерео float32; для микрофона — минимум один входной канал.")
         else:
             self.format_result.setText(f"Выбрано: {format_label(options[0])}. Подтверждено пригодных форматов: {len(options)}. Выбор получен из ответа драйвера.")
+
+    def _input_format_changed(self,*_args):
+        if not hasattr(self,"input_channel_combo"):
+            return
+        self.input_channel_combo.clear()
+        audio_format=self.input_format_combo.currentData()
+        if audio_format is None:
+            self.input_channel_combo.setEnabled(False)
+            return
+        for channel in range(audio_format.channels):
+            self.input_channel_combo.addItem(f"Входной канал {channel + 1}",channel)
+        # A mono endpoint has only one physically possible choice. For a
+        # multi-channel endpoint, require an explicit user selection.
+        if audio_format.channels == 1:
+            self.input_channel_combo.setCurrentIndex(0)
+        else:
+            self.input_channel_combo.setCurrentIndex(-1)
+        self.input_channel_combo.setEnabled(True)
 
     def _probe_failed(self,direction,message):
         source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]
