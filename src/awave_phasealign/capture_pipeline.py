@@ -20,6 +20,7 @@ from .signal_protocol import ProtocolSignal, CaptureAnalysis, analyze_capture
 from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
 from .workflow import MeasurementState
 from .session_logging import logged_operation
+from .quality_gate import evaluate_capture_quality
 
 
 class CapturePipelineError(RuntimeError):
@@ -327,8 +328,15 @@ def execute_protocol_capture(
             # coverage must still pass before evidence reaches GroupSession.
             accepted = analysis.capture_quality_ready
         if not accepted:
+            gate_report = evaluate_capture_quality(analysis)
+            details = []
+            if gate_report.blockers:
+                details.append("blockers: " + "; ".join(gate_report.blockers))
+            if gate_report.warnings:
+                details.append("warnings: " + "; ".join(gate_report.warnings))
+            detail_text = " (" + " | ".join(details) + ")" if details else ""
             raise CapturePipelineError(
-                "signal analysis did not pass the single-capture quality gates",
+                "signal analysis did not pass the single-capture quality gates" + detail_text,
                 integrity=integrity,
             )
         return CapturePipelineResult(
