@@ -111,7 +111,7 @@ def test_project_setup_records_and_restores_explicit_initial_dsp_baseline():
     assert workflow.stages[0].stage_id == "confirm-initial-dsp-baseline"
     assert len(workflow.stages[0].actions) == 24
     assert workflow.stages[0].actions[-1].key == "dsp.output_8.phase_rotation_deg"
-    with pytest.raises(RuntimeError, match="has not been user-confirmed"):
+    with pytest.raises(RuntimeError, match="has not been acknowledged"):
         confirmed_dsp_state_from_workflow(workflow)
 
     workflow.confirm_current_stage(tuple(
