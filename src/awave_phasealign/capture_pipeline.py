@@ -411,6 +411,7 @@ def execute_group_protocol_capture(
     capture_tail_s: float = 0.150,
     cancel_event: threading.Event | None = None,
     session_logger=None,
+    microphone_calibration: MicrophoneCalibration | None = None,
 ) -> CapturePipelineResult:
     """Acquire one group sweep and commit its evidence to a GroupMeasurementSession.
 
@@ -439,11 +440,32 @@ def execute_group_protocol_capture(
     if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
         raise ValueError("context_fingerprint must be a non-empty group-capture identity")
     group_session.validate_capture_level(calibration.calibration.selected_level_dbfs)
+    mic_identity = group_session.microphone_calibration_identity
+    if mic_identity is None:
+        if microphone_calibration is not None:
+            raise ValueError("microphone calibration was supplied but individual group evidence has no calibration provenance")
+        carrier_calibration_fields = {}
+    else:
+        if not isinstance(microphone_calibration, MicrophoneCalibration):
+            raise RuntimeError("group measurement requires the microphone calibration used for its individual FRFs")
+        if (
+            microphone_calibration.fingerprint != mic_identity[0]
+            or microphone_calibration.orientation_deg != mic_identity[1]
+            or microphone_calibration.source_sha256 != mic_identity[2]
+        ):
+            raise ValueError("group microphone calibration differs from individual measurement provenance")
+        carrier_calibration_fields = {
+            "microphone_calibration_fingerprint": microphone_calibration.fingerprint,
+            "microphone_calibration_orientation_deg": microphone_calibration.orientation_deg,
+            "microphone_calibration_source_sha256": microphone_calibration.source_sha256,
+            "microphone_calibration_source_name": microphone_calibration.source_name,
+        }
     carrier = MeasurementSession(
         f"group:{group_session.group_name}",
         context_fingerprint=context_fingerprint,
         required_repeats=group_session.required_group_repeats,
         summation_context=group_session.summation_context,
+        **carrier_calibration_fields,
     )
     carrier.routing_prepared()
     carrier.confirm_routing()
@@ -464,6 +486,7 @@ def execute_group_protocol_capture(
         cancel_event=cancel_event,
         commit_to_session=False,
         session_logger=session_logger,
+        microphone_calibration=microphone_calibration,
     )
     if result.analysis.frf is None:
         raise CapturePipelineError("group capture produced no valid complex FRF", integrity=result.integrity)
