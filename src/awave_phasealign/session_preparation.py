@@ -7,10 +7,8 @@ measurement evidence.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
-import math
 
 from .a10d_dsp_state import A10DDSPState
 from .acoustic_crossover import AcousticCrossoverConfig
@@ -32,20 +30,6 @@ _EMITTER_IDS = (
 
 class SessionPreparationError(ValueError):
     """Required, current evidence is missing or internally inconsistent."""
-
-
-@dataclass(frozen=True)
-class PreparedSessionIdentity:
-    """Auditable identifiers captured when a session is first prepared."""
-
-    emitter_index: int
-    speaker_id: str
-    channel_group: tuple[int, ...]
-    sweep_channel: str
-    routing_stage_id: str
-    routing_fingerprint: str
-    context_fingerprint: str
-    system_context_fingerprint: str
 
 
 def _digest(payload: dict) -> str:
@@ -79,7 +63,12 @@ def _require_acoustic_baseline(
     workflow: GuidedWorkflow, emitter_index: int,
     acoustic_crossover: AcousticCrossoverConfig,
 ) -> None:
-    workflow.require_stage_confirmation("record-acoustic-crossover-baseline")
+    try:
+        workflow.require_stage_confirmation("record-acoustic-crossover-baseline")
+    except (RuntimeError, ValueError) as exc:
+        raise SessionPreparationError(
+            "confirm the acoustic crossover baseline before preparing measurement sessions"
+        ) from exc
     stage = next(
         item for item in workflow.stages
         if item.stage_id == "record-acoustic-crossover-baseline"
