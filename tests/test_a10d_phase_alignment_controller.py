@@ -83,3 +83,27 @@ def test_controller_confirmation_advances_only_after_all_actions():
     assert controller.phase_optimization_unlocked is False
     controller.confirm_current_stage(("snapshot", "captures"))
     assert controller.phase_optimization_unlocked is True
+
+def test_controller_rejects_non_front_stage_scope_before_optimizer(monkeypatch):
+    state = _state()
+    workflow = _confirmed_physical_workflow(state)
+    stage = WorkflowStage(
+        "verify-post-physical-delay-measurements", "Post delay", (
+            WorkflowAction("snapshot", "post.snapshot", "dsp_snapshot", "Confirm snapshot", "fp"),
+        ),
+    )
+    workflow.append_stages((stage,))
+    controller = A10DPhaseAlignmentController(workflow, state)
+    controller.confirm_current_stage(("snapshot",))
+
+    def should_not_run(*args, **kwargs):
+        pytest.fail("unsupported scope must be rejected before optimization")
+
+    monkeypatch.setattr(
+        "awave_phasealign.a10d_phase_alignment_controller.optimize_measured_system",
+        should_not_run,
+    )
+    with pytest.raises(ValueError, match="only front_stage"):
+        controller.optimize_phase(
+            (), delay_candidates_ms=np.array([0.0]), alignment_scope="rear_pair_isolated",
+        )

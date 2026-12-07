@@ -36,6 +36,8 @@ class A10DPhaseAlignmentController:
             raise TypeError("workflow must be a GuidedWorkflow")
         if not isinstance(current_state, A10DDSPState):
             raise TypeError("current_state must be an A10DDSPState")
+        if not workflow.is_complete:
+            raise RuntimeError("initial guided measurement workflow must be complete")
         current_state.require_confirmed_complete()
         self.workflow = workflow
         self.current_state = current_state
@@ -110,6 +112,8 @@ class A10DPhaseAlignmentController:
         temporal-order gate and ensures the returned DSP plan is based on the
         same confirmed post-delay fingerprint.
         """
+        if alignment_scope != "front_stage":
+            raise ValueError("A10D phase controller supports only front_stage; rigid subwoofer integration and rear fill require separate workflow stages")
         if not self._post_delay_confirmed:
             raise RuntimeError(
                 "phase optimization is locked until all seven post-delay sessions "
@@ -128,11 +132,7 @@ class A10DPhaseAlignmentController:
             alignment_scope=alignment_scope,
             allow_polarity_inversion=allow_polarity_inversion,
             max_iterations=max_iterations,
-            current_dsp_state=(
-                self.current_state
-                if alignment_scope in {"front_subwoofer_rigid", "rear_pair_isolated"}
-                else None
-            ),
+            current_dsp_state=None,
         )
         source_fingerprint = getattr(result, "source_dsp_state_fingerprint", None)
         if source_fingerprint != self._post_delay_fingerprint:
