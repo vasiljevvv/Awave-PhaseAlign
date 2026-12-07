@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
     QMessageBox, QPushButton, QStackedWidget, QStatusBar, QVBoxLayout,
     QWidget, QStyle, QDialog, QDialogButtonBox, QGridLayout, QLineEdit,
-    QFormLayout, QListWidget, QListWidgetItem, QCheckBox,
+    QFormLayout, QListWidget, QListWidgetItem, QCheckBox, QDoubleSpinBox,
 )
 
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
@@ -1116,25 +1116,137 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self,"Сессия не подготовлена",str(exc))
             return
 
+        existing_sessions=tuple(self.project.project.sessions)
+        initial_context=(
+            getattr(existing_sessions[0],"summation_context",None)
+            if existing_sessions else None
+        )
+        position_tracking_available=(
+            not existing_sessions
+            or (
+                initial_context is not None
+                and initial_context.microphone_position_offset_mm is not None
+            )
+        )
+        if existing_sessions and initial_context is not None and (
+            initial_context.microphone_position_offset_mm is not None
+            and (
+                any(abs(value)>1e-9 for value in initial_context.microphone_position_offset_mm)
+                or any(abs(value)>1e-9 for value in initial_context.microphone_position_orientation_deg)
+            )
+        ):
+            QMessageBox.warning(
+                self,"Некорректная исходная точка",
+                "Первая сессия проекта не содержит нулевую координатную опору. "
+                "Автоматический контроль смещения для этого проекта отключён.",
+            )
+            position_tracking_available=False
+
         dialog=QDialog(self)
         dialog.setWindowTitle("Подготовка измерительной сессии")
-        dialog.setMinimumWidth(560)
+        dialog.setMinimumWidth(620)
         layout=QVBoxLayout(dialog)
         explanation=QLabel(
             f"{A10D_EMITTER_LABELS[emitter_index]}\n"
-            "Перед подготовкой убедитесь, что соответствующий этап маршрутизации DSP "
-            "подтверждён и фактически выполнен. Для временной привязки микрофон должен "
-            "оставаться неподвижным в одной точке для всех семи излучателей."
+            "Маршрутизация DSP должна быть подтверждена и фактически выполнена. "
+            "Во время серии свипов микрофон остаётся неподвижным. При продолжении "
+            "сессии после перерыва смещение указывается от первой позиции проекта, "
+            "а не от последнего замера."
         )
         explanation.setWordWrap(True)
         explanation.setObjectName("muted")
         layout.addWidget(explanation)
         form=QFormLayout()
         position=QLineEdit()
-        position.setPlaceholderText("Например: капсюль в точке между подголовником и уровнем уха водителя")
-        form.addRow("Положение микрофона",position)
-        fixed=QCheckBox("Подтверждаю: микрофон жёстко зафиксирован и не перемещается между свипами")
+        position.setPlaceholderText("Например: капсюль на уровне уха водителя, центр подголовника")
+        form.addRow("Описание исходной точки",position)
         layout.addLayout(form)
+
+        position_tracking=QCheckBox(
+            "Вести координатный контроль относительно первой сессии проекта"
+        )
+        position_tracking.setChecked(
+            position_tracking_available and (
+                not existing_sessions or initial_context.microphone_position_offset_mm is not None
+            )
+        )
+        position_tracking.setEnabled(not existing_sessions)
+        if existing_sessions and not position_tracking_available:
+            position_tracking.setChecked(False)
+            position_tracking.setToolTip(
+                "Первая сессия создана без координатного контроля; "
+                "нельзя включить его только для последующих замеров."
+            )
+        layout.addWidget(position_tracking)
+
+        coordinate_widget=QWidget()
+        coordinate_grid=QGridLayout(coordinate_widget)
+        coordinate_grid.setContentsMargins(0,0,0,0)
+        coordinate_grid.setHorizontalSpacing(8)
+        coordinate_grid.setVerticalSpacing(4)
+        coordinate_grid.addWidget(QLabel("Смещение от исходной точки, мм"),0,0,1,6)
+        coordinate_specs=(
+            ("X · вправо", -100.0, 100.0),
+            ("Y · вперёд", -100.0, 100.0),
+            ("Z · вверх", -100.0, 100.0),
+        )
+        offset_spins=[]
+        for column,(label,minimum,maximum) in enumerate(coordinate_specs):
+            spin=QDoubleSpinBox()
+            spin.setRange(minimum,maximum)
+            spin.setDecimals(1)
+            spin.setSingleStep(0.5)
+            spin.setSuffix(" мм")
+            spin.setKeyboardTracking(False)
+            spin.setFixedWidth(112)
+            coordinate_grid.addWidget(QLabel(label),1,column*2)
+            coordinate_grid.addWidget(spin,1,column*2+1)
+            offset_spins.append(spin)
+        coordinate_grid.addWidget(QLabel("Изменение ориентации вокруг осей X/Y/Z, °"),2,0,1,6)
+        orientation_spins=[]
+        for column,label in enumerate(("X", "Y", "Z")):
+            spin=QDoubleSpinBox()
+            spin.setRange(-180.0,180.0)
+            spin.setDecimals(1)
+            spin.setSingleStep(0.5)
+            spin.setSuffix("°")
+            spin.setKeyboardTracking(False)
+            spin.setFixedWidth(112)
+            coordinate_grid.addWidget(QLabel(label),3,column*2)
+            coordinate_grid.addWidget(spin,3,column*2+1)
+            orientation_spins.append(spin)
+        coordinate_widget.setEnabled(position_tracking.isChecked())
+        position_tracking.toggled.connect(coordinate_widget.setEnabled)
+        layout.addWidget(coordinate_widget)
+
+        position_note=QLabel(
+            "Координаты вводятся вручную: X — вправо, Y — вперёд автомобиля, Z — вверх. "
+            "Углы — поворот вокруг соответствующих осей. Ноль означает исходную позицию. "
+            "Это оценка пользователя, а не автоматическое отслеживание датчиком."
+        )
+        position_note.setWordWrap(True)
+        position_note.setObjectName("muted")
+        layout.addWidget(position_note)
+        if not existing_sessions:
+            baseline_note=QLabel(
+                "Первая сессия задаёт неизменную опору (0,0,0). Если координатный контроль "
+                "отключить сейчас, он останется недоступен для этой серии проекта."
+            )
+        elif position_tracking_available:
+            baseline_note=QLabel(
+                "Координатный контроль уже задан первой сессией. Для этой сессии введите "
+                "смещение от неё; исходная точка не меняется."
+            )
+        else:
+            baseline_note=QLabel(
+                "Первая сессия не содержит координат. Смещение нельзя восстановить задним "
+                "числом; расчёт будет выполняться без позиционной поправки и с явным статусом «не отслеживается»."
+            )
+        baseline_note.setWordWrap(True)
+        baseline_note.setObjectName("muted")
+        layout.addWidget(baseline_note)
+
+        fixed=QCheckBox("Подтверждаю: микрофон жёстко зафиксирован и не перемещается между свипами")
         layout.addWidget(fixed)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Создать сессию")
@@ -1144,12 +1256,23 @@ class MainWindow(QMainWindow):
         if dialog.exec()!=QDialog.DialogCode.Accepted:
             return
         try:
+            tracked_position=position_tracking.isChecked()
+            position_offset=(
+                tuple(spin.value() for spin in offset_spins)
+                if tracked_position else None
+            )
+            position_orientation=(
+                tuple(spin.value() for spin in orientation_spins)
+                if tracked_position else None
+            )
             summation_context=build_a10d_summation_context(
                 workflow=workflow,
                 emitter_index=emitter_index,
                 current_dsp_state=dsp_state,
                 microphone_position_description=position.text(),
                 microphone_position_fixed=fixed.isChecked(),
+                microphone_position_offset_mm=position_offset,
+                microphone_position_orientation_deg=position_orientation,
                 input_device=input_device,
                 output_device=output_device,
                 input_format=input_format,
