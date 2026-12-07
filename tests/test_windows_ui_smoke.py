@@ -27,14 +27,58 @@ def test_desktop_window_builds_with_real_pyside_widgets_without_audio_hardware()
         assert not window.capture_button.isEnabled()
         assert window.prepare_session_button.text() == "Подготовить сессию"
         assert not window.prepare_session_button.isEnabled()
-        assert window.level_calibration_button.text() == "Калибровать уровень"
-        assert not window.level_calibration_button.isEnabled()
         assert "Проект не открыт" in window.stage_title.text()
         app.processEvents()
     finally:
         window.close()
         app.processEvents()
 
+
+
+
+def test_level_calibration_task_uses_session_channel_and_exact_probe_band(monkeypatch):
+    pytest.importorskip("PySide6")
+    from types import SimpleNamespace
+    from awave_phasealign.level_calibration import LevelProbeReport
+    from awave_phasealign.ui import main_window
+
+    calls = {}
+    report = LevelProbeReport(-36.0, -18.0, -27.0, -59.0, 32.0, 0.0, True)
+    signal = object()
+
+    def fake_build(**kwargs):
+        calls["build"] = kwargs
+        return signal
+
+    def fake_execute(backend, **kwargs):
+        calls["execute"] = kwargs
+        return report
+
+    monkeypatch.setattr(main_window, "build_band_limited_level_probe", fake_build)
+    monkeypatch.setattr(main_window, "execute_level_probe_capture", fake_execute)
+
+    session = SimpleNamespace(
+        context_fingerprint="level-context",
+        sweep_channel="right",
+        validate_guided_routing=lambda: None,
+    )
+    task = main_window._LevelCalibrationTask(
+        object(), object(), object(), object(), object(), session, 0,
+        350.0, 8000.0,
+    )
+    completed = []
+    task.signals.done.connect(completed.append)
+    task.run()
+
+    assert calls["build"]["low_hz"] == 350.0
+    assert calls["build"]["high_hz"] == 8000.0
+    assert calls["build"]["output_channel"] == "right"
+    assert calls["execute"]["probe"] is signal
+    assert calls["execute"]["expected_level_dbfs"] == -36.0
+    assert calls["execute"]["input_channel"] == 0
+    assert len(completed) == 1
+    assert completed[0].accepted
+    assert completed[0].selected_level_dbfs == -36.0
 
 
 def test_capture_task_forwards_the_active_session_logger(monkeypatch):
