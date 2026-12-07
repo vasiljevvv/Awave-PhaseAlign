@@ -9,7 +9,7 @@ from awave_phasealign.a10d_guided_plan import (
     build_rigid_front_subwoofer_adjustment_stage,
     build_rear_pair_adjustment_stage,
     build_front_alignment_followup_stages,
-    build_group_routing_stage,
+    build_group_routing_stage,\n    build_final_rear_fill_routing_stage,
     build_individual_routing_stage,
     build_post_physical_delay_measurement_stage,
 )
@@ -345,7 +345,7 @@ def test_default_a10d_measurement_workflow_has_canonical_order_and_unique_ids():
 
     configurations = (AcousticCrossoverConfig(),) * 7
     stages = build_a10d_measurement_workflow_stages(configurations)
-    assert len(stages) == 13
+    assert len(stages) == 12
     assert stages[0].stage_id == "record-acoustic-crossover-baseline"
     assert [stage.stage_id for stage in stages[1:8]] == [
         f"route-individual-emitter-{index}" for index in range(7)
@@ -355,8 +355,8 @@ def test_default_a10d_measurement_workflow_has_canonical_order_and_unique_ids():
         "route-group-front_midbass_stereo",
         "route-group-front_midbass_plus_cdt",
         "route-group-subwoofer_plus_front_midbass",
-        "route-group-rear_midbass_stereo",
     ]
+    assert "route-group-rear_midbass_stereo" not in {stage.stage_id for stage in stages}
     assert len({stage.stage_id for stage in stages}) == len(stages)
     workflow = GuidedWorkflow(stages)
     assert workflow.current_stage.stage_id == stages[0].stage_id
@@ -796,6 +796,27 @@ def test_physical_delay_calculation_rejects_partial_emitter_measurements():
             np.zeros((2, 3)), np.zeros(7), max_relative_uncertainty_ms=0.01,
         )
 
+
+
+def test_rear_fill_group_route_is_deferred_until_confirmed_front_subwoofer_validation():
+    state = _baseline()
+    workflow = GuidedWorkflow((
+        build_front_subwoofer_final_validation_stage(state),
+    ))
+    with pytest.raises(RuntimeError, match="not been user-confirmed"):
+        build_final_rear_fill_routing_stage(state, workflow=workflow)
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    stage = build_final_rear_fill_routing_stage(state, workflow=workflow)
+    assert stage.stage_id == "route-group-rear_midbass_stereo"
+    actions = {action.key: action for action in stage.actions}
+    assert actions["routing.playback_input"].desired_value == "left"
+    assert actions["routing.output_5.enabled"].desired_value is True
+    assert actions["routing.output_6.enabled"].desired_value is True
+    assert actions["routing.output_1.enabled"].desired_value is False
+    assert actions["routing.output_3.enabled"].desired_value is False
+    assert actions["routing.output_4.enabled"].desired_value is False
+    assert actions["routing.output_7.enabled"].desired_value is False
+    assert actions["routing.output_8.enabled"].desired_value is False
 
 
 def test_final_rear_fill_requires_confirmed_final_front_subwoofer_validation():

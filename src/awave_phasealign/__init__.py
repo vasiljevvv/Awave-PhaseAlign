@@ -20,7 +20,7 @@ from .guided_workflow import DSPConfigurationSnapshot, GuidedWorkflow, WorkflowA
 from .session_logging import SessionLogger
 from .session_log_controller import SessionLogController
 from .a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
-from .a10d_guided_plan import (A10DAlignmentPhase, build_a10d_alignment_sequence, build_acoustic_crossover_metadata_stage, build_a10d_measurement_workflow_stages, build_dsp_adjustment_stage, build_front_alignment_followup_stages, build_group_routing_stage, build_individual_routing_stage, build_rear_fill_guidance_stage)
+from .a10d_guided_plan import (A10DAlignmentPhase, build_a10d_alignment_sequence, build_acoustic_crossover_metadata_stage, build_a10d_measurement_workflow_stages, build_dsp_adjustment_stage, build_front_alignment_followup_stages, build_group_routing_stage, build_individual_routing_stage, build_rear_fill_guidance_stage, build_final_rear_fill_routing_stage)
 from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 from .session import LinearityCaptureEvidence, MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
 from .system_session_optimizer import optimize_measured_system
@@ -59,7 +59,7 @@ __all__ = [
     "analyze_capture", "compute_complex_frf", "compute_complex_frf_from_sweep", "detect_two_markers", "estimate_clock_drift", "estimate_sweep_start_sample", "resample_to_playback_clock", "resample_nominal_sample_rate",
     "RearFillPolicy", "DEFAULT_REAR_FILL_POLICY",
     "DSPConfigurationSnapshot", "A10DDSPState", "A10DEmitterDSPState", "GuidedWorkflow", "WorkflowAction", "WorkflowJournalEntry", "WorkflowStage", "SessionLogger", "SessionLogController",
-    "A10DAlignmentPhase", "build_a10d_alignment_sequence", "build_acoustic_crossover_metadata_stage", "build_a10d_measurement_workflow_stages", "build_dsp_adjustment_stage", "build_front_alignment_followup_stages", "build_group_routing_stage", "build_individual_routing_stage", "build_rear_fill_guidance_stage",
+    "A10DAlignmentPhase", "build_a10d_alignment_sequence", "build_acoustic_crossover_metadata_stage", "build_a10d_measurement_workflow_stages", "build_dsp_adjustment_stage", "build_front_alignment_followup_stages", "build_group_routing_stage", "build_individual_routing_stage", "build_rear_fill_guidance_stage", "build_final_rear_fill_routing_stage",
     "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "GroupCaptureEvidence", "GroupLevelCalibrationEvidence", "GroupMeasurementResult", "GroupMeasurementSession", "IndividualEmitterEvidence", "SystemSummationReport", "build_system_summation_report", "LinearityCaptureEvidence", "SessionLinearityValidation", "SessionRepeatabilityResult", "optimize_measured_system",
     "A10D_SUMMATION_GROUPS", "ComplexSummationDiagnostic", "diagnose_complex_summation",
     "SummationMeasurementContext", "frequency_grid_fingerprint", "require_compatible_summation_contexts",

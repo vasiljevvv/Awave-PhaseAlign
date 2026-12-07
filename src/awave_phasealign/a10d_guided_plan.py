@@ -732,11 +732,10 @@ def build_a10d_measurement_workflow_stages(
 ) -> tuple[WorkflowStage, ...]:
     """Build the canonical, ordered manual setup plan for A10D measurements.
 
-    The sequence starts by recording the already-installed acoustic
-    crossovers, then walks through all seven individual routes, followed by
-    the five physically-defined summation groups when requested. DSP
-    optimization recommendations are deliberately a later stage because
-    they do not exist until the measurements have been accepted.
+    The sequence records the existing acoustic crossovers, then walks through
+    all seven individual routes and the four front/subwoofer summation groups.
+    Rear-fill group routing is deliberately deferred until final
+    front/subwoofer validation; use build_final_rear_fill_routing_stage then.
     """
     if not isinstance(include_group_measurements, bool):
         raise TypeError("include_group_measurements must be boolean")
@@ -752,7 +751,6 @@ def build_a10d_measurement_workflow_stages(
                 "front_midbass_stereo",
                 "front_midbass_plus_cdt",
                 "subwoofer_plus_front_midbass",
-                "rear_midbass_stereo",
             )
         )
     return tuple(stages)
@@ -786,6 +784,26 @@ def build_front_subwoofer_final_validation_stage(
             ),
         ),
     )
+
+
+def build_final_rear_fill_routing_stage(
+    current_state: A10DDSPState,
+    *,
+    workflow: GuidedWorkflow,
+) -> WorkflowStage:
+    """Create the rear-pair measurement route only after front/sub validation."""
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    if not isinstance(workflow, GuidedWorkflow):
+        raise TypeError("workflow must be a GuidedWorkflow")
+    current_state.require_confirmed_complete()
+    workflow.require_stage_confirmation("confirm-final-front-subwoofer-validation")
+    snapshot = workflow.confirmed_snapshot.as_dict()
+    if snapshot.get("dsp.current_state_fingerprint") != current_state.fingerprint():
+        raise RuntimeError(
+            "rear-fill measurement requires the latest confirmed DSP state after final front/subwoofer validation"
+        )
+    return build_group_routing_stage("rear_midbass_stereo")
 
 
 def build_final_rear_fill_stage(
