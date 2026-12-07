@@ -252,3 +252,102 @@ def test_delay_targets_reject_sessions_without_passed_repeatability_gate():
         derive_acoustic_delay_targets_from_sessions(
             sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
         )
+
+
+
+@pytest.mark.parametrize(
+    ("displacement_mm", "expected_status", "expected_uncertainty_ms"),
+    [
+        (0.0, "within_5mm", 0.0),
+        (5.0, "within_5mm", 2.0 * 0.005 / 343.0 * 1000.0),
+        (7.5, "5_to_10mm", 2.0 * 0.0075 / 343.0 * 1000.0),
+        (10.0, "5_to_10mm", 2.0 * 0.010 / 343.0 * 1000.0),
+    ],
+)
+def test_position_drift_is_converted_to_conservative_pairwise_path_uncertainty(
+    displacement_mm, expected_status, expected_uncertainty_ms,
+):
+    from awave_phasealign.microphone_position import assess_microphone_position_drift
+
+    contexts = (_delay_context(
+        microphone_position_offset_mm=(displacement_mm, 0.0, 0.0),
+        microphone_position_orientation_deg=(0.0, 0.0, 0.0),
+    ),)
+    result = assess_microphone_position_drift(contexts)
+    assert result.status == expected_status
+    assert result.max_displacement_mm == pytest.approx(displacement_mm)
+    assert result.relative_path_uncertainty_ms == pytest.approx(expected_uncertainty_ms)
+    assert result.correction_applied_ms == 0.0
+
+
+def test_position_drift_over_ten_mm_requires_remeasurement():
+    from awave_phasealign.microphone_position import assess_microphone_position_drift
+
+    contexts = (_delay_context(
+        microphone_position_offset_mm=(10.01, 0.0, 0.0),
+        microphone_position_orientation_deg=(0.0, 0.0, 0.0),
+    ),)
+    with pytest.raises(ValueError, match="do not combine"):
+        assess_microphone_position_drift(contexts)
+
+
+def test_position_orientation_change_over_three_degrees_requires_remeasurement():
+    from awave_phasealign.microphone_position import assess_microphone_position_drift
+
+    contexts = (_delay_context(
+        microphone_position_offset_mm=(1.0, 0.0, 0.0),
+        microphone_position_orientation_deg=(3.01, 0.0, 0.0),
+    ),)
+    with pytest.raises(ValueError, match="orientation changed"):
+        assess_microphone_position_drift(contexts)
+
+
+def test_delay_session_assembly_accounts_for_position_uncertainty_without_changing_raw_arrivals():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets_from_sessions
+
+    base = np.array([3.0, 4.0, 3.5, 3.6, 4.2, 4.3, 5.0])
+    groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    sessions = tuple(SimpleNamespace(
+        channel_group=group,
+        system_context_fingerprint="same-system-v1",
+        summation_context=_delay_context(
+            microphone_position_offset_mm=(5.0, 0.0, 0.0),
+            microphone_position_orientation_deg=(0.0, 0.0, 0.0),
+        ),
+        arrival_times_ms=tuple(base[index] + delta for delta in (0.0, 0.01, -0.01)),
+        responses=(object(), object(), object()),
+        repeatability_result=SimpleNamespace(accepted=True),
+    ) for index, group in enumerate(groups))
+    result = derive_acoustic_delay_targets_from_sessions(
+        sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
+    )
+    assert result.microphone_position_assessment.status == "within_5mm"
+    assert result.microphone_position_assessment.relative_path_uncertainty_ms == pytest.approx(
+        2.0 * 0.005 / 343.0 * 1000.0
+    )
+    assert result.arrival_uncertainty_ms[0] > 0.029
+    assert result.microphone_position_assessment.correction_applied_ms == 0.0
+
+
+def test_delay_session_assembly_rejects_mixed_position_tracking():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets_from_sessions
+
+    groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    sessions = tuple(SimpleNamespace(
+        channel_group=group,
+        system_context_fingerprint="same-system-v1",
+        summation_context=_delay_context(**(
+            {"microphone_position_offset_mm": (0.0, 0.0, 0.0),
+             "microphone_position_orientation_deg": (0.0, 0.0, 0.0)}
+            if index else {}
+        )),
+        arrival_times_ms=(1.0, 1.0, 1.0),
+        responses=(object(), object(), object()),
+        repeatability_result=SimpleNamespace(accepted=True),
+    ) for index, group in enumerate(groups))
+    with pytest.raises(ValueError, match="present for every"):
+        derive_acoustic_delay_targets_from_sessions(
+            sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
+        )

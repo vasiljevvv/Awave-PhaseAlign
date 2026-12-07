@@ -11,6 +11,11 @@ import math
 import numpy as np
 
 from .summation_context import SummationMeasurementContext
+from .microphone_position import (
+    MicrophonePositionAssessment,
+    assess_microphone_position_drift,
+)
+
 
 A10D_MAX_DELAY_MS = 15.0
 
@@ -29,6 +34,7 @@ class PhysicalDelaySolution:
     measurement_count: int = 0
     method: str = "microphone_arrival"
     source_dsp_state_fingerprint: str | None = None
+    microphone_position_assessment: MicrophonePositionAssessment | None = None
 
 
 def arrival_latency_from_capture(
@@ -134,6 +140,7 @@ def derive_acoustic_delay_targets_from_sessions(
     common_summation_context = None
     common_dsp_fingerprint = None
     repeat_counts = set()
+    position_contexts = []
     for index, (session, expected_group) in enumerate(zip(session_items, expected_groups)):
         if getattr(session, "channel_group", None) != expected_group:
             raise ValueError(
@@ -163,13 +170,19 @@ def derive_acoustic_delay_targets_from_sessions(
             common_context = context
         elif context != common_context:
             raise ValueError("seven emitter sessions do not share the same system measurement context")
+        position_contexts.append(summation_context)
         if common_summation_context is None:
             common_summation_context = summation_context
-        elif summation_context != common_summation_context:
+        elif any(
+            getattr(summation_context, field.name) != getattr(common_summation_context, field.name)
+            for field in fields(SummationMeasurementContext)
+            if field.name not in {"microphone_position_offset_mm", "microphone_position_orientation_deg"}
+        ):
             differing = next(
                 field.name
                 for field in fields(SummationMeasurementContext)
-                if getattr(summation_context, field.name)
+                if field.name not in {"microphone_position_offset_mm", "microphone_position_orientation_deg"}
+                and getattr(summation_context, field.name)
                 != getattr(common_summation_context, field.name)
             )
             raise ValueError(
@@ -191,11 +204,14 @@ def derive_acoustic_delay_targets_from_sessions(
         repeat_counts.add(len(arrivals))
     if len(repeat_counts) != 1:
         raise ValueError("all seven emitters must have the same number of accepted repeated captures")
+    position_assessment = assess_microphone_position_drift(tuple(position_contexts))
     return derive_acoustic_delay_targets(
         np.asarray(rows, dtype=np.float64),
         current_delay_ms,
         max_relative_uncertainty_ms=max_relative_uncertainty_ms,
         source_dsp_state_fingerprint=common_dsp_fingerprint,
+        microphone_position_uncertainty_ms=position_assessment.relative_path_uncertainty_ms,
+        microphone_position_assessment=position_assessment,
     )
 
 
@@ -208,6 +224,8 @@ def derive_acoustic_delay_targets(
     max_relative_uncertainty_ms: float,
     max_delay_ms: float = A10D_MAX_DELAY_MS,
     source_dsp_state_fingerprint: str | None = None,
+    microphone_position_uncertainty_ms: float | None = 0.0,
+    microphone_position_assessment: MicrophonePositionAssessment | None = None,
 ) -> PhysicalDelaySolution:
     """Derive A10D delays from repeated microphone arrival measurements.
 
@@ -235,6 +253,21 @@ def derive_acoustic_delay_targets(
             raise ValueError(f"{name} must be finite")
     if max_relative_uncertainty_ms <= 0 or not math.isclose(float(max_delay_ms), A10D_MAX_DELAY_MS, rel_tol=0, abs_tol=1e-12):
         raise ValueError("uncertainty limit must be positive and A10D delay range is fixed at 0..15 ms")
+    if microphone_position_uncertainty_ms is not None and (
+        isinstance(microphone_position_uncertainty_ms, bool)
+        or not isinstance(microphone_position_uncertainty_ms, (int, float))
+        or not math.isfinite(microphone_position_uncertainty_ms)
+        or microphone_position_uncertainty_ms < 0
+    ):
+        raise ValueError("microphone_position_uncertainty_ms must be None or finite and non-negative")
+    if microphone_position_assessment is not None and not isinstance(
+        microphone_position_assessment, MicrophonePositionAssessment
+    ):
+        raise TypeError("microphone_position_assessment must be a MicrophonePositionAssessment")
+    if microphone_position_assessment is not None and (
+        microphone_position_assessment.relative_path_uncertainty_ms != microphone_position_uncertainty_ms
+    ):
+        raise ValueError("microphone position assessment and uncertainty value disagree")
 
     # Remove the already-applied DSP delays before comparing acoustic paths.
     acoustic_paths = samples - current[:, None]
@@ -242,6 +275,8 @@ def derive_acoustic_delay_targets(
     deviations = np.max(np.abs(acoustic_paths - medians[:, None]), axis=1)
     reference_deviation = float(deviations[reference_emitter_index])
     relative_uncertainty = deviations + reference_deviation
+    if microphone_position_uncertainty_ms is not None:
+        relative_uncertainty += float(microphone_position_uncertainty_ms)
     relative_uncertainty[reference_emitter_index] = 0.0
     if np.any(relative_uncertainty > float(max_relative_uncertainty_ms) + 1e-12):
         worst = float(np.max(relative_uncertainty))
@@ -273,4 +308,5 @@ def derive_acoustic_delay_targets(
         measurement_count=int(samples.shape[1]),
         method="microphone_arrival_median_with_repeatability_bound",
         source_dsp_state_fingerprint=source_dsp_state_fingerprint,
+        microphone_position_assessment=microphone_position_assessment,
     )
