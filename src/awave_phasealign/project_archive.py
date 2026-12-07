@@ -215,7 +215,7 @@ def load_a10d_project(
                 or any(
                     item.file_size > _MAX_PROJECT_BYTES
                     or item.filename.startswith("/")
-                    or "\\\\" in item.filename
+                    or "\\" in item.filename
                     or ".." in Path(item.filename).parts
                     for item in infos
                 )

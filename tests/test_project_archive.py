@@ -209,3 +209,13 @@ def test_project_rejects_sessions_bound_to_a_different_workflow_object(tmp_path)
         save_a10d_project(
             path, workflow=project_workflow, sessions=(session,), name="Mismatch",
         )
+
+def test_a10d_project_rejects_windows_backslash_paths(tmp_path):
+    path = tmp_path / "unsafe.awaveproj"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("project.json", b"{}")
+        archive.writestr(r"sessions\\..\\outside.awavesq", b"not a session")
+
+    with pytest.raises(ProjectArchiveError, match="unsafe or oversized entry"):
+        load_a10d_project(path)
+
