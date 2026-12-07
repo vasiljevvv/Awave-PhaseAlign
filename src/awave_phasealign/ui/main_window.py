@@ -1,0 +1,212 @@
+"""Windows desktop UI: live endpoint discovery and project recovery."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Qt
+from PySide6.QtWidgets import (
+    QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
+    QMessageBox, QPushButton, QStackedWidget, QStatusBar, QVBoxLayout,
+    QWidget, QStyle,
+)
+
+from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
+from ..wasapi_backend import PortAudioWindowsBackend
+from .presentation import EMITTERS, project_summary
+from .theme import APP_STYLESHEET
+from .widgets import MetricCard, SectionCard, VehicleMap
+
+
+class _Signals(QObject):
+    done=Signal(object)
+    failed=Signal(str)
+
+
+class _FormatProbe(QRunnable):
+    def __init__(self,backend,device,direction):
+        super().__init__(); self.backend=backend; self.device=device; self.direction=direction; self.signals=_Signals()
+    def run(self):
+        try:
+            result=self.backend.probe_input_formats(self.device) if self.direction=="input" else self.backend.probe_output_formats(self.device)
+            self.signals.done.emit((self.direction,result))
+        except Exception as exc: self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self,backend=None):
+        super().__init__(); self.setWindowTitle("Awave PhaseAlign"); self.resize(1440,900); self.setMinimumSize(1160,740)
+        self.backend=backend; self.devices=(); self.project=None; self.tasks=[]; self.pool=QThreadPool.globalInstance()
+        self._build(); self.setStyleSheet(APP_STYLESHEET); self.refresh_devices(False); self._update_project()
+
+    def _icon(self,name): return self.style().standardIcon(name)
+
+    def _build(self):
+        root=QWidget(); root.setObjectName("root"); outer=QHBoxLayout(root); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
+        side_widget=QWidget(); side_widget.setObjectName("sidebar"); side_widget.setFixedWidth(224)
+        side=QVBoxLayout(side_widget); side.setContentsMargins(18,24,18,18); side.setSpacing(8)
+        brand=QLabel("AWAVE"); brand.setObjectName("brand"); sub=QLabel("PHASE ALIGN"); sub.setObjectName("brandAccent")
+        side.addWidget(brand); side.addWidget(sub); side.addSpacing(28); self.nav=[]
+        items=[("Обзор",QStyle.StandardPixmap.SP_DesktopIcon),("Аудиоустройства",QStyle.StandardPixmap.SP_MediaVolume),("Проект и данные",QStyle.StandardPixmap.SP_DialogSaveButton)]
+        self.stack=QStackedWidget()
+        for i,(label,icon) in enumerate(items):
+            b=QPushButton(label); b.setObjectName("nav"); b.setIcon(self._icon(icon)); b.setCheckable(True); b.clicked.connect(lambda _=False,n=i:self.select_page(n)); side.addWidget(b); self.nav.append(b)
+        side.addStretch(1); foot=QLabel("WINDOWS 11 EDITION\nResearch build · 0.1.0"); foot.setObjectName("muted"); foot.setStyleSheet("font-size:8pt"); side.addWidget(foot)
+        outer.addWidget(side_widget)
+        content=QWidget(); col=QVBoxLayout(content); col.setContentsMargins(30,24,30,18); col.addWidget(self.stack)
+        self.stack.addWidget(self._overview()); self.stack.addWidget(self._audio()); self.stack.addWidget(self._project_page())
+        outer.addWidget(content,1); self.setCentralWidget(root); self.setStatusBar(QStatusBar()); self.statusBar().showMessage("Ожидание · физическая проверка оборудования не выполнялась"); self.select_page(0)
+
+    def _header(self,title,subtitle):
+        box=QVBoxLayout(); a=QLabel(title); a.setObjectName("pageTitle"); b=QLabel(subtitle); b.setObjectName("subtitle"); box.addWidget(a); box.addWidget(b); return box
+
+    def _overview(self):
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(18); layout.addLayout(self._header("Панель проекта","Измерительная система · Awave A10D · Changan UNI-S"))
+        self.metrics=QHBoxLayout(); self.metrics.setSpacing(12); layout.addLayout(self.metrics)
+        row=QHBoxLayout(); row.setSpacing(16)
+        car=SectionCard("Карта акустической системы","Выберите излучатель · правый CDT ES-02A — временная опора",raised=True)
+        self.car=VehicleMap(); self.car.emitterSelected.connect(self._emitter_selected); car.body.addWidget(self.car,1)
+        self.emitter_label=QLabel("ВЫХОД 2 · CDT ES-02A · RIGHT REFERENCE"); self.emitter_label.setObjectName("good"); self.emitter_label.setAlignment(Qt.AlignmentFlag.AlignCenter); car.body.addWidget(self.emitter_label); row.addWidget(car,3)
+        right=QVBoxLayout(); state=SectionCard("Состояние системы","Обнаружение реальных аудиоустройств Windows")
+        self.input_status=QLabel("Микрофон: проверка не выполнена"); self.input_status.setObjectName("muted")
+        self.output_status=QLabel("Выход: проверка не выполнена"); self.output_status.setObjectName("muted")
+        note=QLabel("Физическая проверка Windows 11, микрофона и DSP A10D ещё не проводилась."); note.setObjectName("muted"); note.setWordWrap(True)
+        state.body.addWidget(self.input_status); state.body.addWidget(self.output_status); state.body.addWidget(note); right.addWidget(state)
+        quick=SectionCard("Быстрые действия"); open_btn=QPushButton("Открыть проект"); open_btn.setObjectName("primary"); open_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); open_btn.clicked.connect(self.open_project)
+        audio_btn=QPushButton("Настроить аудиоустройства"); audio_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_MediaVolume)); audio_btn.clicked.connect(lambda:self.select_page(1)); quick.body.addWidget(open_btn); quick.body.addWidget(audio_btn); right.addWidget(quick); right.addStretch(1); row.addLayout(right,2); layout.addLayout(row,1); return page
+
+    def _audio(self):
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(18); layout.addLayout(self._header("Аудиоустройства","Системные endpoints Windows · WASAPI · без whitelist производителей и моделей"))
+        row=QHBoxLayout(); row.setSpacing(14)
+        inp=SectionCard("Вход микрофона","Любой USB-микрофон, предоставленный Windows как capture endpoint")
+        self.input_combo=QComboBox(); self.input_combo.currentIndexChanged.connect(lambda:self._show_device("input")); self.input_info=QLabel("Обновите список устройств"); self.input_info.setObjectName("muted"); self.input_info.setWordWrap(True)
+        self.input_probe=QPushButton("Проверить форматы"); self.input_probe.clicked.connect(lambda:self._probe("input")); inp.body.addWidget(self.input_combo); inp.body.addWidget(self.input_info); inp.body.addWidget(self.input_probe)
+        out=SectionCard("Выход воспроизведения","Стереовыход компьютера, включая разъём наушников, если он виден Windows")
+        self.output_combo=QComboBox(); self.output_combo.currentIndexChanged.connect(lambda:self._show_device("output")); self.output_info=QLabel("Обновите список устройств"); self.output_info.setObjectName("muted"); self.output_info.setWordWrap(True)
+        self.output_probe=QPushButton("Проверить форматы"); self.output_probe.clicked.connect(lambda:self._probe("output")); out.body.addWidget(self.output_combo); out.body.addWidget(self.output_info); out.body.addWidget(self.output_probe)
+        row.addWidget(inp,1); row.addWidget(out,1); layout.addLayout(row)
+        actions=QHBoxLayout(); refresh=QPushButton("Обновить список устройств"); refresh.setIcon(self._icon(QStyle.StandardPixmap.SP_BrowserReload)); refresh.clicked.connect(lambda:self.refresh_devices(True)); actions.addWidget(refresh); actions.addStretch(1); layout.addLayout(actions)
+        result=SectionCard("Поддерживаемые форматы","Результат фактического запроса к драйверу выбранного endpoint")
+        self.format_result=QLabel("Проверка ещё не запускалась."); self.format_result.setObjectName("muted"); self.format_result.setWordWrap(True); result.body.addWidget(self.format_result); layout.addWidget(result); layout.addStretch(1); return page
+
+    def _project_page(self):
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(18); layout.addLayout(self._header("Проект и данные","Контрольные точки .awaveproj · восстановление после перезапуска"))
+        card=SectionCard("Активный проект","Проверка архива и всех вложенных измерительных сессий",raised=True)
+        self.path_label=QLabel("Проект не открыт"); self.path_label.setObjectName("cardTitle"); self.path_label.setWordWrap(True)
+        self.name_label=QLabel("—"); self.name_label.setObjectName("muted")
+        self.workflow_label=QLabel("Состояние GuidedWorkflow не загружено"); self.workflow_label.setObjectName("muted")
+        self.sessions_label=QLabel("Сохранённых сессий: 0"); self.sessions_label.setObjectName("muted")
+        self.autosave_label=QLabel("Автосохранение не активно"); self.autosave_label.setObjectName("muted")
+        for widget in (self.path_label,self.name_label,self.workflow_label,self.sessions_label,self.autosave_label): card.body.addWidget(widget)
+        buttons=QHBoxLayout(); open_btn=QPushButton("Открыть .awaveproj"); open_btn.setObjectName("primary"); open_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); open_btn.clicked.connect(self.open_project)
+        self.save_btn=QPushButton("Сохранить контрольную точку"); self.save_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.save_btn.clicked.connect(self.save_project); self.save_btn.setEnabled(False)
+        buttons.addWidget(open_btn); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
+        disclaimer=QLabel("Исходная PCM/IR-запись и GUI измерительного цикла пока не подключены. Приложение не имитирует измерения и не выдаёт настройки DSP без подтверждённых данных."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
+
+    def select_page(self,index):
+        self.stack.setCurrentIndex(index)
+        for i,b in enumerate(self.nav): b.setChecked(i==index)
+
+    def _emitter_selected(self,index):
+        name,channels=EMITTERS[index]; self.emitter_label.setText(f"{channels.upper()} · {name.upper()}")
+
+    def refresh_devices(self,show_errors=True):
+        if self.backend is None:
+            try: self.backend=PortAudioWindowsBackend()
+            except Exception as exc: self._device_error(str(exc),show_errors); return
+        try: devices=self.backend.list_devices()
+        except Exception as exc: self._device_error(f"{type(exc).__name__}: {exc}",show_errors); return
+        self.devices=devices
+        for combo,direction in ((self.input_combo,"input"),(self.output_combo,"output")):
+            combo.blockSignals(True); combo.clear()
+            for d in devices:
+                channels=d.max_input_channels if direction=="input" else d.max_output_channels
+                if channels:
+                    default=d.is_default_input if direction=="input" else d.is_default_output
+                    combo.addItem(("По умолчанию · " if default else "")+f"{d.name} · {d.host_api} · {d.default_sample_rate:.0f} Hz",d.transient_id)
+            combo.blockSignals(False); self._show_device(direction)
+        self.statusBar().showMessage(f"Найдено устройств: {len(devices)} · входов: {self.input_combo.count()} · выходов: {self.output_combo.count()}")
+        if not devices: self._device_error("Windows не вернула аудиоустройства.",False)
+
+    def _device_error(self,message,show):
+        self.input_combo.clear(); self.output_combo.clear(); self.input_info.setText(message); self.output_info.setText(message)
+        self.input_status.setText("Микрофон: недоступен"); self.output_status.setText("Выход: недоступен")
+        self.statusBar().showMessage("Аудиоустройства недоступны")
+        if show: QMessageBox.warning(self,"Аудиоустройства",message)
+
+    def _selected_device(self,direction):
+        combo=self.input_combo if direction=="input" else self.output_combo; identity=combo.currentData()
+        return next((d for d in self.devices if d.transient_id==identity),None)
+
+    def _show_device(self,direction):
+        d=self._selected_device(direction)
+        if d is None: return
+        count=d.max_input_channels if direction=="input" else d.max_output_channels
+        info=f"{d.host_api} · {count} канал(ов) · default {d.default_sample_rate:.0f} Hz\nИндекс обновляется при повторном поиске устройств."
+        (self.input_info if direction=="input" else self.output_info).setText(info)
+        (self.input_status if direction=="input" else self.output_status).setText(("Микрофон: " if direction=="input" else "Выход: ")+d.name)
+
+    def _probe(self,direction):
+        device=self._selected_device(direction)
+        if device is None: QMessageBox.information(self,"Проверка форматов","Сначала выберите доступное устройство."); return
+        task=_FormatProbe(self.backend,device,direction); task.signals.done.connect(self._probe_done); task.signals.failed.connect(self._probe_failed); self.tasks.append(task)
+        (self.input_probe if direction=="input" else self.output_probe).setEnabled(False); self.format_result.setText("Запрашиваем поддерживаемые форматы у драйвера…"); self.pool.start(task)
+
+    def _probe_done(self,result):
+        direction,formats=result; source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]
+        (self.input_probe if direction=="input" else self.output_probe).setEnabled(True)
+        if not formats: self.format_result.setText("Драйвер не подтвердил ни одного проверенного формата. Обновите список и проверьте настройки Windows.")
+        else:
+            lines=[f"{f.sample_rate:,} Hz · {f.channels} ch · {f.dtype} · {'WASAPI Exclusive' if f.exclusive else 'Shared'}" for f in formats]
+            self.format_result.setText(f"Подтверждено форматов: {len(formats)}\n"+"\n".join(lines[:30]))
+
+    def _probe_failed(self,message):
+        source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]; self.input_probe.setEnabled(True); self.output_probe.setEnabled(True); self.format_result.setText("Проверка не завершена: "+message)
+
+    def open_project(self):
+        path,_=QFileDialog.getOpenFileName(self,"Открыть проект Awave PhaseAlign","","Проекты Awave PhaseAlign (*.awaveproj)")
+        if not path: return
+        try: candidate=A10DProjectAutosave.open(Path(path))
+        except Exception as exc: QMessageBox.critical(self,"Не удалось открыть проект",f"Архив не загружен. Текущее состояние не изменено.\n\n{type(exc).__name__}: {exc}"); return
+        previous=self.project
+        if previous is not None:
+            try: previous.close()
+            except ProjectAutosaveError as exc:
+                candidate.close(); QMessageBox.critical(self,"Сохранение текущего проекта",f"Переключение отменено: текущий проект не удалось сохранить.\n\n{exc}"); return
+        self.project=candidate; self._update_project(); self.statusBar().showMessage(f"Проект открыт · {Path(path).name} · автосохранение активно")
+
+    def save_project(self):
+        if self.project is None: return
+        try: self.project.flush()
+        except ProjectAutosaveError as exc: QMessageBox.critical(self,"Ошибка сохранения",str(exc)); self._update_project(); return
+        self._update_project(); self.statusBar().showMessage("Контрольная точка сохранена")
+
+    def _update_project(self):
+        if self.project is None:
+            self.path_label.setText("Проект не открыт"); self.name_label.setText("—"); self.workflow_label.setText("Состояние GuidedWorkflow не загружено")
+            self.sessions_label.setText("Сохранённых сессий: 0"); self.autosave_label.setText("Автосохранение не активно"); self.save_btn.setEnabled(False)
+            cards=(MetricCard("Проект","Не открыт","Откройте .awaveproj"),MetricCard("Измерения","0 / 7","Физических излучателей"),MetricCard("Этап","Ожидание","Нет загруженного проекта"))
+        else:
+            p=self.project.project; summary=project_summary(p); status=self.project.status
+            self.path_label.setText(str(status.path)); self.name_label.setText(summary["name"])
+            self.workflow_label.setText(f"Этап: {summary['current_stage']} · подтверждено {summary['confirmed_count']} из {summary['stage_count']}")
+            self.sessions_label.setText(f"Сохранённых сессий: {summary['sessions']}")
+            self.autosave_label.setText(("Требуется повторная запись: "+str(status.last_error)) if status.dirty else f"Автосохранение активно · контрольных точек: {status.save_count}")
+            self.autosave_label.setObjectName("warn" if status.dirty else "good"); self.save_btn.setEnabled(True)
+            cards=(MetricCard("Проект",str(summary["name"]),Path(status.path).name),MetricCard("Измерения",f"{summary['sessions']} / 7","Сохранённых сессий"),MetricCard("Этап",str(summary["current_stage"]),f"{summary['confirmed_count']} / {summary['stage_count']} подтверждено"))
+        while self.metrics.count():
+            item=self.metrics.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+        for card in cards: self.metrics.addWidget(card,1)
+
+    def closeEvent(self,event):
+        if self.project is not None:
+            try: self.project.close()
+            except ProjectAutosaveError as exc:
+                choice=QMessageBox.warning(self,"Не удалось сохранить проект",f"Последняя контрольная точка не записана:\n{exc}\n\nЗакрыть приложение без подтверждённого сохранения?",QMessageBox.StandardButton.Close|QMessageBox.StandardButton.Cancel,QMessageBox.StandardButton.Cancel)
+                if choice!=QMessageBox.StandardButton.Close: event.ignore(); return
+        event.accept()
+
+
+def run():
+    app=QApplication.instance() or QApplication([]); app.setApplicationName("Awave PhaseAlign"); app.setOrganizationName("Awave")
+    app.setStyle("Fusion"); window=MainWindow(); window.show(); return app.exec()
