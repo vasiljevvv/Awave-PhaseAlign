@@ -9,7 +9,8 @@ from awave_phasealign.a10d_guided_plan import (
     build_rigid_front_subwoofer_adjustment_stage,
     build_rear_pair_adjustment_stage,
     build_front_alignment_followup_stages,
-    build_group_routing_stage,\n    build_final_rear_fill_routing_stage,
+    build_group_routing_stage,
+    build_final_rear_fill_routing_stage,
     build_individual_routing_stage,
     build_post_physical_delay_measurement_stage,
 )
