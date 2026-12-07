@@ -50,6 +50,11 @@ class A10DProject:
         speaker_ids = [item.speaker_id for item in self.sessions]
         if len(speaker_ids) != len(set(speaker_ids)):
             raise ValueError("project session speaker IDs must be unique")
+        if any(
+            item._guided_workflow is not None and item._guided_workflow is not self.workflow
+            for item in self.sessions
+        ):
+            raise ValueError("guided measurement sessions must reference the project's exact workflow object")
 
 
 def _stage_to_dict(stage: WorkflowStage) -> dict:
@@ -130,6 +135,11 @@ def save_a10d_project(
     speaker_ids = [item.speaker_id for item in session_list]
     if len(speaker_ids) != len(set(speaker_ids)):
         raise ValueError("project session speaker IDs must be unique")
+    if any(
+        item._guided_workflow is not None and item._guided_workflow is not workflow
+        for item in session_list
+    ):
+        raise ValueError("guided measurement sessions must reference the project's exact workflow object")
 
     destination = Path(path)
     if not destination.name:
@@ -253,6 +263,7 @@ def load_a10d_project(
                         guided_workflow=workflow if guided_required else None,
                         expected_context_fingerprint=expected_context_fingerprint,
                         expected_dsp_state_fingerprint=expected_dsp_state_fingerprint,
+                        allow_historical_guided_workflow=guided_required,
                     )
                     if session.speaker_id != speaker_id:
                         raise ProjectArchiveError("nested measurement session identity mismatch")

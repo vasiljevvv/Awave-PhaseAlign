@@ -87,9 +87,15 @@ def test_a10d_project_rejects_corrupted_nested_session(tmp_path):
     changed = tmp_path / "damaged.awaveproj"
     with zipfile.ZipFile(path, "r") as source:
         files = {name: source.read(name) for name in source.namelist()}
-    nested = bytearray(files["sessions/session-000.awavesq"])
-    nested[-1] ^= 0x01
-    files["sessions/session-000.awavesq"] = bytes(nested)
+    nested_path = tmp_path / "nested.awavesq"
+    with zipfile.ZipFile(files["sessions/session-000.awavesq"], "r") as nested_source:
+        manifest = nested_source.read("manifest.json")
+        arrays = bytearray(nested_source.read("arrays.npz"))
+    arrays[-1] ^= 0x01
+    with zipfile.ZipFile(nested_path, "w", compression=zipfile.ZIP_DEFLATED) as nested_target:
+        nested_target.writestr("manifest.json", manifest)
+        nested_target.writestr("arrays.npz", arrays)
+    files["sessions/session-000.awavesq"] = nested_path.read_bytes()
     with zipfile.ZipFile(changed, "w", compression=zipfile.ZIP_DEFLATED) as target:
         for name, data in files.items():
             target.writestr(name, data)
@@ -138,3 +144,62 @@ def test_a10d_project_restores_mixed_guided_and_standalone_sessions(tmp_path):
     assert len(restored.sessions) == 2
     restored.sessions[0].validate_guided_routing()
     assert restored.sessions[1]._guided_workflow is None
+
+
+
+def test_project_restores_historical_sessions_after_later_routing_stage_changes_route(tmp_path):
+    first = WorkflowStage(
+        "left_route", "Маршрут левого входа",
+        (WorkflowAction(
+            "left_action", "routing.output", "routing",
+            "Настроить левый маршрут", "left",
+        ),),
+    )
+    second = WorkflowStage(
+        "right_route", "Маршрут правого входа",
+        (WorkflowAction(
+            "right_action", "routing.output", "routing",
+            "Настроить правый маршрут", "right",
+        ),),
+    )
+    workflow = GuidedWorkflow((first, second))
+    workflow.confirm_current_stage(("left_action",))
+    left_session = MeasurementSession(
+        "left_cdt", context_fingerprint="left-context",
+        guided_workflow=workflow, routing_stage_id="left_route",
+    )
+    left_session.routing_prepared()
+    left_session.confirm_routing()
+
+    workflow.advance()
+    workflow.confirm_current_stage(("right_action",))
+    right_session = MeasurementSession(
+        "right_cdt", context_fingerprint="right-context",
+        guided_workflow=workflow, routing_stage_id="right_route",
+    )
+    right_session.routing_prepared()
+    right_session.confirm_routing()
+
+    path = tmp_path / "historical.awaveproj"
+    save_a10d_project(
+        path, workflow=workflow, sessions=(left_session, right_session),
+        name="Historical routes",
+    )
+    restored = load_a10d_project(path)
+
+    assert len(restored.sessions) == 2
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        restored.sessions[0].validate_guided_routing()
+    restored.sessions[1].validate_guided_routing()
+
+
+
+def test_project_rejects_sessions_bound_to_a_different_workflow_object(tmp_path):
+    project_workflow = _workflow()
+    foreign_workflow = _workflow()
+    session = _session(foreign_workflow)
+    path = tmp_path / "mismatched.awaveproj"
+    with pytest.raises(ValueError, match="exact workflow object"):
+        save_a10d_project(
+            path, workflow=project_workflow, sessions=(session,), name="Mismatch",
+        )

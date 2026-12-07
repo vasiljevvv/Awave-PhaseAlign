@@ -240,13 +240,19 @@ def load_measurement_session(
     guided_workflow=None,
     expected_context_fingerprint: str | None = None,
     expected_dsp_state_fingerprint: str | None = None,
+    allow_historical_guided_workflow: bool = False,
 ) -> MeasurementSession:
     """Restore a session, optionally binding it to current workflow/DSP state.
 
     If the saved session depended on GuidedWorkflow routing confirmation, the
     caller must supply the restored workflow object; silently dropping that
-    safety gate is not permitted.
+    safety gate is not permitted. Project restoration may explicitly set
+    allow_historical_guided_workflow=True to load a completed historical
+    measurement whose route was legitimately changed by a later workflow
+    stage. Any attempt to continue capture still runs the normal route gate.
     """
+    if not isinstance(allow_historical_guided_workflow, bool):
+        raise TypeError("allow_historical_guided_workflow must be boolean")
     source = Path(path)
     try:
         if source.stat().st_size > _MAX_ARCHIVE_BYTES:
@@ -442,7 +448,7 @@ def load_measurement_session(
                     or session._linearity_validation.reference_path_fingerprint
                     != summation_context.reference_path_fingerprint):
                 raise ValueError("saved linearity evidence does not match the session acquisition context")
-        if guided_workflow is not None:
+        if guided_workflow is not None and not allow_historical_guided_workflow:
             session.validate_guided_routing()
     except (KeyError, TypeError, ValueError, RuntimeError) as exc:
         if isinstance(exc, SessionArchiveError):
