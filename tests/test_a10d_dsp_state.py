@@ -91,3 +91,55 @@ def test_confirmed_dsp_state_fingerprint_is_stable_and_tracks_every_physical_con
     assert changed.fingerprint() != state.fingerprint()
     with pytest.raises(RuntimeError, match="not explicitly user-confirmed"):
         _complete_state(user_confirmed=False).fingerprint()
+
+
+
+def test_project_setup_records_and_restores_explicit_initial_dsp_baseline():
+    from awave_phasealign.ui.project_setup import (
+        build_initial_workflow, confirmed_dsp_state_from_workflow,
+    )
+
+    crossovers = tuple(("OFF", "OFF") for _ in range(7))
+    baseline = tuple(
+        (str(index + 0.25), 180 if index % 2 else 0, index * 6)
+        for index in range(7)
+    )
+    workflow = build_initial_workflow(
+        crossovers, dsp_baseline_entries=baseline,
+    )
+
+    assert workflow.stages[0].stage_id == "confirm-initial-dsp-baseline"
+    assert len(workflow.stages[0].actions) == 24
+    assert workflow.stages[0].actions[-1].key == "dsp.output_8.phase_rotation_deg"
+    with pytest.raises(RuntimeError, match="has not been user-confirmed"):
+        confirmed_dsp_state_from_workflow(workflow)
+
+    workflow.confirm_current_stage(tuple(
+        action.action_id for action in workflow.pending_actions
+    ))
+    state = confirmed_dsp_state_from_workflow(workflow)
+    assert state.require_confirmed_complete().user_confirmed
+    assert state.as_emitter_dict()[0].delay_ms == 0.25
+    assert state.as_emitter_dict()[6].phase_rotation_deg == 36
+    values = state.to_snapshot_values()
+    assert values["dsp.output_7.delay_ms"] == values["dsp.output_8.delay_ms"]
+    assert values["dsp.output_7.polarity_deg"] == values["dsp.output_8.polarity_deg"]
+    assert values["dsp.output_7.phase_rotation_deg"] == values["dsp.output_8.phase_rotation_deg"]
+
+
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        ("", 0, 0),
+        ("15.01", 0, 0),
+        ("2.0", 90, 0),
+        ("2.0", 0, 7),
+    ],
+)
+def test_project_setup_rejects_missing_or_unsupported_initial_dsp_values(bad_row):
+    from awave_phasealign.ui.project_setup import build_initial_dsp_baseline_stage
+
+    rows = tuple(("1.0", 0, 0) for _ in range(7))
+    rows = rows[:3] + (bad_row,) + rows[4:]
+    with pytest.raises((TypeError, ValueError)):
+        build_initial_dsp_baseline_stage(rows)

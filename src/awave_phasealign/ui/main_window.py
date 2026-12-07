@@ -946,7 +946,7 @@ class MainWindow(QMainWindow):
             return
         dialog=QDialog(self)
         dialog.setWindowTitle("Новый проект Awave PhaseAlign")
-        dialog.setMinimumWidth(900)
+        dialog.setMinimumWidth(1120)
         layout=QVBoxLayout(dialog)
         intro=QLabel("Укажите фактические акустические HPF/LPF каждого излучателя. Для отсутствующего фильтра введите OFF. Проект не будет создан с неподтверждёнными значениями.")
         intro.setWordWrap(True)
@@ -979,6 +979,37 @@ class MainWindow(QMainWindow):
         note.setWordWrap(True)
         note.setObjectName("muted")
         layout.addWidget(note)
+
+        dsp_card=SectionCard("Исходное состояние DSP A10D","Введите значения непосредственно с DSP. Пустые поля не заменяются нулями или заводскими настройками.")
+        dsp_grid=QGridLayout()
+        dsp_grid.addWidget(QLabel("Физический излучатель"),0,0)
+        dsp_grid.addWidget(QLabel("Delay · ms"),0,1)
+        dsp_grid.addWidget(QLabel("Polarity"),0,2)
+        dsp_grid.addWidget(QLabel("Phase Rotation"),0,3)
+        dsp_entries=[]
+        for row,label in enumerate(A10D_EMITTER_LABELS,1):
+            dsp_grid.addWidget(QLabel(label),row,0)
+            delay=QLineEdit()
+            delay.setPlaceholderText("0–15 ms · фактическое значение")
+            polarity=QComboBox()
+            polarity.addItem("Выберите…",None)
+            polarity.addItem("0°",0)
+            polarity.addItem("180°",180)
+            phase=QComboBox()
+            phase.addItem("Выберите…",None)
+            for angle in range(0,361,6):
+                phase.addItem(f"{angle}°",angle)
+            dsp_grid.addWidget(delay,row,1)
+            dsp_grid.addWidget(polarity,row,2)
+            dsp_grid.addWidget(phase,row,3)
+            dsp_entries.append((delay,polarity,phase))
+        dsp_card.body.addLayout(dsp_grid)
+        dsp_note=QLabel("CH7 и CH8 представлены одним физическим сабвуфером: программа запишет одинаковые Delay, Polarity и Phase Rotation для обоих выходов. Перед подтверждением сверьте значения на DSP. Программа не считывает их автоматически.")
+        dsp_note.setWordWrap(True)
+        dsp_note.setObjectName("muted")
+        dsp_card.body.addWidget(dsp_note)
+        layout.addWidget(dsp_card)
+
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Создать проект")
         buttons.accepted.connect(dialog.accept)
@@ -992,7 +1023,8 @@ class MainWindow(QMainWindow):
             return
         try:
             values=tuple((hpf.text(),lpf.text()) for hpf,lpf in entries)
-            workflow=build_initial_workflow(values)
+            dsp_values=tuple((delay.text(),polarity.currentData(),phase.currentData()) for delay,polarity,phase in dsp_entries)
+            workflow=build_initial_workflow(values,dsp_baseline_entries=dsp_values)
         except Exception as exc:
             QMessageBox.warning(self,"Проверьте акустические кроссоверы",str(exc))
             return
