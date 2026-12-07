@@ -162,6 +162,11 @@ class GuidedWorkflow:
             )
 
     @property
+    def stages(self) -> tuple[WorkflowStage, ...]:
+        """Immutable definitions for restoring controllers around saved stages."""
+        return self._stages
+
+    @property
     def current_stage(self) -> WorkflowStage:
         return self._stages[self._stage_index]
 
