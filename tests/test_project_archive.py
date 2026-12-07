@@ -1,3 +1,4 @@
+import io
 import json
 import zipfile
 
@@ -88,12 +89,17 @@ def test_a10d_project_rejects_corrupted_nested_session(tmp_path):
     with zipfile.ZipFile(path, "r") as source:
         files = {name: source.read(name) for name in source.namelist()}
     nested_path = tmp_path / "nested.awavesq"
-    with zipfile.ZipFile(files["sessions/session-000.awavesq"], "r") as nested_source:
-        manifest = nested_source.read("manifest.json")
-        arrays = bytearray(nested_source.read("arrays.npz"))
-    arrays[-1] ^= 0x01
+    with zipfile.ZipFile(
+        io.BytesIO(files["sessions/session-000.awavesq"]), "r",
+    ) as nested_source:
+        manifest = json.loads(nested_source.read("manifest.json"))
+        arrays = nested_source.read("arrays.npz")
+    manifest["arrays_sha256"] = "0" * 64
     with zipfile.ZipFile(nested_path, "w", compression=zipfile.ZIP_DEFLATED) as nested_target:
-        nested_target.writestr("manifest.json", manifest)
+        nested_target.writestr(
+            "manifest.json",
+            json.dumps(manifest, ensure_ascii=False, sort_keys=True),
+        )
         nested_target.writestr("arrays.npz", arrays)
     files["sessions/session-000.awavesq"] = nested_path.read_bytes()
     with zipfile.ZipFile(changed, "w", compression=zipfile.ZIP_DEFLATED) as target:
