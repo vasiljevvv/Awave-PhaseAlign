@@ -149,7 +149,7 @@ def test_confirmed_dsp_state_uses_latest_snapshot_after_initial_baseline():
     )
     # Complete the existing workflow in order, then append the deferred stage.
     while not workflow.is_complete:
-        if workflow.pending_actions:
+        if not workflow.current_stage_confirmed:
             workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
         workflow.advance()
     workflow.append_stages((update,))
