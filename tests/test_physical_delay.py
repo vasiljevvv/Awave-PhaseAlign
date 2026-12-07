@@ -243,7 +243,7 @@ def test_delay_targets_reject_sessions_without_passed_repeatability_gate():
     sessions = tuple(SimpleNamespace(
         channel_group=group,
         system_context_fingerprint="same-system-v1",
-        summation_context=SimpleNamespace(dsp_state_fingerprint="confirmed-dsp-state-v1"),
+        summation_context=_delay_context(),
         arrival_times_ms=(1.0, 1.0, 1.0),
         responses=(object(), object(), object()),
         repeatability_result=SimpleNamespace(accepted=(index != 2)),

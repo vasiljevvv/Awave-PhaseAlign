@@ -126,3 +126,13 @@ def test_context_requires_current_confirmed_individual_route():
     data[0].confirm_current_stage(tuple(a.action_id for a in data[0].pending_actions))
     with pytest.raises((MeasurementContextError, RuntimeError), match="route|routing"):
         _build(data)
+
+
+def test_context_accepts_and_preserves_measured_microphone_position():
+    context = _build(
+        _setup(),
+        microphone_position_offset_mm=(4.0, -2.0, 1.0),
+        microphone_position_orientation_deg=(0.0, 1.0, -1.0),
+    )
+    assert context.microphone_position_offset_mm == (4.0, -2.0, 1.0)
+    assert context.microphone_position_orientation_deg == (0.0, 1.0, -1.0)

@@ -146,10 +146,18 @@ def _decode(value: Any, archive_arrays, used_arrays: set[str]) -> Any:
         legacy_quality_fields = {
             "quality_gate_status", "quality_gate_blockers", "quality_gate_warnings",
         }
+        legacy_position_fields = {
+            "microphone_position_offset_mm", "microphone_position_orientation_deg",
+        }
         if cls is CaptureQualitySnapshot:
             missing = expected - set(raw_fields)
             if (set(raw_fields) - expected
                     or missing not in (set(), legacy_quality_fields)):
+                raise SessionArchiveError(f"invalid fields for {cls.__name__}")
+        elif cls is SummationMeasurementContext:
+            missing = expected - set(raw_fields)
+            if (set(raw_fields) - expected
+                    or missing not in (set(), legacy_position_fields)):
                 raise SessionArchiveError(f"invalid fields for {cls.__name__}")
         elif set(raw_fields) != expected:
             raise SessionArchiveError(f"invalid fields for {cls.__name__}")
@@ -161,6 +169,9 @@ def _decode(value: Any, archive_arrays, used_arrays: set[str]) -> Any:
             decoded["quality_gate_status"] = "accepted" if decoded["accepted"] else "rejected"
             decoded["quality_gate_blockers"] = ()
             decoded["quality_gate_warnings"] = ()
+        if cls is SummationMeasurementContext and legacy_position_fields.issubset(expected - set(raw_fields)):
+            decoded["microphone_position_offset_mm"] = None
+            decoded["microphone_position_orientation_deg"] = None
         try:
             return cls(**decoded)
         except (TypeError, ValueError) as exc:

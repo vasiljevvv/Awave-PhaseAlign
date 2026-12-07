@@ -283,3 +283,31 @@ def test_summation_context_canonicalizes_integer_and_float_playback_levels():
     float_level = _contexts(playback_level_dbfs=-36.0)
     assert integer_level.playback_level_dbfs == -36.0
     assert integer_level.fingerprint() == float_level.fingerprint()
+
+
+def test_measured_microphone_repositioning_within_tolerance_is_compatible():
+    from awave_phasealign.summation_context import require_compatible_summation_contexts
+    reference = _contexts(microphone_position_offset_mm=(0.0, 0.0, 0.0), microphone_position_orientation_deg=(0.0, 0.0, 0.0))
+    resumed = _contexts(microphone_position_offset_mm=(6.0, 4.0, 0.0), microphone_position_orientation_deg=(1.0, -2.0, 0.5))
+    assert require_compatible_summation_contexts(reference, resumed) == reference.fingerprint()
+
+
+def test_measured_microphone_repositioning_outside_tolerance_is_rejected():
+    from awave_phasealign.summation_context import require_compatible_summation_contexts
+    reference = _contexts(microphone_position_offset_mm=(0.0, 0.0, 0.0), microphone_position_orientation_deg=(0.0, 0.0, 0.0))
+    resumed = _contexts(microphone_position_offset_mm=(11.0, 0.0, 0.0), microphone_position_orientation_deg=(0.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="shifted 11.0 mm"):
+        require_compatible_summation_contexts(reference, resumed)
+
+
+def test_microphone_orientation_tolerance_is_enforced():
+    from awave_phasealign.summation_context import require_compatible_summation_contexts
+    reference = _contexts(microphone_position_offset_mm=(0.0, 0.0, 0.0), microphone_position_orientation_deg=(0.0, 0.0, 0.0))
+    resumed = _contexts(microphone_position_offset_mm=(0.0, 0.0, 0.0), microphone_position_orientation_deg=(0.0, 4.0, 0.0))
+    with pytest.raises(ValueError, match="orientation changed 4.0"):
+        require_compatible_summation_contexts(reference, resumed)
+
+
+def test_microphone_position_offset_and_orientation_must_be_paired():
+    with pytest.raises(ValueError, match="must be supplied together"):
+        _contexts(microphone_position_offset_mm=(0.0, 0.0, 0.0))

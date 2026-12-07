@@ -9,6 +9,7 @@ group captures and is validated by the measurement protocol itself.
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
+from typing import ClassVar
 import hashlib
 import json
 import math
@@ -35,8 +36,21 @@ class SummationMeasurementContext:
     playback_level_dbfs: float
     signal_chain_fingerprint: str
     frequency_grid_fingerprint: str
+    microphone_position_offset_mm: tuple[float, float, float] | None = None
+    microphone_position_orientation_deg: tuple[float, float, float] | None = None
+    POSITION_TOLERANCE_MM: ClassVar[float] = 10.0
+    ORIENTATION_TOLERANCE_DEG: ClassVar[float] = 3.0
 
     def __post_init__(self) -> None:
+        for name in ("microphone_position_offset_mm", "microphone_position_orientation_deg"):
+            value = getattr(self, name)
+            if value is not None:
+                if (not isinstance(value, tuple) or len(value) != 3
+                        or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in value)):
+                    raise ValueError(f"{name} must be a finite three-value tuple or None")
+                object.__setattr__(self, name, tuple(float(v) for v in value))
+        if (self.microphone_position_offset_mm is None) != (self.microphone_position_orientation_deg is None):
+            raise ValueError("microphone position offset and orientation must be supplied together")
         for field in fields(self):
             value = getattr(self, field.name)
             if field.name == "playback_level_dbfs":
@@ -77,6 +91,8 @@ def require_compatible_summation_contexts(
     if not isinstance(group_context, SummationMeasurementContext):
         raise TypeError("group_context must be a SummationMeasurementContext")
     for field in fields(SummationMeasurementContext):
+        if field.name in {"microphone_position_offset_mm", "microphone_position_orientation_deg"}:
+            continue
         individual_value = getattr(individual_context, field.name)
         group_value = getattr(group_context, field.name)
         if individual_value != group_value:
@@ -84,6 +100,27 @@ def require_compatible_summation_contexts(
                 f"incompatible summation captures: {field.name} differs; "
                 "repeat the individual and group captures under one unchanged context"
             )
+    left_offset = individual_context.microphone_position_offset_mm
+    right_offset = group_context.microphone_position_offset_mm
+    if left_offset is None or right_offset is None:
+        if left_offset != right_offset:
+            raise ValueError("incompatible summation captures: microphone position coordinates are missing on one capture")
+        return individual_context.fingerprint()
+    distance_mm = math.sqrt(sum((a - b) ** 2 for a, b in zip(left_offset, right_offset)))
+    if distance_mm > SummationMeasurementContext.POSITION_TOLERANCE_MM:
+        raise ValueError(
+            f"incompatible summation captures: microphone position shifted {distance_mm:.1f} mm "
+            f"(limit {SummationMeasurementContext.POSITION_TOLERANCE_MM:.0f} mm); repeat the affected measurements"
+        )
+    left_angles = individual_context.microphone_position_orientation_deg
+    right_angles = group_context.microphone_position_orientation_deg
+    angle_differences = tuple(abs((a - b + 180.0) % 360.0 - 180.0) for a, b in zip(left_angles, right_angles))
+    max_angle = max(angle_differences)
+    if max_angle > SummationMeasurementContext.ORIENTATION_TOLERANCE_DEG:
+        raise ValueError(
+            f"incompatible summation captures: microphone orientation changed {max_angle:.1f}° "
+            f"(limit {SummationMeasurementContext.ORIENTATION_TOLERANCE_DEG:.0f}°)"
+        )
     return individual_context.fingerprint()
 
 

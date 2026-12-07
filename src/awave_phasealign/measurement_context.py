@@ -85,6 +85,8 @@ def build_a10d_summation_context(
     input_channel: int,
     microphone_calibration: MicrophoneCalibration,
     protocol_config: ProtocolConfig | None = None,
+    microphone_position_offset_mm: tuple[float, float, float] | None = None,
+    microphone_position_orientation_deg: tuple[float, float, float] | None = None,
 ) -> SummationMeasurementContext:
     """Create one reusable context after the selected emitter route is confirmed.
 
@@ -223,4 +225,6 @@ def build_a10d_summation_context(
         playback_level_dbfs=20.0 * math.log10(config.marker_level),
         signal_chain_fingerprint=signal_chain_fingerprint,
         frequency_grid_fingerprint=frequency_fingerprint,
+        microphone_position_offset_mm=microphone_position_offset_mm,
+        microphone_position_orientation_deg=microphone_position_orientation_deg,
     )
