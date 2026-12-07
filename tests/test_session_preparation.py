@@ -1,6 +1,8 @@
 import pytest
 
 from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
+from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
+from awave_phasealign.workflow import MeasurementState
 from awave_phasealign.a10d_guided_plan import build_a10d_measurement_workflow_stages
 from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig, AcousticFilter
 from awave_phasealign.audio_backend import AudioDevice, AudioFormat
@@ -22,10 +24,11 @@ def _fixtures(tmp_path=None):
         for index in range(7)
     )
     workflow = GuidedWorkflow(build_a10d_measurement_workflow_stages(crossovers))
-    # Confirm the complete initial crossover metadata and all seven individual routes.
-    for index in range(8):
-        workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
-        workflow.advance()
+    # Confirm the acoustic baseline, then CH1's route. A later route stage
+    # intentionally changes the live DSP snapshot and invalidates this route.
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    workflow.advance()
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
     dsp = A10DDSPState(tuple(
         (index, A10DEmitterDSPState(0.0, 0, 0)) for index in range(7)
     ), user_confirmed=True)
@@ -64,13 +67,35 @@ def _evidence(data):
 def test_session_preparation_requires_confirmed_emitter_route_and_preserves_a10d_mapping():
     data = _fixtures()
     workflow = data[0]
-    # Route 0 was confirmed as part of the fixture's sequential workflow.
+    # Route 0 is the current, explicitly confirmed route in this fixture.
     session = prepare_a10d_emitter_session(workflow, 0, **_evidence(data))
     assert session.speaker_id == "a10d_emitter_0"
     assert session.channel_group == (1,)
     assert session.sweep_channel == "left"
-    assert session.routing_stage_id if hasattr(session, "routing_stage_id") else session._routing_stage_id == "route-individual-emitter-0"
+    assert session._routing_stage_id == "route-individual-emitter-0"
+    assert session.state is MeasurementState.LEVEL_CALIBRATION
+    assert session._workflow.routing_confirmed is True
     session.validate_guided_routing()
+
+    probe = LevelProbeReport(
+        playback_level_dbfs=-36.0,
+        captured_peak_dbfs=-18.0,
+        signal_rms_dbfs=-21.0,
+        noise_rms_dbfs=-55.0,
+        snr_db=34.0,
+        clipping_fraction=0.0,
+        stable=True,
+    )
+    calibration = LevelCalibrationResult(
+        accepted=True,
+        selected_level_dbfs=-36.0,
+        reports=(probe,),
+        reasons=(),
+        context_fingerprint=session.context_fingerprint,
+    )
+    session.level_calibration_finished(calibration)
+    assert session.state is MeasurementState.PLAYBACK_CAPTURE
+    assert session.selected_level_dbfs == -36.0
 
 
 def test_session_preparation_rejects_missing_route_confirmation():

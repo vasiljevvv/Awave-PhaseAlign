@@ -255,7 +255,7 @@ def prepare_a10d_emitter_session(
         "acoustic_crossover_fingerprint": acoustic_crossover.fingerprint(),
     }
     context_fingerprint = _digest(identity)
-    return MeasurementSession(
+    session = MeasurementSession(
         _EMITTER_IDS[emitter_index],
         context_fingerprint=context_fingerprint,
         required_repeats=required_repeats,
@@ -269,6 +269,12 @@ def prepare_a10d_emitter_session(
         routing_stage_id=routing_stage_id,
         session_logger=session_logger,
     )
+    # The guided DSP route is already explicitly confirmed. Mirror that
+    # evidence into the session's own state machine so level calibration can
+    # begin immediately; do not skip either state transition.
+    session.routing_prepared()
+    session.confirm_routing()
+    return session
 
 
 def prepare_and_add_a10d_emitter_session(
