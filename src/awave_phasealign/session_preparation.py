@@ -18,6 +18,7 @@ from .guided_workflow import GuidedWorkflow
 from .project_autosave import A10DProjectAutosave
 from .session import MeasurementSession
 from .summation_context import SummationMeasurementContext
+from .microphone_calibration import MicrophoneCalibration
 
 
 _EMITTER_SWEEP_CHANNELS = ("left", "right", "left", "left", "left", "left", "left")
@@ -164,15 +165,14 @@ def prepare_a10d_emitter_session(
     input_format: AudioFormat,
     output_format: AudioFormat,
     input_channel: int,
-    microphone_calibration_fingerprint: str,
+    microphone_calibration: MicrophoneCalibration,
     required_repeats: int = 3,
     session_logger=None,
 ) -> MeasurementSession:
     """Create one session only when its routing and acquisition evidence agree.
 
-    The calibration fingerprint must identify the actual microphone
-    calibration file/settings loaded by the calibration manager. This function
-    intentionally has no default for it.
+    The typed calibration must be parsed from the selected source file. Its
+    exact source hash, orientation and fingerprint are bound to this session.
     """
     if not isinstance(workflow, GuidedWorkflow):
         raise TypeError("workflow must be a GuidedWorkflow")
@@ -203,10 +203,9 @@ def prepare_a10d_emitter_session(
         raise SessionPreparationError("output format exceeds the selected endpoint channel capacity")
     if input_device.transient_id == output_device.transient_id:
         raise SessionPreparationError("input and output endpoints must be selected independently")
-    if (not isinstance(microphone_calibration_fingerprint, str)
-            or not microphone_calibration_fingerprint.strip()):
+    if not isinstance(microphone_calibration, MicrophoneCalibration):
         raise SessionPreparationError(
-            "a real, loaded microphone calibration fingerprint is required"
+            "load and validate a microphone calibration file before preparing the session"
         )
     if not isinstance(required_repeats, int) or isinstance(required_repeats, bool) or required_repeats < 2:
         raise ValueError("required_repeats must be an integer of at least 2")
@@ -246,7 +245,7 @@ def prepare_a10d_emitter_session(
         "routing_fingerprint": routing_fingerprint,
         "summation_context_fingerprint": summation_context.fingerprint(),
         "dsp_state_fingerprint": current_dsp_state.fingerprint(),
-        "microphone_calibration_fingerprint": microphone_calibration_fingerprint,
+        "microphone_calibration_fingerprint": microphone_calibration.fingerprint,
         "input_device": input_identity,
         "output_device": output_identity,
         "input_format": _format_payload(input_format),
@@ -267,6 +266,10 @@ def prepare_a10d_emitter_session(
         routing_fingerprint=routing_fingerprint,
         guided_workflow=workflow,
         routing_stage_id=routing_stage_id,
+        microphone_calibration_fingerprint=microphone_calibration.fingerprint,
+        microphone_calibration_orientation_deg=microphone_calibration.orientation_deg,
+        microphone_calibration_source_sha256=microphone_calibration.source_sha256,
+        microphone_calibration_source_name=microphone_calibration.source_name,
         session_logger=session_logger,
     )
     # The guided DSP route is already explicitly confirmed. Mirror that

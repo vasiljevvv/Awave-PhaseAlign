@@ -5,7 +5,7 @@ before analysis and commits only a fully analyzed capture to the session.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import queue
 import threading
@@ -21,6 +21,7 @@ from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamM
 from .workflow import MeasurementState
 from .session_logging import logged_operation
 from .quality_gate import evaluate_capture_quality
+from .microphone_calibration import MicrophoneCalibration
 
 
 class CapturePipelineError(RuntimeError):
@@ -62,6 +63,7 @@ def execute_protocol_capture(
     cancel_event: threading.Event | None = None,
     commit_to_session: bool = True,
     session_logger=None,
+    microphone_calibration: MicrophoneCalibration | None = None,
 ) -> CapturePipelineResult:
     """Capture one exact protocol playback and commit it to an active session.
 
@@ -81,6 +83,17 @@ def execute_protocol_capture(
         raise ValueError("capture context does not match the measurement session")
     if session.selected_level_dbfs is None:
         raise RuntimeError("a successful fixed-level calibration is required")
+    if session.microphone_calibration_fingerprint is not None:
+        if not isinstance(microphone_calibration, MicrophoneCalibration):
+            raise RuntimeError("the session requires its selected microphone calibration file")
+        if microphone_calibration.fingerprint != session.microphone_calibration_fingerprint:
+            raise ValueError("loaded microphone calibration does not match the session fingerprint")
+        provenance = session.microphone_calibration_provenance
+        if (microphone_calibration.orientation_deg != provenance["orientation_deg"]
+                or microphone_calibration.source_sha256 != provenance["source_sha256"]):
+            raise ValueError("microphone calibration provenance differs from the prepared session")
+    elif microphone_calibration is not None:
+        raise ValueError("microphone calibration was supplied but this session was not prepared with it")
     input_format.validate(max_channels=input_device.max_input_channels)
     output_format.validate(max_channels=output_device.max_output_channels, allow_integer=False)
     if protocol.sweep_channel not in {"left", "right", "both"}:
@@ -306,6 +319,10 @@ def execute_protocol_capture(
         analysis = analyze_capture(
             recording, protocol, capture_sample_rate=input_format.sample_rate,
         )
+        # Correct only the complex FRF. Raw PCM/deconvolution/IR remain intact
+        # for acoustic arrival timing and independent forensic review.
+        if microphone_calibration is not None and analysis.frf is not None:
+            analysis = replace(analysis, frf=microphone_calibration.correct_response(analysis.frf))
         if session_logger is not None:
             session_logger.event(
                 "capture_analysis_completed",

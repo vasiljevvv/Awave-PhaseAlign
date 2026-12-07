@@ -78,13 +78,26 @@ def _session():
 
 
 def test_session_archive_round_trip_preserves_frf_workflow_and_quality_metrics(tmp_path):
+    from awave_phasealign.microphone_calibration import parse_microphone_calibration
     original = _session()
+    calibration = parse_microphone_calibration(
+        "# orientation_deg=90\n20,0\n100,1\n1000,2",
+        source_name="em01_90.txt", orientation_deg=90,
+    )
+    original._microphone_calibration_identity = {
+        "fingerprint": calibration.fingerprint,
+        "orientation_deg": calibration.orientation_deg,
+        "source_sha256": calibration.source_sha256,
+        "source_name": calibration.source_name,
+    }
     archive = tmp_path / "front-left.awavesq"
     assert save_measurement_session(original, archive) == archive
 
     restored = load_measurement_session(archive)
     assert restored.speaker_id == original.speaker_id
     assert restored.context_fingerprint == original.context_fingerprint
+    assert restored.microphone_calibration_provenance == original.microphone_calibration_provenance
+    assert restored.microphone_calibration_fingerprint == original.microphone_calibration_fingerprint
     assert restored.state is MeasurementState.RECOMMENDATION
     assert restored.completed_repeats == 3
     assert restored.level_calibration == original.level_calibration

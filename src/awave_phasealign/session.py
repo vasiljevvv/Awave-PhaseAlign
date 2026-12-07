@@ -21,6 +21,7 @@ from .linearity import LinearityReport, compare_level_responses
 from .workflow import MeasurementState, MeasurementWorkflow
 from .guided_workflow import GuidedWorkflow
 from .physical_delay import arrival_latency_from_capture
+from .microphone_calibration import MicrophoneCalibration
 
 
 @dataclass(frozen=True)
@@ -184,6 +185,10 @@ class MeasurementSession:
         routing_fingerprint: str | None = None,
         guided_workflow: GuidedWorkflow | None = None,
         routing_stage_id: str | None = None,
+        microphone_calibration_fingerprint: str | None = None,
+        microphone_calibration_orientation_deg: int | None = None,
+        microphone_calibration_source_sha256: str | None = None,
+        microphone_calibration_source_name: str | None = None,
         session_logger=None,
     ) -> None:
         if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
@@ -230,6 +235,30 @@ class MeasurementSession:
         self._sweep_channel = sweep_channel
         self._routing_fingerprint = routing_fingerprint
         self._guided_workflow = guided_workflow
+        calibration_identity = (
+            microphone_calibration_fingerprint,
+            microphone_calibration_orientation_deg,
+            microphone_calibration_source_sha256,
+            microphone_calibration_source_name,
+        )
+        if all(value is None for value in calibration_identity):
+            self._microphone_calibration_identity = None
+        else:
+            if (not isinstance(microphone_calibration_fingerprint, str)
+                    or len(microphone_calibration_fingerprint) != 64
+                    or not isinstance(microphone_calibration_source_sha256, str)
+                    or len(microphone_calibration_source_sha256) != 64
+                    or type(microphone_calibration_orientation_deg) is not int
+                    or microphone_calibration_orientation_deg not in {0, 90}
+                    or not isinstance(microphone_calibration_source_name, str)
+                    or not microphone_calibration_source_name.strip()):
+                raise ValueError("microphone calibration provenance must be complete and valid")
+            self._microphone_calibration_identity = {
+                "fingerprint": microphone_calibration_fingerprint,
+                "orientation_deg": microphone_calibration_orientation_deg,
+                "source_sha256": microphone_calibration_source_sha256,
+                "source_name": microphone_calibration_source_name,
+            }
         if session_logger is not None and not callable(getattr(session_logger, 'event', None)):
             raise TypeError('session_logger must provide an event() method')
         self._session_logger = session_logger
@@ -335,6 +364,16 @@ class MeasurementSession:
     def context_fingerprint(self) -> str:
         """Fingerprint of the unchanged routing/device/calibration context."""
         return self._context_fingerprint
+
+    @property
+    def microphone_calibration_fingerprint(self) -> str | None:
+        """Fingerprint of the exact selected microphone calibration, if bound."""
+        return None if self._microphone_calibration_identity is None else self._microphone_calibration_identity["fingerprint"]
+
+    @property
+    def microphone_calibration_provenance(self) -> dict | None:
+        """Provenance for the calibration bound to this session."""
+        return None if self._microphone_calibration_identity is None else dict(self._microphone_calibration_identity)
 
     @property
     def system_context_fingerprint(self) -> str | None:

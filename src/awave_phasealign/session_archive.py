@@ -186,6 +186,7 @@ def _session_manifest(session: MeasurementSession, arrays: dict[str, np.ndarray]
             "sweep_channel": session.sweep_channel,
             "routing_fingerprint": session.routing_fingerprint,
             "routing_stage_id": session._routing_stage_id,
+            "microphone_calibration_provenance": session.microphone_calibration_provenance,
             "guided_workflow_required": session._guided_workflow is not None,
             "responses": _encode(session.responses, arrays),
             "arrival_times_ms": _encode(session.arrival_times_ms, arrays),
@@ -244,6 +245,29 @@ def save_measurement_session(session: MeasurementSession, path: str | os.PathLik
             pass
         raise
     return destination
+
+
+def _calibration_constructor_fields(provenance: object) -> dict:
+    """Validate optional provenance; absent means a legacy archive."""
+    if provenance is None:
+        return {}
+    if not isinstance(provenance, dict) or set(provenance) != {
+        "fingerprint", "orientation_deg", "source_sha256", "source_name",
+    }:
+        raise SessionArchiveError("saved microphone calibration provenance is invalid")
+    fingerprint, source_sha256 = provenance["fingerprint"], provenance["source_sha256"]
+    orientation, source_name = provenance["orientation_deg"], provenance["source_name"]
+    valid_digest = lambda value: isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+    if (not valid_digest(fingerprint) or not valid_digest(source_sha256)
+            or type(orientation) is not int or orientation not in {0, 90}
+            or not isinstance(source_name, str) or not source_name.strip()):
+        raise SessionArchiveError("saved microphone calibration provenance is malformed")
+    return {
+        "microphone_calibration_fingerprint": fingerprint,
+        "microphone_calibration_orientation_deg": orientation,
+        "microphone_calibration_source_sha256": source_sha256,
+        "microphone_calibration_source_name": source_name,
+    }
 
 
 def load_measurement_session(
@@ -386,6 +410,7 @@ def load_measurement_session(
             routing_fingerprint=payload["routing_fingerprint"],
             guided_workflow=guided_workflow,
             routing_stage_id=payload["routing_stage_id"] if guided_required else None,
+            **_calibration_constructor_fields(payload.get("microphone_calibration_provenance")),
         )
         restored_workflow = MeasurementWorkflow(
             session.speaker_id, state=state,
