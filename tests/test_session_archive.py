@@ -281,7 +281,8 @@ def test_session_archive_round_trip_preserves_timing_qualified_ir(tmp_path):
     capture = RewImpulseResponse(
         impulse_response=ir,
         sample_rate_hz=48_000,
-        ir_start_sample=100_000.0,
+        ir_start_sample=99_987.75,
+        source_ir_start_sample=100_000.0,
         expected_linear_peak_sample=103_600.0,
         detected_peak_sample=103_612.25,
         sweep_start_sample=20_000.0,
