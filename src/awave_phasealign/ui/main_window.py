@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Qt
 from PySide6.QtWidgets import (
@@ -12,6 +13,8 @@ from PySide6.QtWidgets import (
 
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
+from ..capture_pipeline import execute_protocol_capture
+from .capture_setup import build_session_protocol
 from .presentation import EMITTERS, project_summary
 from .audio_formats import format_options, format_label
 from .theme import APP_STYLESHEET
@@ -33,10 +36,33 @@ class _FormatProbe(QRunnable):
         except Exception as exc: self.signals.failed.emit(self.direction, f"{type(exc).__name__}: {exc}")
 
 
+class _CaptureTask(QRunnable):
+    def __init__(self, backend, input_device, output_device, input_format,
+                 output_format, protocol, session, input_channel):
+        super().__init__()
+        self.backend=backend; self.input_device=input_device; self.output_device=output_device
+        self.input_format=input_format; self.output_format=output_format
+        self.protocol=protocol; self.session=session; self.input_channel=input_channel
+        self.cancel_event=threading.Event(); self.signals=_Signals()
+
+    def run(self):
+        try:
+            result=execute_protocol_capture(
+                self.backend, input_device=self.input_device,
+                output_device=self.output_device, input_format=self.input_format,
+                output_format=self.output_format, protocol=self.protocol,
+                session=self.session, context_fingerprint=self.session.context_fingerprint,
+                input_channel=self.input_channel, cancel_event=self.cancel_event,
+            )
+            self.signals.done.emit(result)
+        except Exception as exc:
+            self.signals.failed.emit(type(exc).__name__, str(exc))
+
+
 class MainWindow(QMainWindow):
     def __init__(self,backend=None):
         super().__init__(); self.setWindowTitle("Awave PhaseAlign"); self.resize(1440,900); self.setMinimumSize(1160,740)
-        self.backend=backend; self.devices=(); self.project=None; self.tasks=[]; self.pool=QThreadPool.globalInstance()
+        self.backend=backend; self.devices=(); self.project=None; self.tasks=[]; self.pool=QThreadPool.globalInstance(); self.capture_task=None; self.capture_active=False
         self._build(); self.setStyleSheet(APP_STYLESHEET); self.refresh_devices(False); self._update_project()
 
     def _icon(self,name): return self.style().standardIcon(name)
@@ -117,6 +143,12 @@ class MainWindow(QMainWindow):
         self.response_plot=ResponsePlot(); plot_card=SectionCard("Комплексная частотная характеристика","Только принятые повторы · пропуски недостоверных частот не интерполируются",raised=True); plot_card.body.addWidget(self.response_plot,1); layout.addWidget(plot_card,1)
         details=SectionCard("Данные выбранной сессии")
         self.measurement_details=QLabel("Откройте проект, содержащий сохранённые измерения."); self.measurement_details.setObjectName("muted"); self.measurement_details.setWordWrap(True); details.body.addWidget(self.measurement_details); layout.addWidget(details)
+        capture=SectionCard("Измерительный захват","Один запуск — один повтор. Маршрут DSP и калибровка должны быть подтверждены заранее.")
+        self.capture_readiness=QLabel("Откройте проект и выберите подготовленную сессию."); self.capture_readiness.setObjectName("muted"); self.capture_readiness.setWordWrap(True); capture.body.addWidget(self.capture_readiness)
+        capture_actions=QHBoxLayout()
+        self.capture_button=QPushButton("Записать один повтор"); self.capture_button.setObjectName("primary"); self.capture_button.setEnabled(False); self.capture_button.clicked.connect(self._start_capture)
+        self.capture_stop_button=QPushButton("Остановить"); self.capture_stop_button.setEnabled(False); self.capture_stop_button.clicked.connect(self._stop_capture)
+        capture_actions.addWidget(self.capture_button); capture_actions.addWidget(self.capture_stop_button); capture_actions.addStretch(1); capture.body.addLayout(capture_actions); layout.addWidget(capture)
         return page
 
     def _set_plot_mode(self,mode):
@@ -140,6 +172,7 @@ class MainWindow(QMainWindow):
                 self.repeat_combo.addItem(f"Повтор {index+1}",index)
         self.repeat_combo.blockSignals(False)
         self._show_selected_response()
+        self._update_capture_controls()
 
     def _show_selected_response(self,*_args):
         if not hasattr(self,"response_plot"): return
@@ -215,6 +248,7 @@ class MainWindow(QMainWindow):
         if direction=="input":
             self.input_channel_combo.clear(); self.input_channel_combo.setEnabled(False)
         self._show_device(direction)
+        self._update_capture_controls()
 
     def _show_device(self,direction):
         d=self._selected_device(direction)
@@ -248,6 +282,7 @@ class MainWindow(QMainWindow):
             self.format_result.setText("Драйвер не подтвердил пригодный формат. Для воспроизведения требуется стерео float32; для микрофона — минимум один входной канал.")
         else:
             self.format_result.setText(f"Выбрано: {format_label(options[0])}. Подтверждено пригодных форматов: {len(options)}. Выбор получен из ответа драйвера.")
+        self._update_capture_controls()
 
     def _input_format_changed(self,*_args):
         if not hasattr(self,"input_channel_combo"):
@@ -266,11 +301,110 @@ class MainWindow(QMainWindow):
         else:
             self.input_channel_combo.setCurrentIndex(-1)
         self.input_channel_combo.setEnabled(True)
+        self._update_capture_controls()
 
     def _probe_failed(self,direction,message):
         source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]
         (self.input_probe if direction=="input" else self.output_probe).setEnabled(True)
         self.format_result.setText(("Проверка входа" if direction=="input" else "Проверка выхода")+": не завершена. "+message)
+
+    def _selected_session(self):
+        if self.project is None or not hasattr(self,"session_combo"):
+            return None
+        index=self.session_combo.currentData()
+        if index is None:
+            return None
+        sessions=self.project.project.sessions
+        return sessions[int(index)] if 0 <= int(index) < len(sessions) else None
+
+    def _capture_configuration(self):
+        session=self._selected_session()
+        if session is None:
+            raise RuntimeError("В проекте нет выбранной измерительной сессии")
+        input_device=self._selected_device("input")
+        output_device=self._selected_device("output")
+        input_format=self.input_format_combo.currentData()
+        output_format=self.output_format_combo.currentData()
+        input_channel=self.input_channel_combo.currentData()
+        if input_device is None or output_device is None:
+            raise RuntimeError("Выберите входной и выходной аудиоendpoint")
+        if input_format is None or output_format is None:
+            raise RuntimeError("Проверьте форматы обоих устройств через драйвер")
+        if input_channel is None:
+            raise RuntimeError("Выберите физический входной канал микрофона")
+        input_format.validate(max_channels=input_device.max_input_channels)
+        output_format.validate(max_channels=output_device.max_output_channels,allow_integer=False)
+        protocol=build_session_protocol(session,output_format)
+        return session,input_device,output_device,input_format,output_format,protocol,int(input_channel)
+
+    def _update_capture_controls(self):
+        if not hasattr(self,"capture_button"):
+            return
+        try:
+            self._capture_configuration()
+        except Exception as exc:
+            self.capture_button.setEnabled(False)
+            self.capture_readiness.setText(str(exc))
+            self.capture_readiness.setObjectName("warn")
+        else:
+            self.capture_button.setEnabled(not self.capture_active)
+            self.capture_readiness.setText("Готово: подтверждённая сессия, калиброванный уровень, выбранные устройства, форматы и входной канал.")
+            self.capture_readiness.setObjectName("good")
+        self.capture_stop_button.setEnabled(self.capture_active)
+
+    def _set_capture_busy(self,busy):
+        self.capture_active=bool(busy)
+        for widget in (self.input_combo,self.output_combo,self.input_format_combo,
+                       self.output_format_combo,self.input_channel_combo,
+                       self.input_probe,self.output_probe):
+            widget.setEnabled(not busy and widget.count()>0 if isinstance(widget,QComboBox) else not busy)
+        self.capture_stop_button.setEnabled(busy)
+        self.capture_button.setEnabled(False if busy else True)
+        if not busy:
+            self._update_capture_controls()
+
+    def _start_capture(self):
+        if self.capture_active:
+            return
+        try:
+            session,input_device,output_device,input_format,output_format,protocol,input_channel=self._capture_configuration()
+        except Exception as exc:
+            QMessageBox.warning(self,"Измерение не готово",str(exc))
+            self._update_capture_controls()
+            return
+        task=_CaptureTask(self.backend,input_device,output_device,input_format,
+                          output_format,protocol,session,input_channel)
+        task.signals.done.connect(self._capture_done)
+        task.signals.failed.connect(self._capture_failed)
+        self.capture_task=task
+        self._set_capture_busy(True)
+        self.capture_readiness.setText("Идёт запись: маркер → свип → маркер. Не меняйте громкость, микрофон или маршрут DSP.")
+        self.pool.start(task)
+
+    def _stop_capture(self):
+        if self.capture_task is not None:
+            self.capture_task.cancel_event.set()
+            self.capture_stop_button.setEnabled(False)
+            self.capture_readiness.setText("Остановка запрошена. Потоки будут закрыты безопасно.")
+
+    def _capture_done(self,result):
+        self.capture_task=None
+        self._set_capture_busy(False)
+        self._refresh_session_inspector()
+        self.capture_readiness.setText(
+            f"Захват завершён. Контроль потока: {'пройден' if result.integrity.accepted else 'отклонён'}; "
+            f"состояние сессии: {self._selected_session().state.value if self._selected_session() else '—'}."
+        )
+        self.statusBar().showMessage("Измерительный повтор записан и обработан")
+        self._update_project()
+
+    def _capture_failed(self,error_type,message):
+        self.capture_task=None
+        self._set_capture_busy(False)
+        self._refresh_session_inspector()
+        self.capture_readiness.setText(f"{error_type}: {message}")
+        self.capture_readiness.setObjectName("warn")
+        self.statusBar().showMessage("Измерительный захват не принят")
 
     def open_project(self):
         path,_=QFileDialog.getOpenFileName(self,"Открыть проект Awave PhaseAlign","","Проекты Awave PhaseAlign (*.awaveproj)")
@@ -310,6 +444,12 @@ class MainWindow(QMainWindow):
         self._refresh_session_inspector()
 
     def closeEvent(self,event):
+        if self.capture_active:
+            if self.capture_task is not None:
+                self.capture_task.cancel_event.set()
+            self.statusBar().showMessage("Дождитесь безопасного завершения захвата перед закрытием")
+            event.ignore()
+            return
         if self.project is not None:
             try: self.project.close()
             except ProjectAutosaveError as exc:
