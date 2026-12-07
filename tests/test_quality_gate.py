@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -101,7 +102,9 @@ def test_quality_gate_rejects_non_monotonic_frequency_grid():
 
 def test_quality_gate_rejects_non_boolean_validity_mask():
     analysis = _analysis()
-    analysis.frf.valid_bins = analysis.frf.valid_bins.astype(int)
+    analysis.frf = replace(
+        analysis.frf, valid_bins=analysis.frf.valid_bins.astype(int),
+    )
     report = evaluate_capture_quality(analysis)
     assert not report.accepted
     assert any("mask must be boolean" in item for item in report.blockers)
@@ -110,12 +113,15 @@ def test_quality_gate_rejects_non_boolean_validity_mask():
 def test_quality_gate_rejects_accepted_band_with_infinite_snr():
     analysis = _analysis()
     band = analysis.frequency_snr_report.bands[0]
-    analysis.frequency_snr_report.bands = (
-        FrequencyBandSnr(
-            band.low_hz, band.high_hz, float("inf"),
-            band.signal_power, band.noise_power, True,
+    analysis.frequency_snr_report = replace(
+        analysis.frequency_snr_report,
+        bands=(
+            FrequencyBandSnr(
+                band.low_hz, band.high_hz, float("inf"),
+                band.signal_power, band.noise_power, True,
+            ),
+            analysis.frequency_snr_report.bands[1],
         ),
-        analysis.frequency_snr_report.bands[1],
     )
     report = evaluate_capture_quality(analysis)
     assert not report.accepted
@@ -125,12 +131,15 @@ def test_quality_gate_rejects_accepted_band_with_infinite_snr():
 def test_quality_gate_rejects_overlapping_frequency_bands():
     analysis = _analysis()
     first, second = analysis.frequency_snr_report.bands
-    analysis.frequency_snr_report.bands = (
-        first,
-        FrequencyBandSnr(
-            400.0, second.high_hz, second.snr_db,
-            second.signal_power, second.noise_power, second.accepted,
-            second.reason,
+    analysis.frequency_snr_report = replace(
+        analysis.frequency_snr_report,
+        bands=(
+            first,
+            FrequencyBandSnr(
+                400.0, second.high_hz, second.snr_db,
+                second.signal_power, second.noise_power, second.accepted,
+                second.reason,
+            ),
         ),
     )
     report = evaluate_capture_quality(analysis)

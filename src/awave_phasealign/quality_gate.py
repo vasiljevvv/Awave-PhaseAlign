@@ -74,14 +74,17 @@ def evaluate_capture_quality(analysis) -> CaptureQualityGateReport:
                   or raw_valid.shape != frequencies.shape):
                 blockers.append("complex FRF arrays have inconsistent dimensions")
             elif (not np.all(np.isfinite(frequencies))
-                  or np.any(frequencies <= 0)
+                  or np.any(frequencies < 0)
                   or np.any(np.diff(frequencies) <= 0)):
-                blockers.append("complex FRF frequency grid must be finite, positive and strictly increasing")
+                blockers.append("complex FRF frequency grid must be finite, non-negative and strictly increasing")
             else:
                 usable = (
-                    raw_valid & np.isfinite(transfer.real)
+                    raw_valid & (frequencies > 0)
+                    & np.isfinite(transfer.real)
                     & np.isfinite(transfer.imag)
                 )
+                if np.any(raw_valid & (frequencies <= 0)):
+                    blockers.append("complex FRF validity mask includes a non-positive frequency bin")
                 usable_bins = int(np.count_nonzero(usable))
                 if usable_bins < 3:
                     blockers.append("fewer than three finite valid complex FRF bins remain")
