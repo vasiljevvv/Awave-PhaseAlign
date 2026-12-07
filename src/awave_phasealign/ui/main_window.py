@@ -19,7 +19,7 @@ from .widgets import MetricCard, SectionCard, VehicleMap
 
 class _Signals(QObject):
     done=Signal(object)
-    failed=Signal(str)
+    failed=Signal(str,str)
 
 
 class _FormatProbe(QRunnable):
@@ -29,7 +29,7 @@ class _FormatProbe(QRunnable):
         try:
             result=self.backend.probe_input_formats(self.device) if self.direction=="input" else self.backend.probe_output_formats(self.device)
             self.signals.done.emit((self.direction,result))
-        except Exception as exc: self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+        except Exception as exc: self.signals.failed.emit(self.direction, f"{type(exc).__name__}: {exc}")
 
 
 class MainWindow(QMainWindow):
@@ -65,7 +65,7 @@ class MainWindow(QMainWindow):
         row=QHBoxLayout(); row.setSpacing(16)
         car=SectionCard("Карта акустической системы","Выберите излучатель · правый CDT ES-02A — временная опора",raised=True)
         self.car=VehicleMap(); self.car.emitterSelected.connect(self._emitter_selected); car.body.addWidget(self.car,1)
-        self.emitter_label=QLabel("ВЫХОД 2 · CDT ES-02A · RIGHT REFERENCE"); self.emitter_label.setObjectName("good"); self.emitter_label.setAlignment(Qt.AlignmentFlag.AlignCenter); car.body.addWidget(self.emitter_label); row.addWidget(car,3)
+        self.emitter_label=QLabel("CH2 · CDT ES-02A · RIGHT REFERENCE"); self.emitter_label.setObjectName("good"); self.emitter_label.setAlignment(Qt.AlignmentFlag.AlignCenter); car.body.addWidget(self.emitter_label); row.addWidget(car,3)
         right=QVBoxLayout(); state=SectionCard("Состояние системы","Обнаружение реальных аудиоустройств Windows")
         self.input_status=QLabel("Микрофон: проверка не выполнена"); self.input_status.setObjectName("muted")
         self.output_status=QLabel("Выход: проверка не выполнена"); self.output_status.setObjectName("muted")
@@ -107,7 +107,7 @@ class MainWindow(QMainWindow):
         for i,b in enumerate(self.nav): b.setChecked(i==index)
 
     def _emitter_selected(self,index):
-        name,channels=EMITTERS[index]; self.emitter_label.setText(f"{channels.upper()} · {name.upper()}")
+        name,channels=EMITTERS[index]; self.emitter_label.setText(f"{channels} · {name.upper()}")
 
     def refresh_devices(self,show_errors=True):
         if self.backend is None:
@@ -159,8 +159,10 @@ class MainWindow(QMainWindow):
             lines=[f"{f.sample_rate:,} Hz · {f.channels} ch · {f.dtype} · {'WASAPI Exclusive' if f.exclusive else 'Shared'}" for f in formats]
             self.format_result.setText(f"Подтверждено форматов: {len(formats)}\n"+"\n".join(lines[:30]))
 
-    def _probe_failed(self,message):
-        source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]; self.input_probe.setEnabled(True); self.output_probe.setEnabled(True); self.format_result.setText("Проверка не завершена: "+message)
+    def _probe_failed(self,direction,message):
+        source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]
+        (self.input_probe if direction=="input" else self.output_probe).setEnabled(True)
+        self.format_result.setText(("Проверка входа" if direction=="input" else "Проверка выхода")+": не завершена. "+message)
 
     def open_project(self):
         path,_=QFileDialog.getOpenFileName(self,"Открыть проект Awave PhaseAlign","","Проекты Awave PhaseAlign (*.awaveproj)")
