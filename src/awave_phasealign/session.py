@@ -21,7 +21,6 @@ from .linearity import LinearityReport, compare_level_responses
 from .workflow import MeasurementState, MeasurementWorkflow
 from .guided_workflow import GuidedWorkflow
 from .physical_delay import arrival_latency_from_capture
-from .microphone_calibration import MicrophoneCalibration
 
 
 @dataclass(frozen=True)

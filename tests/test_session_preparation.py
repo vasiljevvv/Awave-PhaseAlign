@@ -13,6 +13,7 @@ from awave_phasealign.session_preparation import (
     prepare_and_add_a10d_emitter_session,
 )
 from awave_phasealign.summation_context import SummationMeasurementContext
+from awave_phasealign.microphone_calibration import parse_microphone_calibration
 
 
 def _fixtures(tmp_path=None):
@@ -60,7 +61,10 @@ def _evidence(data):
         input_format=AudioFormat(48000, 1, "float32"),
         output_format=AudioFormat(48000, 2, "float32"),
         input_channel=0,
-        microphone_calibration_fingerprint="sha256-real-calibration-file",
+        microphone_calibration=parse_microphone_calibration(
+            "# orientation_deg=0\\n20,0\\n100,0.2\\n1000,0.4\\n20000,0.5",
+            source_name="EM-01_0deg.txt", orientation_deg=0,
+        ),
     )
 
 
@@ -73,6 +77,8 @@ def test_session_preparation_requires_confirmed_emitter_route_and_preserves_a10d
     assert session.channel_group == (1,)
     assert session.sweep_channel == "left"
     assert session._routing_stage_id == "route-individual-emitter-0"
+    assert session.microphone_calibration_fingerprint == evidence["microphone_calibration"].fingerprint
+    assert session.microphone_calibration_provenance["orientation_deg"] == 0
     assert session.state is MeasurementState.LEVEL_CALIBRATION
     assert session._workflow.routing_confirmed is True
     session.validate_guided_routing()
@@ -128,7 +134,7 @@ def test_session_preparation_rejects_mismatched_dsp_context_and_missing_mic_cali
     with pytest.raises(SessionPreparationError, match="DSP fingerprint"):
         prepare_a10d_emitter_session(data[0], 0, **{**evidence, "summation_context": wrong_context})
     with pytest.raises(SessionPreparationError, match="microphone calibration"):
-        prepare_a10d_emitter_session(data[0], 0, **{**evidence, "microphone_calibration_fingerprint": ""})
+        prepare_a10d_emitter_session(data[0], 0, **{**evidence, "microphone_calibration": None})
 
 
 def test_session_preparation_rejects_wrong_playback_format_and_input_channel():
