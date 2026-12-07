@@ -62,7 +62,7 @@ def _evidence(data):
         output_format=AudioFormat(48000, 2, "float32"),
         input_channel=0,
         microphone_calibration=parse_microphone_calibration(
-            "# orientation_deg=0\\n20,0\\n100,0.2\\n1000,0.4\\n20000,0.5",
+            "# orientation_deg=0\n20,0\n100,0.2\n1000,0.4\n20000,0.5",
             source_name="EM-01_0deg.txt", orientation_deg=0,
         ),
     )
