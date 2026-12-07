@@ -186,11 +186,16 @@ def test_session_archive_preserves_rejected_capture_diagnostics_without_consumin
         reasons=(), context_fingerprint="capture-context-v1",
     )
     session.level_calibration_finished(calibration)
+    base_analysis = _analysis()
     failed = replace(
-        _analysis(),
+        base_analysis,
         quality_report=QualityReport(
             accepted=False, reasons=("clipping",), clipping_fraction=0.1,
             marker_1_peak=0.9, marker_2_peak=0.9, drift_ppm=0.0,
+        ),
+        broadband_snr_report=replace(
+            base_analysis.broadband_snr_report,
+            accepted=False, reasons=("broadband SNR below preferred threshold",),
         ),
     )
     assert not session.record_capture(failed, context_fingerprint="capture-context-v1")
@@ -219,7 +224,7 @@ def test_legacy_archive_migrates_capture_quality_snapshot_fields(tmp_path):
         manifest = json.loads(source.read("manifest.json"))
         arrays = source.read("arrays.npz")
 
-    snapshots = manifest["session"]["fields"]["capture_quality_history"]["$tuple"]
+    snapshots = manifest["session"]["capture_quality_history"]["$tuple"]
     for snapshot in snapshots:
         fields = snapshot["fields"]
         fields.pop("quality_gate_status")
@@ -245,7 +250,7 @@ def test_archive_rejects_partial_legacy_quality_gate_schema(tmp_path):
     with zipfile.ZipFile(archive, "r") as source:
         manifest = json.loads(source.read("manifest.json"))
         arrays = source.read("arrays.npz")
-    snapshot = manifest["session"]["fields"]["capture_quality_history"]["$tuple"][0]["fields"]
+    snapshot = manifest["session"]["capture_quality_history"]["$tuple"][0]["fields"]
     snapshot.pop("quality_gate_warnings")
     with zipfile.ZipFile(malformed, "w", compression=zipfile.ZIP_DEFLATED) as target:
         target.writestr("manifest.json", json.dumps(manifest))
