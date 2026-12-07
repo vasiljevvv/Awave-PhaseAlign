@@ -20,28 +20,6 @@ from .microphone_position import (
 A10D_MAX_DELAY_MS = 15.0
 
 
-def _analytic_envelope(signal: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Return a zero-phase analytic-signal envelope with reduced edge wrap.
-
-    Sub-sample threshold interpolation improves numerical resolution, but
-    waveform bandwidth, reflections, SNR and threshold choice still determine
-    physical timing bias.
-    """
-    values = np.asarray(signal, dtype=np.float64)
-    padding = min(len(values) // 2, max(64, int(round(0.020 * sample_rate))))
-    padded = np.pad(values, (padding, padding), mode="reflect")
-    count = len(padded)
-    spectrum = np.fft.fft(padded)
-    hilbert_mask = np.zeros(count, dtype=np.float64)
-    hilbert_mask[0] = 1.0
-    if count % 2 == 0:
-        hilbert_mask[count // 2] = 1.0
-        hilbert_mask[1:count // 2] = 2.0
-    else:
-        hilbert_mask[1:(count + 1) // 2] = 2.0
-    return np.abs(np.fft.ifft(spectrum * hilbert_mask)[padding:-padding])
-
-
 @dataclass(frozen=True)
 class PhysicalDelaySolution:
     target_delays_ms: tuple[float, ...]
@@ -127,19 +105,16 @@ def arrival_latency_from_capture(
     if not math.isfinite(threshold) or threshold >= peak_amplitude:
         raise ValueError("pre-arrival noise floor is too high to identify a direct arrival")
 
-    # A Hilbert envelope avoids carrier-cycle quantization. The sustained-run
-    # gate still rejects isolated spikes.
-    envelope = _analytic_envelope(impulse, sample_rate)
-    envelope_peak = float(np.max(envelope))
-    if not math.isfinite(envelope_peak) or envelope_peak <= 0:
-        raise ValueError("impulse response has no measurable analytic envelope")
-    pre_envelope = envelope[noise_start:noise_end]
-    envelope_median = float(np.median(pre_envelope))
-    envelope_noise = float(np.median(np.abs(pre_envelope - envelope_median))) * 1.4826
-    threshold = max(noise_sigma * envelope_noise, relative_threshold * envelope_peak)
-    if not math.isfinite(threshold) or threshold >= envelope_peak:
-        raise ValueError("pre-arrival noise floor is too high to identify a direct arrival")
-
+    # A short centered RMS envelope smooths carrier cycles without the
+    # non-causal pre-ringing a global Hilbert transform can introduce.
+    window = 3
+    envelope = np.sqrt(
+        np.convolve(
+            np.square(impulse),
+            np.ones(window, dtype=np.float64) / window,
+            mode="same",
+        )
+    )
     hold = max(1, int(round((hold_duration_ms / 1000.0) * sample_rate)))
     above = envelope >= threshold
     if len(above) < hold:
@@ -152,8 +127,8 @@ def arrival_latency_from_capture(
     if onset_index >= peak_index:
         raise ValueError("detected acoustic onset does not precede the response peak")
 
-    # Interpolate the zero-phase envelope threshold crossing to a fractional
-    # sample. This does not remove waveform-dependent onset bias.
+    # Interpolate the local RMS threshold crossing to a fractional sample.
+    # This improves numerical resolution, not waveform-dependent absolute accuracy.
     onset_position = float(onset_index)
     if onset_index > 0:
         previous = float(envelope[onset_index - 1])
