@@ -70,6 +70,7 @@ def test_controller_requires_completed_initial_workflow():
 def test_controller_confirmation_advances_only_after_all_actions():
     state = _state()
     workflow = _confirmed_physical_workflow(state)
+    controller = A10DPhaseAlignmentController(workflow, state)
     stage = WorkflowStage(
         "verify-post-physical-delay-measurements", "Post delay", (
             WorkflowAction("snapshot", "post.snapshot", "dsp_snapshot", "Confirm snapshot", "fp"),
@@ -77,23 +78,23 @@ def test_controller_confirmation_advances_only_after_all_actions():
         ),
     )
     workflow.append_stages((stage,))
-    controller = A10DPhaseAlignmentController(workflow, state)
     with pytest.raises(RuntimeError, match="confirmation mismatch"):
         controller.confirm_current_stage(("snapshot",))
     assert controller.phase_optimization_unlocked is False
     controller.confirm_current_stage(("snapshot", "captures"))
     assert controller.phase_optimization_unlocked is True
 
+
 def test_controller_rejects_non_front_stage_scope_before_optimizer(monkeypatch):
     state = _state()
     workflow = _confirmed_physical_workflow(state)
+    controller = A10DPhaseAlignmentController(workflow, state)
     stage = WorkflowStage(
         "verify-post-physical-delay-measurements", "Post delay", (
             WorkflowAction("snapshot", "post.snapshot", "dsp_snapshot", "Confirm snapshot", "fp"),
         ),
     )
     workflow.append_stages((stage,))
-    controller = A10DPhaseAlignmentController(workflow, state)
     controller.confirm_current_stage(("snapshot",))
 
     def should_not_run(*args, **kwargs):
