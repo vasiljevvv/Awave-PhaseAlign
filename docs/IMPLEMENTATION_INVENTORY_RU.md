@@ -27,6 +27,8 @@
 | Физическая задержка | Эвристическое обнаружение устойчивого раннего прихода из IR, медианные оценки по повторам, fingerprint DSP, проверка всех семи источников и диапазона 0–15 мс | `physical_delay.py`, `a10d_guided_plan.py` |
 | Оптимизация | Парный и системный оптимизаторы, 7 физических излучателей, вес repeatability, отдельные режимы front/sub и rear fill | `optimizer.py`, `global_optimizer.py`, `system_session_optimizer.py`, `rear_fill.py` |
 | Guided workflow | Маршрутизация, фиксация акустических фильтров, ручное подтверждение действий, журнал этапов, продолжение с отдельных сохранённых стадий | `guided_workflow.py`, `a10d_guided_plan.py`, `a10d_phase_alignment_controller.py` |
+
+| Обмен с REW | Базовый двусторонний FRD/TXT: экспорт комплексной FRF (частота/dB/фаза), импорт REW generic text, явная маркировка relative dB vs SPL, блокировка использования FRD как физического timing evidence | `rew_exchange.py`, `tests/test_rew_exchange.py`, `docs/REW_EXCHANGE_RU.md` |
 | Архив сессии | Версионированный .awavesq, JSON + NumPy, контроль целостности, узкая legacy-миграция | `session_archive.py` |
 | Контейнер проекта | .awaveproj с workflow и вложенными сессиями | `project_archive.py` |
 | Автосохранение | UI-независимые атомарные контрольные точки, dirty/error, flush и восстановление | `project_autosave.py` |
