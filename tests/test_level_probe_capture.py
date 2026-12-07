@@ -1,4 +1,5 @@
 import threading
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -17,9 +18,10 @@ OUT = AudioDevice(1, 0, "out", "WASAPI", 0, 2, RATE, False, True)
 
 
 class FakeCapture:
-    def __init__(self, *, gain, noise, clipped, events, start_time):
+    def __init__(self, *, gain, noise, clipped, gain_ramp_db, events, start_time):
         self.signal = np.zeros(1, dtype=np.float32)
         self.gain, self.noise, self.clipped = gain, noise, clipped
+        self.gain_ramp_db = gain_ramp_db
         self.events, self.start_time = events, start_time
         self.cursor, self.block_size, self.started = 0, 512, False
 
@@ -35,7 +37,10 @@ class FakeCapture:
         indices = np.rint((times - 100.0) * RATE).astype(int)
         data = np.zeros(count, dtype=np.float64)
         valid = (indices >= 0) & (indices < len(self.signal))
-        data[valid] = self.signal[indices[valid]] * self.gain
+        if np.any(valid):
+            position = indices[valid] / max(1, len(self.signal) - 1)
+            ramp = 10.0 ** ((self.gain_ramp_db * (position - 0.5)) / 20.0)
+            data[valid] = self.signal[indices[valid]] * self.gain * ramp
         rng = np.random.default_rng(self.cursor + 1)
         data += rng.normal(0.0, self.noise, count)
         if self.clipped:
@@ -81,15 +86,17 @@ class FakePlayback:
 
 
 class FakeBackend:
-    def __init__(self, *, gain=0.5, noise=1e-5, clipped=False, underflows=0, capture_start=99.8):
+    def __init__(self, *, gain=0.5, noise=1e-5, clipped=False, underflows=0, capture_start=99.8, gain_ramp_db=0.0):
         self.events = []
         self.gain, self.noise, self.clipped = gain, noise, clipped
         self.underflows, self.capture_start = underflows, capture_start
+        self.gain_ramp_db = gain_ramp_db
 
     def open_input(self, device, audio_format, *, queue_blocks=256):
         self.events.append("capture.open")
         self.capture = FakeCapture(
             gain=self.gain, noise=self.noise, clipped=self.clipped,
+            gain_ramp_db=self.gain_ramp_db,
             events=self.events, start_time=self.capture_start,
         )
         return self.capture
@@ -142,6 +149,18 @@ def test_executor_rejects_output_underflow_and_clipping():
         execute(FakeBackend(underflows=1))
     with pytest.raises(CapturePipelineError, match="integrity rejected"):
         execute(FakeBackend(clipped=True, gain=1000.0, noise=0.0))
+
+
+def test_executor_detects_level_drift_inside_the_active_probe():
+    report = execute(FakeBackend(gain_ramp_db=6.0))
+    assert not report.stable
+
+
+def test_executor_rejects_malformed_probe_sample_rate():
+    probe = make_probe()
+    malformed = replace(probe, sample_rate=44_100)
+    with pytest.raises(ValueError, match="48000 Hz sample rate"):
+        execute(FakeBackend(), malformed)
 
 
 def test_executor_rejects_capture_that_started_too_late_for_noise_window():

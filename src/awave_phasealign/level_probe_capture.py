@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import queue
+import sys
 import threading
 import time
 
@@ -133,6 +134,15 @@ def execute_level_probe_capture(
     """
     if not isinstance(probe, LevelProbeSignal):
         raise TypeError("probe must be a LevelProbeSignal")
+    if (isinstance(probe.sample_rate, bool)
+            or not isinstance(probe.sample_rate, int)
+            or probe.sample_rate != 48_000):
+        raise ValueError("level probe signal must declare a 48000 Hz sample rate")
+    if (isinstance(probe.active_start_sample, bool)
+            or not isinstance(probe.active_start_sample, int)
+            or isinstance(probe.active_end_sample, bool)
+            or not isinstance(probe.active_end_sample, int)):
+        raise ValueError("probe active sample bounds must be integers")
     if not math.isfinite(expected_level_dbfs) or expected_level_dbfs > 0:
         raise ValueError("expected_level_dbfs must be finite and <= 0 dBFS")
     if isinstance(cancel_event, threading.Event) is False and cancel_event is not None:
@@ -156,6 +166,8 @@ def execute_level_probe_capture(
         raise ValueError("probe must contain at least 100 ms of silent pre-roll and post-roll")
     if not (0 <= probe.active_start_sample < probe.active_end_sample <= len(signal)):
         raise ValueError("probe active sample bounds are invalid")
+    if probe.active_end_sample - probe.active_start_sample < int(0.5 * probe.sample_rate):
+        raise ValueError("probe active segment must be at least 500 ms")
     expected_peak = 10.0 ** (expected_level_dbfs / 20.0)
     actual_peak = float(np.max(np.abs(signal[probe.active_start_sample:probe.active_end_sample])))
     if not math.isclose(actual_peak, expected_peak, rel_tol=2e-5, abs_tol=1e-8):
@@ -171,6 +183,7 @@ def execute_level_probe_capture(
         max_clipping_fraction=0.0,
     ))
     capture = playback = None
+    capture_stopped = False
     blocks: list[np.ndarray] = []
     first_adc_time: float | None = None
     last_adc_end: float | None = None
@@ -194,6 +207,8 @@ def execute_level_probe_capture(
             if dac_time is None:
                 diagnostics = playback.diagnostics
                 dac_time = diagnostics.first_output_dac_time_s
+                if dac_time is not None and not math.isfinite(dac_time):
+                    raise CapturePipelineError("playback reported a non-finite DAC timestamp")
             if dac_time is not None and last_adc_end is not None:
                 required_end = dac_time + (len(signal) / probe.sample_rate) + 0.05
                 if last_adc_end >= required_end:
@@ -205,8 +220,14 @@ def execute_level_probe_capture(
                 block = capture.read(timeout=min(read_timeout_s, remaining, 0.05 if cancel_event is not None else read_timeout_s))
             except (queue.Empty, TimeoutError):
                 continue
-            if not isinstance(block, AudioBlock) or block.samples.shape[1] != input_format.channels:
+            if (not isinstance(block, AudioBlock)
+                    or block.samples.ndim != 2
+                    or block.samples.dtype != np.float32
+                    or block.samples.shape[1] != input_format.channels
+                    or block.samples.shape[0] < 1):
                 raise CapturePipelineError("audio backend returned an invalid level-probe capture block")
+            if not math.isfinite(block.adc_time_s) or not math.isfinite(block.callback_time_s):
+                raise CapturePipelineError("capture block contains a non-finite ADC/callback timestamp")
             if first_adc_time is None:
                 first_adc_time = float(block.adc_time_s)
             monitor.add_block(block)
@@ -217,11 +238,8 @@ def execute_level_probe_capture(
             raise CapturePipelineError("level probe timed out while waiting for playback to drain")
         playback.wait(timeout=remaining)
         capture.stop()
+        capture_stopped = True
         integrity = monitor.finalize(capture.diagnostics, playback.diagnostics)
-        playback.close()
-        playback = None
-        capture.close()
-        capture = None
         if not integrity.accepted:
             raise CapturePipelineError("level probe stream integrity rejected: " + "; ".join(integrity.reasons), integrity=integrity)
         if first_adc_time is None or dac_time is None or not math.isfinite(dac_time):
@@ -250,6 +268,28 @@ def execute_level_probe_capture(
         signal_rms = math.sqrt(max(active_rms * active_rms - noise_rms * noise_rms, np.finfo(np.float64).tiny))
         captured_peak = float(np.max(np.abs(active)))
         snr = 20.0 * math.log10(signal_rms / max(noise_rms, np.finfo(np.float64).tiny))
+
+        # Assess level consistency across four independent portions of the
+        # active signal. Remove the pre-roll noise power from each window.
+        window_rms: list[float] = []
+        window_centres: list[float] = []
+        for window_index, window in enumerate(np.array_split(active, 4)):
+            if len(window) < int(0.05 * input_format.sample_rate):
+                raise CapturePipelineError("active probe is too short for level-stability analysis")
+            window_power = float(np.mean(window * window))
+            corrected = math.sqrt(max(
+                window_power - noise_rms * noise_rms,
+                np.finfo(np.float64).tiny,
+            ))
+            window_rms.append(corrected)
+            window_centres.append((window_index + 0.5) / 4.0)
+        window_values = np.asarray(window_rms, dtype=np.float64)
+        mean_window = float(np.mean(window_values))
+        variation = float(np.std(window_values) / max(mean_window, np.finfo(np.float64).tiny))
+        window_db = 20.0 * np.log10(np.maximum(window_values, np.finfo(np.float64).tiny))
+        drift_db = abs(float(np.polyfit(window_centres, window_db, 1)[0]))
+        stable = variation <= 0.25 and drift_db <= 1.0
+
         report = LevelProbeReport(
             playback_level_dbfs=float(expected_level_dbfs),
             captured_peak_dbfs=_dbfs(captured_peak),
@@ -257,18 +297,28 @@ def execute_level_probe_capture(
             noise_rms_dbfs=_dbfs(noise_rms),
             snr_db=float(snr),
             clipping_fraction=integrity.clipping_fraction,
-            stable=True,
+            stable=stable,
         )
         report.validate()
         return report
     finally:
-        if playback is not None:
+        cleanup_errors: list[Exception] = []
+        for stream, needs_stop in (
+            (playback, playback is not None),
+            (capture, capture is not None and not capture_stopped),
+        ):
+            if stream is None:
+                continue
+            if needs_stop:
+                try:
+                    stream.stop()
+                except Exception as exc:
+                    cleanup_errors.append(exc)
             try:
-                playback.stop()
-            finally:
-                playback.close()
-        if capture is not None:
-            try:
-                capture.stop()
-            finally:
-                capture.close()
+                stream.close()
+            except Exception as exc:
+                cleanup_errors.append(exc)
+        if cleanup_errors and sys.exc_info()[0] is None:
+            raise CapturePipelineError(
+                "level probe stream cleanup failed: " + "; ".join(str(item) for item in cleanup_errors)
+            ) from cleanup_errors[0]
