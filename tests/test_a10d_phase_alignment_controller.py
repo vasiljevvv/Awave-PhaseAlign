@@ -108,3 +108,60 @@ def test_controller_rejects_non_front_stage_scope_before_optimizer(monkeypatch):
         controller.optimize_phase(
             (), delay_candidates_ms=np.array([0.0]), alignment_scope="rear_pair_isolated",
         )
+
+
+def test_controller_advances_unchanged_stage_without_reconfirmation():
+    state = _state()
+    workflow = _confirmed_physical_workflow(state)
+    controller = A10DPhaseAlignmentController(workflow, state)
+    confirmed_value = workflow.confirmed_snapshot.as_dict()[
+        "alignment.physical_delay_measurements"
+    ]
+    workflow.append_stages((WorkflowStage(
+        "unchanged-routing",
+        "Unchanged routing",
+        (
+            WorkflowAction(
+                "routing-already-set",
+                "alignment.physical_delay_measurements",
+                "routing",
+                "This value is already confirmed",
+                confirmed_value,
+            ),
+        ),
+        auto_confirm_if_unchanged=True,
+    ),))
+
+    controller.confirm_current_stage(())
+
+    assert workflow.is_complete
+    assert workflow.journal[-1].stage_id == "unchanged-routing"
+    assert workflow.journal[-1].acknowledgement == "already_confirmed"
+    assert workflow.journal[-1].acknowledged_action_ids == ()
+
+
+def test_controller_does_not_accept_new_acknowledgements_for_confirmed_stage():
+    state = _state()
+    workflow = _confirmed_physical_workflow(state)
+    controller = A10DPhaseAlignmentController(workflow, state)
+    confirmed_value = workflow.confirmed_snapshot.as_dict()[
+        "alignment.physical_delay_measurements"
+    ]
+    workflow.append_stages((WorkflowStage(
+        "unchanged-routing",
+        "Unchanged routing",
+        (
+            WorkflowAction(
+                "routing-already-set",
+                "alignment.physical_delay_measurements",
+                "routing",
+                "This value is already confirmed",
+                confirmed_value,
+            ),
+        ),
+        auto_confirm_if_unchanged=True,
+    ),))
+
+    with pytest.raises(RuntimeError, match="already confirmed"):
+        controller.confirm_current_stage(("routing-already-set",))
+    assert not workflow.is_complete

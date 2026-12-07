@@ -73,8 +73,16 @@ class A10DPhaseAlignmentController:
         """Record explicit user acknowledgement and advance exactly one stage."""
         if self.workflow.is_complete:
             raise RuntimeError("there is no pending workflow stage to confirm")
+        if not isinstance(acknowledged_action_ids, tuple):
+            raise TypeError("acknowledged_action_ids must be a tuple")
         stage_id = self.workflow.current_stage.stage_id
-        self.workflow.confirm_current_stage(acknowledged_action_ids)
+        if self.workflow.current_stage_confirmed:
+            # Unchanged stages and restored, already-confirmed stages must be
+            # advanced without asking the user to confirm the same state again.
+            if acknowledged_action_ids:
+                raise RuntimeError("current stage is already confirmed; no additional acknowledgements are accepted")
+        else:
+            self.workflow.confirm_current_stage(acknowledged_action_ids)
         self.workflow.advance()
         if stage_id == _POST_DELAY_STAGE_ID:
             self._post_delay_confirmed = True
