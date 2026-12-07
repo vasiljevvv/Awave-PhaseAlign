@@ -91,5 +91,9 @@ def test_context_requires_fixed_position_attestation_and_valid_protocol_endpoint
 def test_context_requires_current_confirmed_individual_route():
     data = _setup()
     data[0].advance()
+    # Advancing alone preserves the previously confirmed route snapshot.
+    # A newly confirmed route for the next emitter changes that snapshot and
+    # must invalidate the previous emitter's context.
+    data[0].confirm_current_stage(tuple(a.action_id for a in data[0].pending_actions))
     with pytest.raises((MeasurementContextError, RuntimeError), match="route|routing"):
         _build(data)
