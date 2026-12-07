@@ -799,6 +799,8 @@ def test_physical_delay_calculation_rejects_partial_emitter_measurements():
 
 
 def test_rear_fill_group_route_is_deferred_until_confirmed_front_subwoofer_validation():
+    from awave_phasealign.a10d_guided_plan import build_front_subwoofer_final_validation_stage
+
     state = _baseline()
     workflow = GuidedWorkflow((
         build_front_subwoofer_final_validation_stage(state),
