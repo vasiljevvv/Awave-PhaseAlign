@@ -8,7 +8,8 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
     QMessageBox, QPushButton, QStackedWidget, QStatusBar, QVBoxLayout,
-    QWidget, QStyle,
+    QWidget, QStyle, QDialog, QDialogButtonBox, QGridLayout, QLineEdit,
+    QFormLayout,
 )
 
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
@@ -16,6 +17,7 @@ from ..wasapi_backend import PortAudioWindowsBackend
 from ..capture_pipeline import execute_protocol_capture
 from ..session_log_controller import SessionLogController
 from .capture_setup import prepare_session_capture, validate_session_protocol
+from .project_setup import A10D_EMITTER_LABELS, build_initial_workflow
 from .presentation import EMITTERS, project_summary
 from .audio_formats import format_options, format_label
 from .theme import APP_STYLESHEET
@@ -126,9 +128,10 @@ class MainWindow(QMainWindow):
         self.sessions_label=QLabel("Сохранённых сессий: 0"); self.sessions_label.setObjectName("muted")
         self.autosave_label=QLabel("Автосохранение не активно"); self.autosave_label.setObjectName("muted")
         for widget in (self.path_label,self.name_label,self.workflow_label,self.sessions_label,self.autosave_label): card.body.addWidget(widget)
-        buttons=QHBoxLayout(); self.project_open_button=QPushButton("Открыть .awaveproj"); self.project_open_button.setObjectName("primary"); self.project_open_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); self.project_open_button.clicked.connect(self.open_project)
+        buttons=QHBoxLayout(); self.project_create_button=QPushButton("Новый проект"); self.project_create_button.setIcon(self._icon(QStyle.StandardPixmap.SP_FileIcon)); self.project_create_button.clicked.connect(self.create_project)
+        self.project_open_button=QPushButton("Открыть .awaveproj"); self.project_open_button.setObjectName("primary"); self.project_open_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); self.project_open_button.clicked.connect(self.open_project)
         self.save_btn=QPushButton("Сохранить контрольную точку"); self.save_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.save_btn.clicked.connect(self.save_project); self.save_btn.setEnabled(False)
-        buttons.addWidget(self.project_open_button); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
+        buttons.addWidget(self.project_create_button); buttons.addWidget(self.project_open_button); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
         logging=SectionCard("Журнал измерений","Структурированные события проекта, маршрутизации, калибровки и захватов")
         self.log_status_label=QLabel("Журнал не запущен. Выберите папку для сохранения JSONL."); self.log_status_label.setObjectName("muted"); self.log_status_label.setWordWrap(True)
         self.log_start_button=QPushButton("Выбрать папку журнала"); self.log_start_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.log_start_button.clicked.connect(self._start_session_log)
@@ -379,7 +382,7 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not busy and widget.count()>0 if isinstance(widget,QComboBox) else not busy)
         self.session_combo.setEnabled(not busy and self.session_combo.count()>0)
         self.repeat_combo.setEnabled(not busy and self.repeat_combo.count()>0)
-        for widget in (self.device_refresh_button,self.overview_open_button,self.project_open_button):
+        for widget in (self.device_refresh_button,self.overview_open_button,self.project_open_button,self.project_create_button):
             widget.setEnabled(not busy)
         self.save_btn.setEnabled(not busy and self.project is not None)
         self.log_start_button.setEnabled(not busy and not self.session_log_controller.active)
@@ -498,6 +501,92 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self,"Журнал измерений",f"Ошибка завершения журнала: {type(exc).__name__}: {exc}")
         self._refresh_log_controls()
+
+    def create_project(self):
+        if self.capture_active:
+            return
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Новый проект Awave PhaseAlign")
+        dialog.setMinimumWidth(900)
+        layout=QVBoxLayout(dialog)
+        intro=QLabel("Укажите фактические акустические HPF/LPF каждого излучателя. Для отсутствующего фильтра введите OFF. Проект не будет создан с неподтверждёнными значениями.")
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(intro)
+        form=QFormLayout()
+        name_edit=QLineEdit("Awave A10D")
+        name_edit.setPlaceholderText("Название проекта")
+        form.addRow("Название проекта",name_edit)
+        layout.addLayout(form)
+        grid=QGridLayout()
+        grid.addWidget(QLabel("Физический излучатель"),0,0)
+        grid.addWidget(QLabel("Акустический HPF"),0,1)
+        grid.addWidget(QLabel("Акустический LPF"),0,2)
+        entries=[]
+        for row,label in enumerate(A10D_EMITTER_LABELS,1):
+            grid.addWidget(QLabel(label),row,0)
+            hpf=QLineEdit()
+            lpf=QLineEdit()
+            hpf.setPlaceholderText("OFF или 400; Linkwitz-Riley; 24")
+            lpf.setPlaceholderText("OFF или 400; Linkwitz-Riley; 24")
+            if row in (1,2):
+                hpf.setText("400; Linkwitz-Riley; 24")
+                lpf.setText("OFF")
+            grid.addWidget(hpf,row,1)
+            grid.addWidget(lpf,row,2)
+            entries.append((hpf,lpf))
+        layout.addLayout(grid)
+        note=QLabel("Формат: частота в Hz; точное обозначение типа фильтра; крутизна в dB/oct. CH1 и CH2 предварительно заполнены согласованным HPF 400 Hz LR24; проверьте значения перед созданием.")
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        layout.addWidget(note)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Create|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        name=name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self,"Новый проект","Введите название проекта.")
+            return
+        try:
+            values=tuple((hpf.text(),lpf.text()) for hpf,lpf in entries)
+            workflow=build_initial_workflow(values)
+        except Exception as exc:
+            QMessageBox.warning(self,"Проверьте акустические кроссоверы",str(exc))
+            return
+        path,_=QFileDialog.getSaveFileName(
+            self,"Сохранить новый проект",f"{name}.awaveproj",
+            "Проекты Awave PhaseAlign (*.awaveproj)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".awaveproj"):
+            path += ".awaveproj"
+        try:
+            candidate=A10DProjectAutosave.create(Path(path),name=name,workflow=workflow)
+        except Exception as exc:
+            QMessageBox.critical(self,"Не удалось создать проект",f"{type(exc).__name__}: {exc}")
+            return
+        previous=self.project
+        if previous is not None:
+            try:
+                previous.close()
+            except ProjectAutosaveError as exc:
+                candidate.close()
+                QMessageBox.critical(self,"Сохранение текущего проекта",f"Новый проект не активирован: текущий проект не удалось сохранить.\\n\\n{exc}")
+                return
+        self.project=candidate
+        if self.session_log_controller.active:
+            try:
+                self._attach_logger_to_project(self.session_log_controller._logger)
+                self.session_log_controller.event("project_created",project_name=name)
+            except Exception as exc:
+                QMessageBox.warning(self,"Журнал измерений",f"Проект создан, но журнал не подключён: {exc}")
+        self._update_project()
+        self.statusBar().showMessage(f"Создан проект · {Path(path).name} · автосохранение активно")
+        self.select_page(2)
 
     def open_project(self):
         if self.capture_active:

@@ -229,3 +229,39 @@ def test_repeat_capture_setup_is_read_only_until_user_starts_capture():
     protocol = prepare_session_capture(session, output)
     assert protocol.sweep_channel == "left"
     assert session.state is MeasurementState.PLAYBACK_CAPTURE
+
+
+
+def test_project_setup_parses_explicit_acoustic_filter_entries():
+    import pytest
+    from awave_phasealign.ui.project_setup import parse_acoustic_filter_entry
+
+    assert parse_acoustic_filter_entry(" OFF ") is None
+    item = parse_acoustic_filter_entry("400; Linkwitz-Riley; 24")
+    assert item.frequency_hz == 400
+    assert item.filter_type == "Linkwitz-Riley"
+    assert item.slope_db_oct == 24
+    with pytest.raises(ValueError, match="OFF"):
+        parse_acoustic_filter_entry("400; Linkwitz-Riley")
+    with pytest.raises(ValueError, match="numeric"):
+        parse_acoustic_filter_entry("four hundred; LR; 24")
+
+
+def test_initial_project_workflow_requires_seven_explicit_crossover_rows():
+    import pytest
+    from awave_phasealign.ui.project_setup import build_initial_workflow
+
+    with pytest.raises(ValueError, match="seven"):
+        build_initial_workflow((("OFF", "OFF"),))
+    entries = (
+        ("400; Linkwitz-Riley; 24", "OFF"),
+        ("400; Linkwitz-Riley; 24", "OFF"),
+        ("70; Linkwitz-Riley; 24", "400; Linkwitz-Riley; 24"),
+        ("70; Linkwitz-Riley; 24", "400; Linkwitz-Riley; 24"),
+        ("OFF", "OFF"),
+        ("OFF", "OFF"),
+        ("OFF", "70; Linkwitz-Riley; 24"),
+    )
+    workflow = build_initial_workflow(entries)
+    assert workflow.current_stage.stage_id == "record-acoustic-crossover-baseline"
+    assert len(workflow.stages) == 12
