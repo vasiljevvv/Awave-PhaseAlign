@@ -127,6 +127,39 @@ def test_project_setup_records_and_restores_explicit_initial_dsp_baseline():
     assert values["dsp.output_7.phase_rotation_deg"] == values["dsp.output_8.phase_rotation_deg"]
 
 
+def test_confirmed_dsp_state_uses_latest_snapshot_after_initial_baseline():
+    from awave_phasealign.guided_workflow import WorkflowAction, WorkflowStage
+    from awave_phasealign.ui.project_setup import (
+        build_initial_workflow, confirmed_dsp_state_from_workflow,
+    )
+
+    crossovers = tuple(("OFF", "OFF") for _ in range(7))
+    baseline = tuple(("1.0", 0, 0) for _ in range(7))
+    workflow = build_initial_workflow(crossovers, dsp_baseline_entries=baseline)
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    workflow.advance()
+
+    # A later, user-confirmed physical adjustment supersedes the initial delay.
+    update = WorkflowStage(
+        "test-later-delay", "Later delay",
+        (WorkflowAction(
+            "change-ch1-delay", "dsp.output_1.delay_ms", "dsp",
+            "Apply confirmed delay", 2.75,
+        ),),
+    )
+    # Complete the existing workflow in order, then append the deferred stage.
+    while not workflow.is_complete:
+        if workflow.pending_actions:
+            workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+        workflow.advance()
+    workflow.append_stages((update,))
+    workflow.confirm_current_stage(("change-ch1-delay",))
+
+    restored = confirmed_dsp_state_from_workflow(workflow)
+    assert restored.as_emitter_dict()[0].delay_ms == 2.75
+    assert restored.as_emitter_dict()[1].delay_ms == 1.0
+
+
 @pytest.mark.parametrize(
     "bad_row",
     [

@@ -97,7 +97,9 @@ def confirmed_dsp_state_from_workflow(workflow: GuidedWorkflow) -> A10DDSPState:
     """Restore a complete DSP state only after the baseline stage was acknowledged."""
     if not isinstance(workflow, GuidedWorkflow):
         raise TypeError("workflow must be a GuidedWorkflow")
-    workflow.require_stage_confirmation("confirm-initial-dsp-baseline")
+    # The initial baseline is historical evidence: later confirmed DSP
+    # adjustments legitimately replace some values in the live snapshot.
+    workflow.require_stage_acknowledgement("confirm-initial-dsp-baseline")
     state = A10DDSPState.from_snapshot_values(
         workflow.confirmed_snapshot.as_dict(), user_confirmed=True,
     )

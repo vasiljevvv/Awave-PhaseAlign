@@ -213,6 +213,30 @@ def test_guided_workflow_restores_history_after_later_stage_overwrites_route():
     restored.require_stage_confirmation("route-right")
 
 
+def test_historical_stage_acknowledgement_survives_later_configuration_changes():
+    stages = (
+        WorkflowStage(
+            "initial-dsp", "Initial DSP baseline",
+            (WorkflowAction("initial-delay", "dsp.output_1.delay_ms", "dsp", "Record delay", 1.0),),
+        ),
+        WorkflowStage(
+            "adjust-delay", "Measured delay adjustment",
+            (WorkflowAction("adjusted-delay", "dsp.output_1.delay_ms", "dsp", "Apply measured delay", 2.5),),
+        ),
+    )
+    workflow = GuidedWorkflow(stages)
+    workflow.confirm_current_stage(("initial-delay",))
+    workflow.advance()
+    workflow.confirm_current_stage(("adjusted-delay",))
+
+    # The original stage remains acknowledged, but its old value is no longer
+    # the current DSP value. The strict gate must still reject it as current.
+    workflow.require_stage_acknowledgement("initial-dsp")
+    with pytest.raises(RuntimeError, match="configuration has since changed"):
+        workflow.require_stage_confirmation("initial-dsp")
+    assert workflow.confirmed_snapshot.as_dict()["dsp.output_1.delay_ms"] == 2.5
+
+
 def test_guided_workflow_records_stage_confirmation_and_advance(tmp_path):
     import json
     from awave_phasealign.session_logging import SessionLogger

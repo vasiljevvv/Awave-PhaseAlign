@@ -382,6 +382,35 @@ class GuidedWorkflow:
                 f"confirmed stage configuration has since changed: {stage_id}"
             )
 
+    def require_stage_acknowledgement(self, stage_id: str) -> WorkflowJournalEntry:
+        """Require historical acknowledgement without requiring its values to remain current.
+
+        Use this only for evidence that a prerequisite was completed. Call
+        require_stage_confirmation() when the stage's configuration must still
+        match the current snapshot (for example, an active routing setup).
+        """
+        if not isinstance(stage_id, str) or not stage_id.strip():
+            raise ValueError("stage_id must be a non-empty string")
+        stage = next((item for item in self._stages if item.stage_id == stage_id), None)
+        if stage is None:
+            raise ValueError(f"unknown workflow stage: {stage_id}")
+        entry = next((item for item in self._journal if item.stage_id == stage_id), None)
+        if entry is None:
+            raise RuntimeError(f"required stage has not been acknowledged: {stage_id}")
+        if entry.acknowledgement == "already_confirmed":
+            if (not stage.auto_confirm_if_unchanged
+                    or entry.acknowledged_action_ids or entry.changed_keys):
+                raise RuntimeError(f"invalid automatic acknowledgement for stage: {stage_id}")
+        elif entry.acknowledgement == "user_confirmed":
+            action_ids = {action.action_id for action in stage.actions}
+            stage_keys = {action.key for action in stage.actions}
+            if (not set(entry.acknowledged_action_ids).issubset(action_ids)
+                    or not set(entry.changed_keys).issubset(stage_keys)):
+                raise RuntimeError(f"invalid acknowledgement record for stage: {stage_id}")
+        else:
+            raise RuntimeError(f"unsupported acknowledgement type for stage: {stage_id}")
+        return entry
+
     def to_dict(self) -> dict:
         return {
             "schema_version": SCHEMA_VERSION,
