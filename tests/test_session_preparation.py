@@ -114,7 +114,7 @@ def test_session_preparation_rejects_missing_route_confirmation():
     )))
     workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
     workflow.advance()
-    with pytest.raises(SessionPreparationError, match="confirm the individual DSP routing"):
+    with pytest.raises(SessionPreparationError, match="confirm the individual DSP route stage"):
         prepare_a10d_emitter_session(workflow, 0, **_evidence((workflow, *data[1:])))
 
 

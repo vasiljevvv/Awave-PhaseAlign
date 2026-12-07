@@ -92,7 +92,7 @@ def build_a10d_summation_context(
     coordinate. The same description and fixed-position attestation must be
     used for all seven individual sweeps.
     """
-    from .session_preparation import _confirmed_route
+    from .session_preparation import SessionPreparationError, _confirmed_route
 
     if type(emitter_index) is not int or not 0 <= emitter_index < 7:
         raise MeasurementContextError("emitter_index must be from 0 through 6")
@@ -145,7 +145,10 @@ def build_a10d_summation_context(
 
     # The route validator proves that the right-CDT reference marker path is
     # explicitly confirmed for the current individual-emitter stage.
-    _confirmed_route(workflow, emitter_index)
+    try:
+        _confirmed_route(workflow, emitter_index)
+    except SessionPreparationError as exc:
+        raise MeasurementContextError(str(exc)) from exc
     dsp_fingerprint = current_dsp_state.fingerprint()
     calibration_identity = {
         "fingerprint": microphone_calibration.fingerprint,
