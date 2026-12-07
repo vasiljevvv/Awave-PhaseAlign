@@ -18,7 +18,10 @@ from .guided_workflow import GuidedWorkflow, WorkflowAction, WorkflowStage
 from .summation_diagnostics import A10D_SUMMATION_GROUPS
 from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 from .a10d_dsp_state import A10DDSPState
-from .physical_delay import (\n    PhysicalDelaySolution,\n    derive_acoustic_delay_targets_from_sessions,\n)
+from .physical_delay import (
+    PhysicalDelaySolution,
+    derive_acoustic_delay_targets_from_sessions,
+)
 
 _PHYSICAL_DELAY_STAGE_ID = "apply-physical-arrival-delays"
 
