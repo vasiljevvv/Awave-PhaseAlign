@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
     QMessageBox, QPushButton, QStackedWidget, QStatusBar, QVBoxLayout,
     QWidget, QStyle, QDialog, QDialogButtonBox, QGridLayout, QLineEdit,
-    QFormLayout,
+    QFormLayout, QListWidget, QListWidgetItem,
 )
 
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
@@ -132,6 +132,14 @@ class MainWindow(QMainWindow):
         self.project_open_button=QPushButton("Открыть .awaveproj"); self.project_open_button.setObjectName("primary"); self.project_open_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); self.project_open_button.clicked.connect(self.open_project)
         self.save_btn=QPushButton("Сохранить контрольную точку"); self.save_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.save_btn.clicked.connect(self.save_project); self.save_btn.setEnabled(False)
         buttons.addWidget(self.project_create_button); buttons.addWidget(self.project_open_button); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
+        guided=SectionCard("Текущий этап настройки","Ручные действия на DSP. Программа фиксирует подтверждение, но не изменяет DSP.")
+        self.stage_title=QLabel("Проект не открыт"); self.stage_title.setObjectName("cardTitle")
+        self.stage_status=QLabel("Создайте или откройте проект, чтобы увидеть последовательность настройки."); self.stage_status.setObjectName("muted"); self.stage_status.setWordWrap(True)
+        self.stage_actions=QListWidget(); self.stage_actions.setMinimumHeight(190)
+        self.stage_confirm_button=QPushButton("Подтвердить выполненные действия"); self.stage_confirm_button.setObjectName("primary"); self.stage_confirm_button.clicked.connect(self._confirm_guided_stage)
+        self.stage_advance_button=QPushButton("Следующий этап"); self.stage_advance_button.setEnabled(False); self.stage_advance_button.clicked.connect(self._advance_guided_stage)
+        stage_buttons=QHBoxLayout(); stage_buttons.addWidget(self.stage_confirm_button); stage_buttons.addWidget(self.stage_advance_button); stage_buttons.addStretch(1)
+        guided.body.addWidget(self.stage_title); guided.body.addWidget(self.stage_status); guided.body.addWidget(self.stage_actions); guided.body.addLayout(stage_buttons); layout.addWidget(guided)
         logging=SectionCard("Журнал измерений","Структурированные события проекта, маршрутизации, калибровки и захватов")
         self.log_status_label=QLabel("Журнал не запущен. Выберите папку для сохранения JSONL."); self.log_status_label.setObjectName("muted"); self.log_status_label.setWordWrap(True)
         self.log_start_button=QPushButton("Выбрать папку журнала"); self.log_start_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.log_start_button.clicked.connect(self._start_session_log)
@@ -443,6 +451,76 @@ class MainWindow(QMainWindow):
         for session in project.sessions:
             session.set_session_logger(logger)
 
+    def _refresh_guided_stage(self):
+        if not hasattr(self,"stage_actions"):
+            return
+        self.stage_actions.clear()
+        if self.project is None:
+            self.stage_title.setText("Проект не открыт")
+            self.stage_status.setText("Создайте или откройте проект, чтобы увидеть последовательность настройки.")
+            self.stage_confirm_button.setEnabled(False)
+            self.stage_advance_button.setEnabled(False)
+            return
+        workflow=self.project.project.workflow
+        if workflow.is_complete:
+            self.stage_title.setText("Последовательность завершена")
+            self.stage_status.setText("Все текущие этапы подтверждены. Следующие этапы появятся после получения и анализа необходимых измерений.")
+            self.stage_confirm_button.setEnabled(False)
+            self.stage_advance_button.setEnabled(False)
+            return
+        stage=workflow.current_stage
+        pending=workflow.pending_actions
+        confirmed=workflow.current_stage_confirmed
+        self.stage_title.setText(stage.title)
+        self.stage_status.setText(
+            f"Этап {len(workflow.journal)+1} · "
+            + ("Выполнение подтверждено. Перейдите дальше." if confirmed else
+               f"Требуется подтвердить действий: {len(pending)}. Отметьте только то, что действительно выполнено на DSP.")
+        )
+        for action in pending:
+            value_text=str(action.desired_value)
+            if len(value_text)>240:
+                value_text=value_text[:237]+"..."
+            item=QListWidgetItem(f"{action.category.upper()} · {action.instruction}\\nОжидаемая запись: {value_text}")
+            item.setData(Qt.ItemDataRole.UserRole,action.action_id)
+            item.setFlags(item.flags()|Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.stage_actions.addItem(item)
+        self.stage_confirm_button.setEnabled(not confirmed and bool(pending))
+        self.stage_advance_button.setEnabled(confirmed)
+
+    def _confirm_guided_stage(self):
+        if self.project is None or self.capture_active:
+            return
+        workflow=self.project.project.workflow
+        checked=tuple(
+            self.stage_actions.item(index).data(Qt.ItemDataRole.UserRole)
+            for index in range(self.stage_actions.count())
+            if self.stage_actions.item(index).checkState()==Qt.CheckState.Checked
+        )
+        try:
+            workflow.confirm_current_stage(checked)
+        except Exception as exc:
+            QMessageBox.warning(self,"Этап не подтверждён",str(exc))
+            return
+        self._update_project()
+        self.statusBar().showMessage("Выполнение этапа зафиксировано в проекте")
+
+    def _advance_guided_stage(self):
+        if self.project is None or self.capture_active:
+            return
+        try:
+            self.project.project.workflow.advance()
+        except Exception as exc:
+            QMessageBox.warning(self,"Переход невозможен",str(exc))
+            return
+        self._update_project()
+        workflow=self.project.project.workflow
+        self.statusBar().showMessage(
+            "Последовательность завершена" if workflow.is_complete
+            else f"Следующий этап: {workflow.current_stage.title}"
+        )
+
     def _refresh_log_controls(self):
         if not hasattr(self,"log_status_label"):
             return
@@ -633,6 +711,7 @@ class MainWindow(QMainWindow):
             if item.widget(): item.widget().deleteLater()
         for card in cards: self.metrics.addWidget(card,1)
         self._refresh_session_inspector()
+        self._refresh_guided_stage()
         self._refresh_log_controls()
 
     def closeEvent(self,event):
