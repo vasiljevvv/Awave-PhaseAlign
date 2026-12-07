@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+from importlib import resources
 from pathlib import Path
 import re
 
@@ -177,10 +178,21 @@ def parse_microphone_calibration(
             values = [float(part) for part in fields]
         except ValueError:
             lowered = line.lower()
+            # REW text export used by the supplied EM-01 files:
+            #   X    Y
+            #   Hz   dB
+            # followed by two numeric columns.
+            if not header_seen and re.fullmatch(r"x\s+y", lowered):
+                header_seen = True
+                continue
+            unit_header = re.fullmatch(r"(hz|khz)\s+db", lowered)
+            if header_seen and not rows and unit_header:
+                metadata["frequency_unit"] = unit_header.group(1)
+                continue
             if not header_seen and "freq" in lowered and ("db" in lowered or "spl" in lowered):
                 header_seen = True
                 continue
-            raise MicrophoneCalibrationError(f"unrecognized text at line {line_number}")
+            raise MicrophoneCalibrationError(f"unrecognized text at line {line_number}")")
         if len(values) not in {2, 3}:
             raise MicrophoneCalibrationError(f"line {line_number} must contain 2 or 3 numeric columns")
         if column_count is None:
@@ -265,4 +277,27 @@ def load_microphone_calibration(
         raise MicrophoneCalibrationError(f"cannot read calibration file: {exc}") from exc
     return parse_microphone_calibration(
         content, source_name=source.name, orientation_deg=orientation_deg,
+    )
+
+
+def load_builtin_em01_calibration(*, orientation_deg: int) -> MicrophoneCalibration:
+    """Load the supplied EM-01 0° or 90° correction curve bundled with the app.
+
+    Orientation is deliberately explicit: the two supplied curves are not
+    interchangeable. These files contain magnitude correction only, not
+    microphone sensitivity or phase calibration.
+    """
+    if type(orientation_deg) is not int or orientation_deg not in {0, 90}:
+        raise MicrophoneCalibrationError("select EM-01 orientation 0° or 90°")
+    filename = f"2614211459_{orientation_deg}.txt"
+    try:
+        content = resources.files("awave_phasealign").joinpath(
+            "resources", "microphone_calibration", filename,
+        ).read_bytes()
+    except OSError as exc:
+        raise MicrophoneCalibrationError(
+            f"bundled EM-01 {orientation_deg}° calibration resource is unavailable"
+        ) from exc
+    return parse_microphone_calibration(
+        content, source_name=filename, orientation_deg=orientation_deg,
     )

@@ -72,7 +72,8 @@ def test_session_preparation_requires_confirmed_emitter_route_and_preserves_a10d
     data = _fixtures()
     workflow = data[0]
     # Route 0 is the current, explicitly confirmed route in this fixture.
-    session = prepare_a10d_emitter_session(workflow, 0, **_evidence(data))
+    evidence = _evidence(data)
+    session = prepare_a10d_emitter_session(workflow, 0, **evidence)
     assert session.speaker_id == "a10d_emitter_0"
     assert session.channel_group == (1,)
     assert session.sweep_channel == "left"

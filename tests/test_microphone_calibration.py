@@ -6,6 +6,7 @@ import pytest
 from awave_phasealign.microphone_calibration import (
     MicrophoneCalibrationError,
     parse_microphone_calibration,
+    load_builtin_em01_calibration,
 )
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse
 
@@ -20,6 +21,32 @@ def _curve(*, phase=True, orientation=0):
     for f, m, p in values:
         rows.append(f"{f},{m}" + (f",{p}" if phase else ""))
     return "\n".join(rows)
+
+
+def test_parse_rew_xy_hz_db_header_used_by_em01_files():
+    calibration = parse_microphone_calibration(
+        "X    Y\nHz    dB\n20.7725947521866 0.4658213715343\n"
+        "21.0605552492953 0.4178120500571\n21.3525076043729 0.3700881288920",
+        source_name="2614211459_0.txt", orientation_deg=0,
+    )
+    assert calibration.frequency_range_hz == pytest.approx((20.7725947521866, 21.3525076043729))
+    assert calibration.phase_deg is None
+    assert calibration.sensitivity_dbfs_per_pa is None
+
+
+def test_bundled_em01_orientation_curves_match_supplied_files():
+    zero = load_builtin_em01_calibration(orientation_deg=0)
+    ninety = load_builtin_em01_calibration(orientation_deg=90)
+    assert len(zero.frequencies_hz) == len(ninety.frequencies_hz) == 500
+    assert zero.frequency_range_hz == pytest.approx((20.7725947521866, 20000.7288629738))
+    assert ninety.frequency_range_hz == pytest.approx(zero.frequency_range_hz)
+    assert zero.frequencies_hz == ninety.frequencies_hz
+    assert zero.source_sha256 == "9bc540cb72eb7d73aee89ba1285f052ae199c4d429c16db520860af28cabb0b1"
+    assert ninety.source_sha256 == "3bad6c7c37e955ec5f27e3b690bc5ed61faf8e0956fc074dfa1fe7d6ec38d65a"
+    assert zero.orientation_deg == 0 and ninety.orientation_deg == 90
+    assert zero.phase_deg is None and ninety.phase_deg is None
+    assert zero.sensitivity_dbfs_per_pa is None and ninety.sensitivity_dbfs_per_pa is None
+    assert zero.magnitude_db != ninety.magnitude_db
 
 
 def test_parse_magnitude_and_phase_calibration():
