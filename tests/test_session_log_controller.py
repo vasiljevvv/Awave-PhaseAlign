@@ -12,11 +12,13 @@ def test_controller_uses_directory_selected_by_user_and_stops(tmp_path):
     assert logger is not None
     assert controller.active
     assert controller.status == "recording"
+    assert controller.logger is logger
     assert controller.log_path.parent == tmp_path
     controller.event("ui_action", action="start_measurement")
     path = controller.stop()
     assert path == logger.path
     assert not controller.active
+    assert controller.logger is None
     assert controller.status == "stopped"
     assert controller.log_path == path
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]

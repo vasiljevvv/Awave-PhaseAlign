@@ -41,11 +41,12 @@ class _FormatProbe(QRunnable):
 
 class _CaptureTask(QRunnable):
     def __init__(self, backend, input_device, output_device, input_format,
-                 output_format, protocol, session, input_channel):
+                 output_format, protocol, session, input_channel, session_logger=None):
         super().__init__()
         self.backend=backend; self.input_device=input_device; self.output_device=output_device
         self.input_format=input_format; self.output_format=output_format
         self.protocol=protocol; self.session=session; self.input_channel=input_channel
+        self.session_logger=session_logger
         self.cancel_event=threading.Event(); self.signals=_Signals()
 
     def run(self):
@@ -56,6 +57,7 @@ class _CaptureTask(QRunnable):
                 output_format=self.output_format, protocol=self.protocol,
                 session=self.session, context_fingerprint=self.session.context_fingerprint,
                 input_channel=self.input_channel, cancel_event=self.cancel_event,
+                session_logger=self.session_logger,
             )
             self.signals.done.emit(result)
         except Exception as exc:
@@ -466,8 +468,11 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self,"Измерение не готово",str(exc))
             self._update_capture_controls()
             return
-        task=_CaptureTask(self.backend,input_device,output_device,input_format,
-                          output_format,protocol,session,input_channel)
+        task=_CaptureTask(
+            self.backend,input_device,output_device,input_format,
+            output_format,protocol,session,input_channel,
+            session_logger=self.session_log_controller.logger,
+        )
         task.signals.done.connect(self._capture_done)
         task.signals.failed.connect(self._capture_failed)
         self.capture_task=task
@@ -486,19 +491,27 @@ class MainWindow(QMainWindow):
         self._set_capture_busy(False)
         self._refresh_session_inspector()
         self.capture_readiness.setText(
-            f"Захват завершён. Контроль потока: {'пройден' if result.integrity.accepted else 'отклонён'}; "
+            f"Захват завершён. Quality Gate: принят; контроль потока: "
+            f"{'пройден' if result.integrity.accepted else 'отклонён'}; "
             f"состояние сессии: {self._selected_session().state.value if self._selected_session() else '—'}."
         )
-        self.statusBar().showMessage("Измерительный повтор записан и обработан")
+        self.capture_readiness.setObjectName("good")
+        self.statusBar().showMessage("Повтор принят: измерение прошло Quality Gate")
         self._update_project()
 
     def _capture_failed(self,error_type,message):
         self.capture_task=None
         self._set_capture_busy(False)
         self._refresh_session_inspector()
-        self.capture_readiness.setText(f"{error_type}: {message}")
-        self.capture_readiness.setObjectName("warn")
-        self.statusBar().showMessage("Измерительный захват не принят")
+        if error_type == "CaptureCancelledError":
+            self.capture_readiness.setText("Измерение отменено пользователем. Повтор не принят.")
+            self.capture_readiness.setObjectName("muted")
+            self.statusBar().showMessage("Захват отменён; повтор не засчитан")
+        else:
+            self.capture_readiness.setText(f"{error_type}: {message}")
+            self.capture_readiness.setObjectName("warn")
+            self.statusBar().showMessage("Измерительный захват не принят")
+        self._update_project()
 
     def _attach_logger_to_project(self, logger):
         if self.project is None:

@@ -26,6 +26,11 @@ class SessionLogController:
         return self._logger is not None
 
     @property
+    def logger(self) -> SessionLogger | None:
+        """Return the active logger for operations running under this controller."""
+        return self._logger
+
+    @property
     def log_path(self) -> Path | None:
         return self._logger.path if self._logger is not None else self._last_log_path
 

@@ -30,3 +30,32 @@ def test_desktop_window_builds_with_real_pyside_widgets_without_audio_hardware()
     finally:
         window.close()
         app.processEvents()
+
+
+
+def test_capture_task_forwards_the_active_session_logger(monkeypatch):
+    pytest.importorskip("PySide6")
+    from types import SimpleNamespace
+
+    from awave_phasealign.ui import main_window
+
+    logger = object()
+    captured = {}
+    result = object()
+
+    def fake_execute_protocol_capture(backend, **kwargs):
+        captured.update(kwargs)
+        return result
+
+    monkeypatch.setattr(
+        main_window, "execute_protocol_capture", fake_execute_protocol_capture
+    )
+    session = SimpleNamespace(context_fingerprint="capture-context")
+    task = main_window._CaptureTask(
+        object(), object(), object(), object(), object(), object(),
+        session, 0, session_logger=logger,
+    )
+    task.run()
+
+    assert captured["session_logger"] is logger
+    assert captured["context_fingerprint"] == "capture-context"
