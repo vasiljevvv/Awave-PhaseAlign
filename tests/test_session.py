@@ -745,3 +745,23 @@ def test_measurement_session_rejects_invalid_runtime_logger():
     session = MeasurementSession("speaker", context_fingerprint="ctx")
     with pytest.raises(TypeError, match="event"):
         session.set_session_logger(object())
+
+
+
+def test_session_capture_retry_preserves_prior_accepted_measurements():
+    session = _ready_session(required_repeats=2)
+    assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
+    assert session.completed_repeats == 1
+    session.start_repeat_measurement()
+    session.record_capture_failure("synthetic transient capture failure")
+    assert session.state is MeasurementState.RETRY
+
+    session.resume_capture_after_retry()
+
+    assert session.state is MeasurementState.PLAYBACK_CAPTURE
+    assert session.completed_repeats == 1
+    assert len(session.responses) == 1
+    assert session.selected_level_dbfs == -36.0
+    assert session.record_capture(_analysis(), context_fingerprint="setup-v1")
+    assert session.state is MeasurementState.REPEATABILITY_CHECK
+    assert len(session.responses) == 2

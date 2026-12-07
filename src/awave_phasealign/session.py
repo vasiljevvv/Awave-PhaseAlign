@@ -512,6 +512,18 @@ class MeasurementSession:
             )
         self._notify_change("level_calibration_finished")
 
+    def resume_capture_after_retry(self) -> None:
+        """Resume a rejected attempt while preserving accepted FRFs and calibration."""
+        self.validate_guided_routing()
+        self._workflow.resume_capture_after_retry()
+        if self._session_logger is not None:
+            self._session_logger.event(
+                "capture_retry_resumed", speaker_id=self.speaker_id,
+                completed_repeats=self.completed_repeats,
+                remaining_repeats=self.remaining_repeats,
+            )
+        self._notify_change("capture_retry_resumed")
+
     def start_repeat_measurement(self) -> None:
         self.validate_guided_routing()
         self._workflow.start_repeat_measurement()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import dataclass
 import threading
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Qt
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
-from ..capture_pipeline import execute_protocol_capture, CaptureCancelledError
+from ..capture_pipeline import execute_protocol_capture, CaptureCancelledError, CapturePipelineError
 from ..level_calibration import calibrate_playback_level
 from ..level_probe_capture import build_band_limited_level_probe, execute_level_probe_capture
 from ..measurement_context import build_a10d_summation_context
@@ -133,6 +134,125 @@ class _LevelCalibrationTask(QRunnable):
             )
             self.session.validate_guided_routing()
             self.signals.done.emit(result)
+        except Exception as exc:
+            self.signals.failed.emit(type(exc).__name__,str(exc))
+
+
+
+@dataclass(frozen=True)
+class _AutomaticMeasurementResult:
+    captures: tuple
+    repeatability: object
+    total_attempts: int
+    retry_count: int
+
+
+@dataclass(frozen=True)
+class _AutomaticMeasurementProgress:
+    completed_repeats: int
+    required_repeats: int
+    attempt: int
+    max_attempts: int
+    message: str
+
+
+class _AutomaticMeasurementTask(QRunnable):
+    """Acquire the complete repeat series with bounded retries and one final assessment."""
+    MAX_ATTEMPTS_PER_REPEAT = 3
+
+    def __init__(self, backend, input_device, output_device, input_format,
+                 output_format, initial_protocol, session, input_channel,
+                 session_logger=None, microphone_calibration=None):
+        super().__init__()
+        self.backend=backend
+        self.input_device=input_device
+        self.output_device=output_device
+        self.input_format=input_format
+        self.output_format=output_format
+        self.initial_protocol=initial_protocol
+        self.session=session
+        self.input_channel=input_channel
+        self.session_logger=session_logger
+        self.microphone_calibration=microphone_calibration
+        self.cancel_event=threading.Event()
+        self.signals=_Signals()
+
+    def run(self):
+        captures=[]
+        total_attempts=0
+        retry_count=0
+        protocol=self.initial_protocol
+        try:
+            self.session.validate_guided_routing()
+            while self.session.completed_repeats < self.session.required_repeats:
+                if self.cancel_event.is_set():
+                    raise CaptureCancelledError("automatic measurement cancelled by user")
+                if protocol is None:
+                    protocol=prepare_session_capture(self.session,self.output_format)
+                attempt=0
+                while True:
+                    if self.cancel_event.is_set():
+                        raise CaptureCancelledError("automatic measurement cancelled by user")
+                    attempt+=1
+                    total_attempts+=1
+                    self.signals.progress.emit(_AutomaticMeasurementProgress(
+                        self.session.completed_repeats,
+                        self.session.required_repeats,
+                        attempt,self.MAX_ATTEMPTS_PER_REPEAT,
+                        f"Повтор {self.session.completed_repeats+1}/{self.session.required_repeats}: попытка {attempt}/{self.MAX_ATTEMPTS_PER_REPEAT}",
+                    ))
+                    try:
+                        result=execute_protocol_capture(
+                            self.backend,
+                            input_device=self.input_device,
+                            output_device=self.output_device,
+                            input_format=self.input_format,
+                            output_format=self.output_format,
+                            protocol=protocol,
+                            session=self.session,
+                            context_fingerprint=self.session.context_fingerprint,
+                            input_channel=self.input_channel,
+                            cancel_event=self.cancel_event,
+                            session_logger=self.session_logger,
+                            microphone_calibration=self.microphone_calibration,
+                        )
+                    except CaptureCancelledError:
+                        if (self.session.state.value=="retry"
+                                and self.session.completed_repeats < self.session.required_repeats):
+                            self.session.resume_capture_after_retry()
+                        raise
+                    except CapturePipelineError as exc:
+                        if (self.session.state.value=="retry"
+                                and self.session.completed_repeats < self.session.required_repeats):
+                            self.session.resume_capture_after_retry()
+                        else:
+                            raise
+                        if attempt >= self.MAX_ATTEMPTS_PER_REPEAT:
+                            raise CapturePipelineError(
+                                f"Повтор {self.session.completed_repeats+1} не прошёл контроль после {attempt} попыток: {exc}",
+                                integrity=exc.integrity,
+                            ) from exc
+                        retry_count+=1
+                        self.signals.progress.emit(_AutomaticMeasurementProgress(
+                            self.session.completed_repeats,
+                            self.session.required_repeats,
+                            attempt,self.MAX_ATTEMPTS_PER_REPEAT,
+                            f"Попытка отклонена: {exc}. Автоматический повтор без сброса серии.",
+                        ))
+                        continue
+                    captures.append(result)
+                    protocol=None
+                    self.signals.progress.emit(_AutomaticMeasurementProgress(
+                        self.session.completed_repeats,
+                        self.session.required_repeats,
+                        attempt,self.MAX_ATTEMPTS_PER_REPEAT,
+                        f"Принят повтор {self.session.completed_repeats}/{self.session.required_repeats}",
+                    ))
+                    break
+            repeatability=self.session.assess_series()
+            self.signals.done.emit(_AutomaticMeasurementResult(
+                tuple(captures),repeatability,total_attempts,retry_count,
+            ))
         except Exception as exc:
             self.signals.failed.emit(type(exc).__name__,str(exc))
 
@@ -277,7 +397,7 @@ class MainWindow(QMainWindow):
         self.export_ir_button.clicked.connect(self._export_selected_rew_ir)
         rew_actions.addWidget(self.export_frd_button); rew_actions.addWidget(self.export_ir_button); rew_actions.addStretch(1)
         details.body.addLayout(rew_actions); layout.addWidget(details)
-        capture=SectionCard("Измерительный захват","Один запуск — один повтор. Маршрут DSP и калибровка должны быть подтверждены заранее.")
+        capture=SectionCard("Автоматическая измерительная серия","Три принятых повтора · до двух повторных попыток на каждый · одинаковые DSP, уровень, микрофон и маршрут.")
         self.capture_readiness=QLabel("Откройте проект и выберите подготовленную сессию."); self.capture_readiness.setObjectName("muted"); self.capture_readiness.setWordWrap(True); capture.body.addWidget(self.capture_readiness)
         capture_actions=QHBoxLayout()
         self.prepare_session_button=QPushButton("Подготовить сессию")
@@ -288,7 +408,7 @@ class MainWindow(QMainWindow):
         self.level_calibration_button.setEnabled(False)
         self.level_calibration_button.clicked.connect(self._start_level_calibration)
         capture_actions.addWidget(self.level_calibration_button)
-        self.capture_button=QPushButton("Записать один повтор"); self.capture_button.setObjectName("primary"); self.capture_button.setEnabled(False); self.capture_button.clicked.connect(self._start_capture)
+        self.capture_button=QPushButton("Запустить автоматическую серию"); self.capture_button.setObjectName("primary"); self.capture_button.setEnabled(False); self.capture_button.clicked.connect(self._start_capture)
         self.capture_stop_button=QPushButton("Остановить"); self.capture_stop_button.setEnabled(False); self.capture_stop_button.clicked.connect(self._stop_capture)
         capture_actions.addWidget(self.capture_button); capture_actions.addWidget(self.capture_stop_button); capture_actions.addStretch(1); capture.body.addLayout(capture_actions); layout.addWidget(capture)
         return page
@@ -1128,13 +1248,16 @@ class MainWindow(QMainWindow):
     def _start_capture(self):
         if self.capture_active:
             return
+        session=self._selected_session()
         try:
+            if session is not None and session.state.value=="retry":
+                session.resume_capture_after_retry()
             session,input_device,output_device,input_format,output_format,protocol,input_channel,microphone_calibration=self._capture_configuration(prepare=True)
         except Exception as exc:
             QMessageBox.warning(self,"Измерение не готово",str(exc))
             self._update_capture_controls()
             return
-        task=_CaptureTask(
+        task=_AutomaticMeasurementTask(
             self.backend,input_device,output_device,input_format,
             output_format,protocol,session,input_channel,
             session_logger=self.session_log_controller.logger,
@@ -1142,9 +1265,11 @@ class MainWindow(QMainWindow):
         )
         task.signals.done.connect(self._capture_done)
         task.signals.failed.connect(self._capture_failed)
+        task.signals.progress.connect(self._capture_progress)
         self.capture_task=task
         self._set_capture_busy(True)
-        self.capture_readiness.setText("Идёт запись: маркер → свип → маркер. Не меняйте громкость, микрофон или маршрут DSP.")
+        self.capture_readiness.setText("Автоматическая серия запущена. Не меняйте громкость, микрофон или маршрут DSP.")
+        self.capture_readiness.setObjectName("muted")
         self.pool.start(task)
 
     def _stop_capture(self):
@@ -1153,17 +1278,38 @@ class MainWindow(QMainWindow):
             self.capture_stop_button.setEnabled(False)
             self.capture_readiness.setText("Остановка запрошена. Потоки будут закрыты безопасно.")
 
+    def _capture_progress(self,progress):
+        self.capture_readiness.setText(
+            f"{progress.message}\nПринято: {progress.completed_repeats}/{progress.required_repeats} · "
+            f"попытка: {progress.attempt}/{progress.max_attempts}"
+        )
+        self.capture_readiness.setObjectName("muted")
+
     def _capture_done(self,result):
         self.capture_task=None
         self._set_capture_busy(False)
         self._refresh_session_inspector()
-        self.capture_readiness.setText(
-            f"Захват завершён. Quality Gate: принят; контроль потока: "
-            f"{'пройден' if result.integrity.accepted else 'отклонён'}; "
-            f"состояние сессии: {self._selected_session().state.value if self._selected_session() else '—'}."
-        )
-        self.capture_readiness.setObjectName("good")
-        self.statusBar().showMessage("Повтор принят: измерение прошло Quality Gate")
+        repeatability=result.repeatability
+        report=repeatability.report
+        if repeatability.accepted and report is not None:
+            self.capture_readiness.setText(
+                f"Серия принята: {report.measurement_count} повторов · "
+                f"разброс АЧХ P95 {report.magnitude_std_p95_db:.3f} dB · "
+                f"разброс фазы P95 {report.phase_std_p95_deg:.2f}° · "
+                f"макс. разброс фазы {report.phase_std_max_deg:.2f}° · "
+                f"согласованность фазы P05 {report.phase_consistency_p05:.4f}. "
+                f"Повторных попыток: {result.retry_count}."
+            )
+            self.capture_readiness.setObjectName("good")
+            self.statusBar().showMessage("Автоматическая серия и проверка повторяемости пройдены")
+        else:
+            reasons="; ".join(repeatability.reasons) or "Повторяемость не удалось оценить."
+            self.capture_readiness.setText(
+                f"Серия записана, но не принята по повторяемости: {reasons}. "
+                "Автоматическая серия не запускается повторно: требуется проверить положение микрофона, шум и стабильность системы."
+            )
+            self.capture_readiness.setObjectName("warn")
+            self.statusBar().showMessage("Серия измерена, но повторяемость не подтверждена")
         self._update_project()
 
     def _capture_failed(self,error_type,message):
@@ -1171,9 +1317,9 @@ class MainWindow(QMainWindow):
         self._set_capture_busy(False)
         self._refresh_session_inspector()
         if error_type == "CaptureCancelledError":
-            self.capture_readiness.setText("Измерение отменено пользователем. Повтор не принят.")
+            self.capture_readiness.setText("Автоматическая серия отменена. Принятые ранее повторы сохранены; незавершённый повтор можно запустить снова.")
             self.capture_readiness.setObjectName("muted")
-            self.statusBar().showMessage("Захват отменён; повтор не засчитан")
+            self.statusBar().showMessage("Серия отменена; принятые повторы сохранены")
         else:
             self.capture_readiness.setText(f"{error_type}: {message}")
             self.capture_readiness.setObjectName("warn")
