@@ -116,26 +116,49 @@ def arrival_latency_from_capture(
         )
     )
     hold = max(1, int(round((hold_duration_ms / 1000.0) * sample_rate)))
-    above = envelope >= threshold
-    if len(above) < hold:
+    if len(envelope) < hold:
         raise ValueError("impulse response is too short for sustained-arrival detection")
-    runs = np.convolve(above.astype(np.int32), np.ones(hold, dtype=np.int32), mode="valid")
-    candidates = np.flatnonzero(runs == hold)
-    if not len(candidates):
-        raise ValueError("no sustained direct-arrival energy was found above the measured noise floor")
-    onset_index = int(candidates[0])
-    if onset_index >= peak_index:
-        raise ValueError("detected acoustic onset does not precede the response peak")
 
-    # Interpolate the local RMS threshold crossing to a fractional sample.
-    # This improves numerical resolution, not waveform-dependent absolute accuracy.
-    onset_position = float(onset_index)
-    if onset_index > 0:
-        previous = float(envelope[onset_index - 1])
-        current = float(envelope[onset_index])
-        if current > previous:
-            fraction = (threshold - previous) / (current - previous)
-            onset_position = onset_index - 1 + float(np.clip(fraction, 0.0, 1.0))
+    def sustained_crossing(level: float) -> float | None:
+        above = envelope >= level
+        runs = np.convolve(above.astype(np.int32), np.ones(hold, dtype=np.int32), mode="valid")
+        candidates = np.flatnonzero(runs == hold)
+        if not len(candidates):
+            return None
+        index = int(candidates[0])
+        if index >= peak_index:
+            return None
+        position = float(index)
+        if index > 0:
+            previous = float(envelope[index - 1])
+            current_value = float(envelope[index])
+            if current_value > previous:
+                fraction = (level - previous) / (current_value - previous)
+                position = index - 1 + float(np.clip(fraction, 0.0, 1.0))
+        return position
+
+    # A single relative threshold can silently jump from a weak direct arrival
+    # to a later, stronger reflection. Probe a decade below and twice above the
+    # requested threshold; if the earliest sustained crossing is not stable,
+    # reject the capture instead of returning a plausible but ambiguous delay.
+    noise_floor = noise_sigma * robust_noise
+    sensitivity_levels = tuple(
+        max(noise_floor, factor * relative_threshold * peak_amplitude)
+        for factor in (0.1, 1.0, 2.0)
+    )
+    sensitivity_positions = tuple(sustained_crossing(level) for level in sensitivity_levels)
+    if any(position is None for position in sensitivity_positions):
+        raise ValueError("arrival onset is not stable across threshold sensitivity checks")
+    spread_ms = (
+        (max(sensitivity_positions) - min(sensitivity_positions))
+        * 1000.0 / sample_rate
+    )
+    if spread_ms > 0.50:
+        raise ValueError(
+            "arrival onset is ambiguous: threshold sensitivity changes the estimated arrival "
+            f"by {spread_ms:.3f} ms"
+        )
+    onset_position = float(sensitivity_positions[1])
     arrival_sample = ir_start + onset_position
     return float((arrival_sample - expected_peak) * 1000.0 / sample_rate)
 
