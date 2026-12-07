@@ -155,6 +155,7 @@ def build_individual_routing_stage(emitter_index: int) -> WorkflowStage:
         f"route-individual-emitter-{emitter_index}",
         f"Маршрутизация: {title}",
         tuple(actions),
+        auto_confirm_if_unchanged=True,
     )
 
 
@@ -179,6 +180,7 @@ def build_group_routing_stage(group_name: str) -> WorkflowStage:
         f"route-group-{group_name}",
         _GROUP_TITLES[group_name],
         tuple(actions),
+        auto_confirm_if_unchanged=True,
     )
 
 
@@ -605,6 +607,7 @@ def build_acoustic_crossover_metadata_stage(configurations) -> WorkflowStage:
                 value,
             ),
         ),
+        auto_confirm_if_unchanged=True,
     )
 
 

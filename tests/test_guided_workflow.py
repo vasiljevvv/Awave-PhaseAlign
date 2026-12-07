@@ -389,3 +389,100 @@ def test_appended_guided_stages_log_full_instructions_and_values(tmp_path):
             "desired_value": -15.0,
         }],
     }]
+
+
+
+def test_unchanged_auto_confirm_stage_advances_without_user_prompt_and_gates_capture():
+    from awave_phasealign.guided_workflow import DSPConfigurationSnapshot
+
+    stage = WorkflowStage(
+        "known-route",
+        "Previously confirmed route",
+        (WorkflowAction("route", "routing.input", "routing", "Select LEFT", "left"),),
+        auto_confirm_if_unchanged=True,
+    )
+    following = WorkflowStage(
+        "measurement",
+        "Measurement",
+        (WorkflowAction("capture", "measurement.done", "measurement", "Capture", True),),
+    )
+    snapshot = DSPConfigurationSnapshot((("routing.input", "left"),))
+    workflow = GuidedWorkflow((stage, following), confirmed_snapshot=snapshot)
+
+    assert workflow.pending_actions == ()
+    assert workflow.current_stage_confirmed
+    workflow.advance()
+
+    assert workflow.current_stage.stage_id == "measurement"
+    assert workflow.journal[0].acknowledgement == "already_confirmed"
+    assert workflow.journal[0].acknowledged_action_ids == ()
+    workflow.require_stage_confirmation("known-route")
+
+
+def test_auto_confirm_stage_does_not_skip_missing_or_changed_values():
+    stage = WorkflowStage(
+        "known-route",
+        "Previously confirmed route",
+        (WorkflowAction("route", "routing.input", "routing", "Select LEFT", "left"),),
+        auto_confirm_if_unchanged=True,
+    )
+    workflow = GuidedWorkflow((stage,))
+    assert not workflow.current_stage_confirmed
+    with pytest.raises(RuntimeError, match="explicitly confirmed"):
+        workflow.advance()
+
+    from awave_phasealign.guided_workflow import DSPConfigurationSnapshot
+    changed = GuidedWorkflow(
+        (stage,),
+        confirmed_snapshot=DSPConfigurationSnapshot((("routing.input", "right"),)),
+    )
+    assert len(changed.pending_actions) == 1
+    assert not changed.current_stage_confirmed
+
+
+def test_auto_confirm_acknowledgement_survives_workflow_restore():
+    from awave_phasealign.guided_workflow import DSPConfigurationSnapshot
+
+    stage = WorkflowStage(
+        "known-route",
+        "Previously confirmed route",
+        (WorkflowAction("route", "routing.input", "routing", "Select LEFT", "left"),),
+        auto_confirm_if_unchanged=True,
+    )
+    following = WorkflowStage(
+        "measurement",
+        "Measurement",
+        (WorkflowAction("capture", "measurement.done", "measurement", "Capture", True),),
+    )
+    stages = (stage, following)
+    workflow = GuidedWorkflow(
+        stages,
+        confirmed_snapshot=DSPConfigurationSnapshot((("routing.input", "left"),)),
+    )
+    workflow.advance()
+
+    restored = GuidedWorkflow.from_dict(stages, workflow.to_dict())
+    assert restored.current_stage.stage_id == "measurement"
+    assert restored.journal[0].acknowledgement == "already_confirmed"
+    restored.require_stage_confirmation("known-route")
+
+
+def test_auto_confirm_journal_entry_is_rejected_for_non_auto_stage():
+    stage = WorkflowStage(
+        "route", "Route",
+        (WorkflowAction("route-action", "routing.input", "routing", "Select LEFT", "left"),),
+    )
+    payload = {
+        "schema_version": 1,
+        "stage_ids": ["route"],
+        "stage_index": 1,
+        "confirmed_snapshot": [["routing.input", "left"]],
+        "journal": [{
+            "stage_id": "route",
+            "acknowledged_action_ids": [],
+            "changed_keys": [],
+            "acknowledgement": "already_confirmed",
+        }],
+    }
+    with pytest.raises(ValueError, match="does not match"):
+        GuidedWorkflow.from_dict((stage,), payload)
