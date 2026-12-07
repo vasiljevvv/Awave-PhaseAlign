@@ -89,3 +89,50 @@ def test_broadband_snr_failure_is_warning_when_band_limited_frf_is_usable():
     assert report.accepted
     assert report.status == "limited"
     assert any("broadband" in item for item in report.warnings)
+
+
+def test_quality_gate_rejects_non_monotonic_frequency_grid():
+    analysis = _analysis()
+    analysis.frf.frequencies_hz[5] = analysis.frf.frequencies_hz[4]
+    report = evaluate_capture_quality(analysis)
+    assert not report.accepted
+    assert any("strictly increasing" in item for item in report.blockers)
+
+
+def test_quality_gate_rejects_non_boolean_validity_mask():
+    analysis = _analysis()
+    analysis.frf.valid_bins = analysis.frf.valid_bins.astype(int)
+    report = evaluate_capture_quality(analysis)
+    assert not report.accepted
+    assert any("mask must be boolean" in item for item in report.blockers)
+
+
+def test_quality_gate_rejects_accepted_band_with_infinite_snr():
+    analysis = _analysis()
+    band = analysis.frequency_snr_report.bands[0]
+    analysis.frequency_snr_report.bands = (
+        FrequencyBandSnr(
+            band.low_hz, band.high_hz, float("inf"),
+            band.signal_power, band.noise_power, True,
+        ),
+        analysis.frequency_snr_report.bands[1],
+    )
+    report = evaluate_capture_quality(analysis)
+    assert not report.accepted
+    assert any("non-finite SNR" in item for item in report.blockers)
+
+
+def test_quality_gate_rejects_overlapping_frequency_bands():
+    analysis = _analysis()
+    first, second = analysis.frequency_snr_report.bands
+    analysis.frequency_snr_report.bands = (
+        first,
+        FrequencyBandSnr(
+            400.0, second.high_hz, second.snr_db,
+            second.signal_power, second.noise_power, second.accepted,
+            second.reason,
+        ),
+    )
+    report = evaluate_capture_quality(analysis)
+    assert not report.accepted
+    assert any("overlapping" in item for item in report.blockers)

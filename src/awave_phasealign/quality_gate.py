@@ -1,14 +1,12 @@
 """Unified single-capture quality gate.
 
-The gate consolidates existing protocol, FRF and frequency-band checks. It does
-not invent thresholds or reinterpret broadband SNR as a full-band pass/fail
-criterion. Rejected frequency bands may be masked while the remaining usable
-FRF is retained, but contradictory report metadata is never accepted.
+The gate consolidates protocol, complex-FRF and frequency-band checks. It
+preserves usable band-limited data, but rejects malformed or contradictory
+evidence rather than allowing a plausible-looking report to pass.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-import math
 
 
 @dataclass(frozen=True)
@@ -35,31 +33,29 @@ class CaptureQualityGateReport:
 
 
 def evaluate_capture_quality(analysis) -> CaptureQualityGateReport:
-    """Evaluate an end-to-end CaptureAnalysis without mutating its evidence.
+    """Evaluate capture evidence without mutating or repairing that evidence.
 
-    Status meanings:
-      accepted — all mandatory checks pass without qualified limitations;
-      limited  — a usable FRF remains, but one or more bands were excluded or
-                 the broadband diagnostic raised a warning;
-      rejected — the capture must not enter the repeatability series.
+    A broadband SNR warning does not invalidate a usable band-limited FRF.
+    Malformed frequency grids, masks, band definitions, or contradictory
+    summaries are blockers because their validity cannot be established.
     """
+    import numpy as np
+
     blockers: list[str] = []
     warnings: list[str] = []
-    usable_bands = 0
-    rejected_bands = 0
-    usable_bins = 0
+    usable_bands = rejected_bands = usable_bins = 0
 
     quality = getattr(analysis, "quality_report", None)
     if quality is None:
         blockers.append("missing protocol quality report")
-    elif not getattr(quality, "accepted", False):
+    elif getattr(quality, "accepted", None) is not True:
         reasons = tuple(getattr(quality, "reasons", ()) or ())
         blockers.extend(reasons or ("protocol quality gate rejected the capture",))
 
     broadband = getattr(analysis, "broadband_snr_report", None)
     if broadband is None:
         blockers.append("missing broadband sweep SNR report")
-    elif not getattr(broadband, "accepted", False):
+    elif getattr(broadband, "accepted", None) is not True:
         reasons = tuple(getattr(broadband, "reasons", ()) or ())
         warnings.extend(reasons or ("broadband sweep SNR diagnostic did not pass",))
 
@@ -68,21 +64,30 @@ def evaluate_capture_quality(analysis) -> CaptureQualityGateReport:
         blockers.append("missing complex frequency response")
     else:
         try:
-            import numpy as np
             frequencies = np.asarray(frf.frequencies_hz, dtype=np.float64)
             transfer = np.asarray(frf.transfer, dtype=np.complex128)
-            valid = np.asarray(frf.valid_bins, dtype=bool)
-            if (frequencies.ndim != 1 or transfer.shape != frequencies.shape
-                    or valid.shape != frequencies.shape):
+            raw_valid = np.asarray(frf.valid_bins)
+            if raw_valid.dtype != np.bool_:
+                blockers.append("complex FRF validity mask must be boolean")
+            elif (frequencies.ndim != 1 or len(frequencies) < 3
+                  or transfer.shape != frequencies.shape
+                  or raw_valid.shape != frequencies.shape):
                 blockers.append("complex FRF arrays have inconsistent dimensions")
+            elif (not np.all(np.isfinite(frequencies))
+                  or np.any(frequencies <= 0)
+                  or np.any(np.diff(frequencies) <= 0)):
+                blockers.append("complex FRF frequency grid must be finite, positive and strictly increasing")
             else:
-                usable_bins = int(np.count_nonzero(
-                    valid & np.isfinite(frequencies)
-                    & np.isfinite(transfer.real) & np.isfinite(transfer.imag)
-                ))
+                usable = (
+                    raw_valid & np.isfinite(transfer.real)
+                    & np.isfinite(transfer.imag)
+                )
+                usable_bins = int(np.count_nonzero(usable))
                 if usable_bins < 3:
                     blockers.append("fewer than three finite valid complex FRF bins remain")
-        except (TypeError, ValueError, AttributeError):
+                elif np.any(raw_valid & ~usable):
+                    warnings.append("non-finite FRF bins were excluded by the validity check")
+        except (TypeError, ValueError, AttributeError, OverflowError):
             blockers.append("complex FRF arrays cannot be validated")
 
     frequency_report = getattr(analysis, "frequency_snr_report", None)
@@ -93,33 +98,73 @@ def evaluate_capture_quality(analysis) -> CaptureQualityGateReport:
         if not bands:
             blockers.append("frequency-dependent SNR report contains no bands")
         else:
-            usable_bands = sum(1 for band in bands if getattr(band, "accepted", False))
+            previous_high = 0.0
+            band_results_valid = True
+            for index, band in enumerate(bands):
+                low = getattr(band, "low_hz", None)
+                high = getattr(band, "high_hz", None)
+                snr = getattr(band, "snr_db", None)
+                accepted_band = getattr(band, "accepted", None)
+                valid_bounds = (
+                    isinstance(low, (int, float)) and not isinstance(low, bool)
+                    and isinstance(high, (int, float)) and not isinstance(high, bool)
+                    and np.isfinite(low) and np.isfinite(high)
+                    and low > 0 and high > low and low >= previous_high
+                )
+                if not valid_bounds:
+                    blockers.append(f"frequency-dependent SNR band {index + 1} has invalid, overlapping or unordered boundaries")
+                    band_results_valid = False
+                else:
+                    previous_high = float(high)
+                if not isinstance(accepted_band, (bool, np.bool_)):
+                    blockers.append(f"frequency-dependent SNR band {index + 1} has no boolean acceptance result")
+                    band_results_valid = False
+                if isinstance(snr, bool) or not isinstance(snr, (int, float)) or np.isnan(snr):
+                    blockers.append(f"frequency-dependent SNR band {index + 1} has an invalid SNR value")
+                    band_results_valid = False
+                elif accepted_band is True and not np.isfinite(snr):
+                    blockers.append(f"accepted frequency-dependent SNR band {index + 1} has a non-finite SNR value")
+                    band_results_valid = False
+                if accepted_band is False and not (
+                    isinstance(getattr(band, "reason", None), str)
+                    and getattr(band, "reason").strip()
+                ):
+                    warnings.append(f"frequency band {index + 1} was rejected without a diagnostic reason")
+
+            usable_bands = sum(
+                1 for band in bands if getattr(band, "accepted", False) is True
+            )
             rejected_bands = len(bands) - usable_bands
             summary_accepted = getattr(frequency_report, "accepted", None)
             all_bands_accepted = rejected_bands == 0
-            if summary_accepted is not all_bands_accepted:
+            if not isinstance(summary_accepted, (bool, np.bool_)):
+                blockers.append("frequency-dependent SNR summary has no boolean acceptance result")
+            elif band_results_valid and bool(summary_accepted) is not all_bands_accepted:
                 blockers.append("frequency-dependent SNR summary contradicts its band results")
+
             for band in bands:
-                if not getattr(band, "accepted", False):
+                if getattr(band, "accepted", False) is False:
                     reason = getattr(band, "reason", None)
                     low = getattr(band, "low_hz", None)
                     high = getattr(band, "high_hz", None)
-                    label = f"{low:g}-{high:g} Hz" if isinstance(low, (int, float)) and isinstance(high, (int, float)) else "frequency band"
+                    label = (
+                        f"{low:g}-{high:g} Hz"
+                        if isinstance(low, (int, float)) and isinstance(high, (int, float))
+                        else "frequency band"
+                    )
                     warnings.append(f"{label} excluded: {reason or 'band SNR rejected'}")
             if usable_bands == 0:
                 blockers.append("no frequency band passed the SNR and stationarity checks")
 
     try:
         baseline_ready = analysis.capture_quality_ready
-        if not isinstance(baseline_ready, bool):
+        if not isinstance(baseline_ready, (bool, np.bool_)):
             blockers.append("capture readiness flag is not boolean")
         elif not baseline_ready and not blockers:
             blockers.append("capture failed the existing FRF/SNR structural readiness checks")
     except Exception as exc:
         blockers.append(f"capture readiness validation failed: {type(exc).__name__}")
 
-    # A rejected broadband estimate is intentionally a warning: it is a
-    # whole-sweep diagnostic and must not override valid band-limited FRF data.
     blockers = list(dict.fromkeys(blockers))
     warnings = list(dict.fromkeys(warnings))
     accepted = not blockers
