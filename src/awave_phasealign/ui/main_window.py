@@ -1215,8 +1215,14 @@ class MainWindow(QMainWindow):
             coordinate_grid.addWidget(QLabel(label),3,column*2)
             coordinate_grid.addWidget(spin,3,column*2+1)
             orientation_spins.append(spin)
-        coordinate_widget.setEnabled(position_tracking.isChecked())
-        position_tracking.toggled.connect(coordinate_widget.setEnabled)
+        # The first session defines the immutable origin; its offset and
+        # orientation are exactly zero by definition and cannot be edited.
+        coordinate_widget.setEnabled(
+            position_tracking.isChecked() and bool(existing_sessions)
+        )
+        position_tracking.toggled.connect(
+            lambda checked: coordinate_widget.setEnabled(checked and bool(existing_sessions))
+        )
         layout.addWidget(coordinate_widget)
 
         position_note=QLabel(
