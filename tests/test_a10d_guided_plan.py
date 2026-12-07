@@ -905,23 +905,14 @@ def test_post_physical_delay_stage_rejects_insufficient_repeat_count():
         build_post_physical_delay_measurement_stage(state, workflow=workflow, sessions=sessions)
 
 
-def test_post_physical_delay_stage_requires_accepted_linearity_evidence():
+def test_post_physical_delay_stage_does_not_gate_phase_baseline_on_linearity():
     state = _baseline()
     workflow = _physical_workflow(state)
-    with pytest.raises(RuntimeError, match="multi-level linearity"):
-        build_post_physical_delay_measurement_stage(
-            state, workflow=workflow,
-            sessions=_post_delay_test_sessions(state, linearity=False),
-        )
-
-
-def test_post_physical_delay_stage_rejects_stale_linearity_context():
-    state = _baseline()
-    workflow = _physical_workflow(state)
-    sessions = _post_delay_test_sessions(state)
-    sessions[0].linearity_validation.context_fingerprint = "stale-context"
-    with pytest.raises(RuntimeError, match="different measurement context"):
-        build_post_physical_delay_measurement_stage(state, workflow=workflow, sessions=sessions)
+    sessions = _post_delay_test_sessions(state, linearity=False)
+    stage = build_post_physical_delay_measurement_stage(
+        state, workflow=workflow, sessions=sessions,
+    )
+    assert stage.stage_id == "verify-post-physical-delay-measurements"
 
 
 def test_post_physical_delay_stage_rejects_mixed_system_contexts():

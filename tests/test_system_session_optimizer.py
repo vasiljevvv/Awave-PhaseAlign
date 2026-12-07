@@ -583,13 +583,39 @@ def test_system_optimizer_accepts_independent_emitter_sweep_levels_with_common_m
 
 
 
-def test_system_optimizer_rejects_session_without_accepted_linearity_validation():
+def test_phase_optimizer_does_not_require_linearity_before_final_sum_validation():
     frequencies = np.linspace(100.0, 1000.0, 32)
     sessions = _seven_sessions(frequencies)
+    for session in sessions:
+        session._linearity_validation = None
+    result = optimize_measured_system(
+        sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+        alignment_scope="front_stage",
+    )
+    assert result.alignment_scope == "front_stage"
+
+
+def test_front_subwoofer_integration_still_requires_linearity_evidence():
+    frequencies = np.linspace(45.0, 180.0, 80)
+    baseline = A10DDSPState(
+        tuple((index, A10DEmitterDSPState(0.0, 0, 0)) for index in range(7)),
+        user_confirmed=True,
+    )
+    context = _summation_context(frequencies, dsp_state_fingerprint=baseline.fingerprint())
+    sessions = [
+        _accepted_session(
+            f"emitter_{index}", frequencies,
+            channel_group=A10D_EMITTER_CHANNEL_GROUPS[index],
+            summation_context=context,
+        )
+        for index in range(7)
+    ]
     sessions[4]._linearity_validation = None
     with pytest.raises(RuntimeError, match="multi-level linearity validation"):
         optimize_measured_system(
-            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([0.0]),
+            alignment_scope="front_subwoofer_rigid",
+            current_dsp_state=baseline,
         )
 
 

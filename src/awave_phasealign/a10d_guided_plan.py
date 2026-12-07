@@ -1080,27 +1080,9 @@ def build_post_physical_delay_measurement_stage(
                 or len(responses) != measurement_count):
             raise ValueError(f"post-delay emitter session {index} must contain at least three accepted, repeatability-checked captures")
 
-        linearity = getattr(session, "linearity_validation", None)
-        session_context_fingerprint = getattr(session, "context_fingerprint", None)
-        reference_path_fingerprint = getattr(context, "reference_path_fingerprint", None)
-        if (getattr(linearity, "accepted", False) is not True
-                or getattr(linearity, "status", None) != "accepted"):
-            raise RuntimeError(f"post-delay emitter session {index} has not passed multi-level linearity validation")
-        if (not isinstance(session_context_fingerprint, str)
-                or not session_context_fingerprint.strip()
-                or getattr(linearity, "context_fingerprint", None) != session_context_fingerprint
-                or getattr(linearity, "reference_path_fingerprint", None) != reference_path_fingerprint):
-            raise RuntimeError(f"post-delay emitter session {index} linearity evidence belongs to a different measurement context")
-        if (getattr(linearity, "comparison", None) is None
-                or getattr(getattr(linearity, "comparison", None), "compared_bin_count", 0) < 1
-                or len(getattr(linearity, "low_level_captures", ())) < 2
-                or len(getattr(linearity, "high_level_captures", ())) < 2):
-            raise ValueError(f"post-delay emitter session {index} has incomplete multi-level linearity evidence")
-        if (getattr(getattr(linearity, "low_level_calibration", None), "accepted", False) is not True
-                or getattr(getattr(linearity, "high_level_calibration", None), "accepted", False) is not True
-                or getattr(getattr(linearity, "low_repeatability", None), "accepted", False) is not True
-                or getattr(getattr(linearity, "high_repeatability", None), "accepted", False) is not True):
-            raise RuntimeError(f"post-delay emitter session {index} linearity evidence lacks accepted level calibration or repeatability")
+        # Multi-level linearity is not a prerequisite for phase-only alignment.
+        # It is checked at the later summation-validation gate, where level
+        # dependence can actually invalidate the combined response.
     return WorkflowStage(
         "verify-post-physical-delay-measurements",
         "Повторные измерения после физической временной привязки",
