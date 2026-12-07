@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
 from ..capture_pipeline import execute_protocol_capture
-from .capture_setup import build_session_protocol, prepare_session_capture
+from .capture_setup import build_session_protocol, prepare_session_capture, validate_session_protocol
 from .presentation import EMITTERS, project_summary
 from .audio_formats import format_options, format_label
 from .theme import APP_STYLESHEET
@@ -98,7 +98,7 @@ class MainWindow(QMainWindow):
         self.output_status=QLabel("Выход: проверка не выполнена"); self.output_status.setObjectName("muted")
         note=QLabel("Физическая проверка Windows 11, микрофона и DSP A10D ещё не проводилась."); note.setObjectName("muted"); note.setWordWrap(True)
         state.body.addWidget(self.input_status); state.body.addWidget(self.output_status); state.body.addWidget(note); right.addWidget(state)
-        quick=SectionCard("Быстрые действия"); open_btn=QPushButton("Открыть проект"); open_btn.setObjectName("primary"); open_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); open_btn.clicked.connect(self.open_project)
+        quick=SectionCard("Быстрые действия"); self.overview_open_button=QPushButton("Открыть проект"); self.overview_open_button.setObjectName("primary"); self.overview_open_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); self.overview_open_button.clicked.connect(self.open_project)
         audio_btn=QPushButton("Настроить аудиоустройства"); audio_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_MediaVolume)); audio_btn.clicked.connect(lambda:self.select_page(1)); quick.body.addWidget(self.overview_open_button); quick.body.addWidget(audio_btn); right.addWidget(quick); right.addStretch(1); row.addLayout(right,2); layout.addLayout(row,1); return page
 
     def _audio(self):
@@ -124,7 +124,7 @@ class MainWindow(QMainWindow):
         self.sessions_label=QLabel("Сохранённых сессий: 0"); self.sessions_label.setObjectName("muted")
         self.autosave_label=QLabel("Автосохранение не активно"); self.autosave_label.setObjectName("muted")
         for widget in (self.path_label,self.name_label,self.workflow_label,self.sessions_label,self.autosave_label): card.body.addWidget(widget)
-        buttons=QHBoxLayout(); open_btn=QPushButton("Открыть .awaveproj"); open_btn.setObjectName("primary"); open_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); open_btn.clicked.connect(self.open_project)
+        buttons=QHBoxLayout(); self.project_open_button=QPushButton("Открыть .awaveproj"); self.project_open_button.setObjectName("primary"); self.project_open_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); self.project_open_button.clicked.connect(self.open_project)
         self.save_btn=QPushButton("Сохранить контрольную точку"); self.save_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.save_btn.clicked.connect(self.save_project); self.save_btn.setEnabled(False)
         buttons.addWidget(self.project_open_button); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
         disclaimer=QLabel("Исходная PCM/IR-запись и GUI измерительного цикла пока не подключены. Приложение не имитирует измерения и не выдаёт настройки DSP без подтверждённых данных."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
@@ -214,6 +214,8 @@ class MainWindow(QMainWindow):
         name,channels=EMITTERS[index]; self.emitter_label.setText(f"{channels} · {name.upper()}")
 
     def refresh_devices(self,show_errors=True):
+        if self.capture_active:
+            return
         if self.backend is None:
             try: self.backend=PortAudioWindowsBackend()
             except Exception as exc: self._device_error(str(exc),show_errors); return
@@ -337,7 +339,13 @@ class MainWindow(QMainWindow):
             raise RuntimeError("Выберите физический входной канал микрофона")
         input_format.validate(max_channels=input_device.max_input_channels)
         output_format.validate(max_channels=output_device.max_output_channels,allow_integer=False)
-        protocol=build_session_protocol(session,output_format)
+        if self.capture_active:
+            raise RuntimeError("Измерительный захват уже выполняется")
+        if getattr(self, "_prepare_capture", False):
+            protocol=prepare_session_capture(session,output_format)
+        else:
+            validate_session_protocol(session,output_format)
+            protocol=None
         return session,input_device,output_device,input_format,output_format,protocol,int(input_channel)
 
     def _update_capture_controls(self):
@@ -361,10 +369,11 @@ class MainWindow(QMainWindow):
                        self.output_format_combo,self.input_channel_combo,
                        self.input_probe,self.output_probe):
             widget.setEnabled(not busy and widget.count()>0 if isinstance(widget,QComboBox) else not busy)
-        for widget in (self.session_combo,self.repeat_combo,self.device_refresh_button,
-                       self.overview_open_button,self.project_open_button,self.save_btn):
-            widget.setEnabled(not busy and (widget is not self.session_combo and widget is not self.repeat_combo
-                                           or widget.count()>0 if isinstance(widget,QComboBox) else not busy))
+        self.session_combo.setEnabled(not busy and self.session_combo.count()>0)
+        self.repeat_combo.setEnabled(not busy and self.repeat_combo.count()>0)
+        for widget in (self.device_refresh_button,self.overview_open_button,self.project_open_button):
+            widget.setEnabled(not busy)
+        self.save_btn.setEnabled(not busy and self.project is not None)
         self.capture_stop_button.setEnabled(busy)
         self.capture_button.setEnabled(False if busy else True)
         if not busy:
@@ -374,18 +383,14 @@ class MainWindow(QMainWindow):
         if self.capture_active:
             return
         try:
+            self._prepare_capture=True
             session,input_device,output_device,input_format,output_format,protocol,input_channel=self._capture_configuration()
         except Exception as exc:
             QMessageBox.warning(self,"Измерение не готово",str(exc))
             self._update_capture_controls()
             return
-        try:
-            # Protocol validation is complete before advancing a pending repeat.
-            protocol=prepare_session_capture(session,output_format)
-        except Exception as exc:
-            QMessageBox.warning(self,"Повтор не запущен",str(exc))
-            self._update_capture_controls()
-            return
+        finally:
+            self._prepare_capture=False
         task=_CaptureTask(self.backend,input_device,output_device,input_format,
                           output_format,protocol,session,input_channel)
         task.signals.done.connect(self._capture_done)
@@ -421,6 +426,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Измерительный захват не принят")
 
     def open_project(self):
+        if self.capture_active:
+            return
         path,_=QFileDialog.getOpenFileName(self,"Открыть проект Awave PhaseAlign","","Проекты Awave PhaseAlign (*.awaveproj)")
         if not path: return
         try: candidate=A10DProjectAutosave.open(Path(path))
@@ -433,7 +440,7 @@ class MainWindow(QMainWindow):
         self.project=candidate; self._update_project(); self._refresh_session_inspector(); self.statusBar().showMessage(f"Проект открыт · {Path(path).name} · автосохранение активно")
 
     def save_project(self):
-        if self.project is None: return
+        if self.capture_active or self.project is None: return
         try: self.project.flush()
         except ProjectAutosaveError as exc: QMessageBox.critical(self,"Ошибка сохранения",str(exc)); self._update_project(); return
         self._update_project(); self.statusBar().showMessage("Контрольная точка сохранена")

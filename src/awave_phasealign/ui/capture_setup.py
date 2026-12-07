@@ -9,8 +9,8 @@ from ..signal_protocol import ProtocolConfig, ProtocolSignal, build_protocol
 from ..workflow import MeasurementState
 
 
-def build_session_protocol(session: MeasurementSession, output_format: AudioFormat) -> ProtocolSignal:
-    """Build the 48 kHz marker/sweep protocol from accepted session calibration."""
+def _validated_protocol_config(session: MeasurementSession, output_format: AudioFormat) -> ProtocolConfig:
+    """Validate session readiness and return lightweight protocol parameters."""
     if not isinstance(session, MeasurementSession):
         raise TypeError("session must be a MeasurementSession")
     if not isinstance(output_format, AudioFormat):
@@ -38,9 +38,17 @@ def build_session_protocol(session: MeasurementSession, output_format: AudioForm
     if not all(math.isfinite(value) and 0.0 < value <= 0.5
                for value in (marker_level, sweep_level)):
         raise ValueError("calibrated marker or sweep level is outside the safe protocol range")
-    config = ProtocolConfig(
-        sample_rate=48_000, marker_level=marker_level, sweep_level=sweep_level,
-    )
+    return ProtocolConfig(sample_rate=48_000, marker_level=marker_level, sweep_level=sweep_level)
+
+
+def validate_session_protocol(session: MeasurementSession, output_format: AudioFormat) -> None:
+    """Check capture readiness without allocating waveform buffers."""
+    _validated_protocol_config(session, output_format)
+
+
+def build_session_protocol(session: MeasurementSession, output_format: AudioFormat) -> ProtocolSignal:
+    """Build the 48 kHz marker/sweep protocol from accepted session calibration."""
+    config = _validated_protocol_config(session, output_format)
     return build_protocol(config, sweep_channel=session.sweep_channel)
 
 
