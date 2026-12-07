@@ -2,6 +2,23 @@ import numpy as np
 import pytest
 
 from awave_phasealign.physical_delay import derive_acoustic_delay_targets
+from awave_phasealign.summation_context import SummationMeasurementContext
+
+
+def _delay_context(*, dsp="confirmed-dsp-state-v1", system="same-system-v1", **changes):
+    values = {
+        "system_context_fingerprint": system,
+        "microphone_position_fingerprint": "mic-position-v1",
+        "reference_path_fingerprint": "right-cdt-reference-v1",
+        "timebase_reference_fingerprint": "right-cdt-bracketed-timebase-v1",
+        "dsp_state_fingerprint": dsp,
+        "playback_level_reference_fingerprint": "marker-level-v1",
+        "playback_level_dbfs": -36.0,
+        "signal_chain_fingerprint": "usb-mic-chain-v1",
+        "frequency_grid_fingerprint": "sweep-grid-v1",
+    }
+    values.update(changes)
+    return SummationMeasurementContext(**values)
 
 
 def test_microphone_arrivals_calculate_all_seven_delays_without_geometry():
@@ -109,7 +126,7 @@ def test_delay_targets_can_be_assembled_from_seven_matching_measurement_sessions
     sessions = tuple(SimpleNamespace(
         channel_group=group,
         system_context_fingerprint="same-system-v1",
-        summation_context=SimpleNamespace(dsp_state_fingerprint="confirmed-dsp-state-v1"),
+        summation_context=_delay_context(),
         arrival_times_ms=tuple((base[index] + delta) for delta in (0.0, 0.01, -0.01)),
         responses=(object(), object(), object()),
         repeatability_result=SimpleNamespace(accepted=True),
@@ -129,7 +146,7 @@ def test_delay_targets_reject_sessions_with_different_dsp_state_fingerprints():
     sessions = tuple(SimpleNamespace(
         channel_group=group,
         system_context_fingerprint="same-system-v1",
-        summation_context=SimpleNamespace(dsp_state_fingerprint=f"dsp-{index}"),
+        summation_context=_delay_context(dsp=f"dsp-{index}"),
         arrival_times_ms=(1.0, 1.0, 1.0),
         responses=(object(), object(), object()),
         repeatability_result=SimpleNamespace(accepted=True),
@@ -148,7 +165,7 @@ def test_delay_targets_reject_sessions_with_different_system_contexts():
     sessions = tuple(SimpleNamespace(
         channel_group=group,
         system_context_fingerprint=f"system-{index}",
-        summation_context=SimpleNamespace(dsp_state_fingerprint="confirmed-dsp-state-v1"),
+        summation_context=_delay_context(system=f"system-{index}"),
         arrival_times_ms=(1.0, 1.0, 1.0),
         responses=(object(), object(), object()),
         repeatability_result=SimpleNamespace(accepted=True),
@@ -158,6 +175,64 @@ def test_delay_targets_reject_sessions_with_different_system_contexts():
             sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
         )
 
+
+
+
+@pytest.mark.parametrize(
+    ("changed_field", "changed_value"),
+    [
+        ("microphone_position_fingerprint", "mic-position-shifted"),
+        ("reference_path_fingerprint", "different-reference-path"),
+        ("timebase_reference_fingerprint", "unrelated-timebase"),
+        ("playback_level_reference_fingerprint", "different-marker-level"),
+        ("playback_level_dbfs", -30.0),
+        ("signal_chain_fingerprint", "different-usb-chain"),
+        ("frequency_grid_fingerprint", "different-sweep-grid"),
+    ],
+)
+def test_physical_delay_rejects_sessions_with_mismatched_full_measurement_context(
+    changed_field, changed_value,
+):
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets_from_sessions
+
+    groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    sessions = []
+    for index, group in enumerate(groups):
+        context = _delay_context()
+        if index == 4:
+            context = _delay_context(**{changed_field: changed_value})
+        sessions.append(SimpleNamespace(
+            channel_group=group,
+            system_context_fingerprint="same-system-v1",
+            summation_context=context,
+            arrival_times_ms=(1.0, 1.0, 1.0),
+            responses=(object(), object(), object()),
+            repeatability_result=SimpleNamespace(accepted=True),
+        ))
+    with pytest.raises(ValueError, match=f"{changed_field} differs"):
+        derive_acoustic_delay_targets_from_sessions(
+            tuple(sessions), np.zeros(7), max_relative_uncertainty_ms=0.05,
+        )
+
+
+def test_physical_delay_rejects_session_system_fingerprint_inconsistent_with_full_context():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import derive_acoustic_delay_targets_from_sessions
+
+    groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    sessions = tuple(SimpleNamespace(
+        channel_group=group,
+        system_context_fingerprint=("different-system" if index == 3 else "same-system-v1"),
+        summation_context=_delay_context(),
+        arrival_times_ms=(1.0, 1.0, 1.0),
+        responses=(object(), object(), object()),
+        repeatability_result=SimpleNamespace(accepted=True),
+    ) for index, group in enumerate(groups))
+    with pytest.raises(ValueError, match="does not match its full summation context"):
+        derive_acoustic_delay_targets_from_sessions(
+            sessions, np.zeros(7), max_relative_uncertainty_ms=0.05,
+        )
 
 
 def test_delay_targets_reject_sessions_without_passed_repeatability_gate():

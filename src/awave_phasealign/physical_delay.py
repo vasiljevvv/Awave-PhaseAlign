@@ -6,9 +6,11 @@ optional diagnostic elsewhere, but it is not an input to this calculation.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import math
 import numpy as np
+
+from .summation_context import SummationMeasurementContext
 
 A10D_MAX_DELAY_MS = 15.0
 
@@ -129,6 +131,7 @@ def derive_acoustic_delay_targets_from_sessions(
         raise ValueError("physical delay calculation requires exactly seven emitter sessions")
     rows = []
     common_context = None
+    common_summation_context = None
     common_dsp_fingerprint = None
     repeat_counts = set()
     for index, (session, expected_group) in enumerate(zip(session_items, expected_groups)):
@@ -138,7 +141,12 @@ def derive_acoustic_delay_targets_from_sessions(
             )
         context = getattr(session, "system_context_fingerprint", None)
         summation_context = getattr(session, "summation_context", None)
-        dsp_fingerprint = getattr(summation_context, "dsp_state_fingerprint", None)
+        if not isinstance(summation_context, SummationMeasurementContext):
+            raise ValueError(
+                "all seven sessions must carry a complete SummationMeasurementContext; "
+                "a system fingerprint alone cannot prove a shared microphone/timebase"
+            )
+        dsp_fingerprint = summation_context.dsp_state_fingerprint
         if not isinstance(dsp_fingerprint, str) or not dsp_fingerprint.strip():
             raise ValueError("all seven sessions must carry the DSP-state fingerprint used for measurement")
         if common_dsp_fingerprint is None:
@@ -147,10 +155,27 @@ def derive_acoustic_delay_targets_from_sessions(
             raise ValueError("seven emitter sessions were measured with different DSP-state fingerprints")
         if not isinstance(context, str) or not context.strip():
             raise ValueError("all seven sessions must share a confirmed system_context_fingerprint")
+        if context != summation_context.system_context_fingerprint:
+            raise ValueError(
+                f"session {index} system_context_fingerprint does not match its full summation context"
+            )
         if common_context is None:
             common_context = context
         elif context != common_context:
             raise ValueError("seven emitter sessions do not share the same system measurement context")
+        if common_summation_context is None:
+            common_summation_context = summation_context
+        elif summation_context != common_summation_context:
+            differing = next(
+                field.name
+                for field in fields(SummationMeasurementContext)
+                if getattr(summation_context, field.name)
+                != getattr(common_summation_context, field.name)
+            )
+            raise ValueError(
+                "seven emitter sessions do not share identical summation/timebase conditions; "
+                f"{differing} differs"
+            )
         arrivals = tuple(getattr(session, "arrival_times_ms", ()))
         responses = tuple(getattr(session, "responses", ()))
         if len(arrivals) < 3 or len(arrivals) != len(responses):
