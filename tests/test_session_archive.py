@@ -317,3 +317,41 @@ def test_session_archive_round_trip_preserves_timing_qualified_ir(tmp_path):
         assert actual.marker_1_sample == capture.marker_1_sample
         assert actual.marker_2_sample == capture.marker_2_sample
         assert actual.protocol_sha256 == capture.protocol_sha256
+
+
+def test_session_archive_round_trip_and_migrate_microphone_position_tolerance(tmp_path):
+    from awave_phasealign.summation_context import SummationMeasurementContext
+
+    context = SummationMeasurementContext(
+        system_context_fingerprint="system-v1",
+        microphone_position_fingerprint="seat-landmark-v1",
+        reference_path_fingerprint="right-cdt-v1",
+        timebase_reference_fingerprint="dual-marker-v1",
+        dsp_state_fingerprint="dsp-v1",
+        playback_level_reference_fingerprint="fixed-level-v1",
+        playback_level_dbfs=-36.0,
+        signal_chain_fingerprint="chain-v1",
+        frequency_grid_fingerprint="grid-v1",
+        microphone_position_offset_mm=(2.0, -1.0, 0.5),
+        microphone_position_orientation_deg=(0.0, 1.0, -1.0),
+    )
+    session = MeasurementSession("front_left", context_fingerprint="position-v1", summation_context=context)
+    archive = tmp_path / "position.awavesq"
+    save_measurement_session(session, archive)
+    restored = load_measurement_session(archive)
+    assert restored.summation_context.microphone_position_offset_mm == (2.0, -1.0, 0.5)
+    assert restored.summation_context.microphone_position_orientation_deg == (0.0, 1.0, -1.0)
+
+    legacy = tmp_path / "position-legacy.awavesq"
+    with zipfile.ZipFile(archive, "r") as source:
+        manifest = json.loads(source.read("manifest.json"))
+        arrays = source.read("arrays.npz")
+    fields = manifest["session"]["summation_context"]["fields"]
+    fields.pop("microphone_position_offset_mm")
+    fields.pop("microphone_position_orientation_deg")
+    with zipfile.ZipFile(legacy, "w", compression=zipfile.ZIP_DEFLATED) as target:
+        target.writestr("manifest.json", json.dumps(manifest))
+        target.writestr("arrays.npz", arrays)
+    migrated = load_measurement_session(legacy)
+    assert migrated.summation_context.microphone_position_offset_mm is None
+    assert migrated.summation_context.microphone_position_orientation_deg is None

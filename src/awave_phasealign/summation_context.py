@@ -52,6 +52,8 @@ class SummationMeasurementContext:
         if (self.microphone_position_offset_mm is None) != (self.microphone_position_orientation_deg is None):
             raise ValueError("microphone position offset and orientation must be supplied together")
         for field in fields(self):
+            if field.name in {"microphone_position_offset_mm", "microphone_position_orientation_deg"}:
+                continue
             value = getattr(self, field.name)
             if field.name == "playback_level_dbfs":
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value > 0:
