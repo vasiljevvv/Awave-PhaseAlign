@@ -108,7 +108,7 @@ def _confirmed_route(
         workflow.require_stage_confirmation(stage_id)
     except (RuntimeError, ValueError) as exc:
         raise SessionPreparationError(
-            f"confirm the individual DSP routing stage; confirmation is missing or stale: {stage_id}"
+            f"confirm the individual DSP route stage; confirmation is missing or stale: {stage_id}"
         ) from exc
     stage = next((item for item in workflow.stages if item.stage_id == stage_id), None)
     if stage is None:
