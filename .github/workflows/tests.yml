@@ -30,3 +30,21 @@ jobs:
           python -m pip install -e ".[test]"
       - name: Test
         run: python -m pytest -q --durations=20
+
+  windows-ui-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install desktop and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,gui]"
+      - name: Build the real Qt window without requiring audio hardware
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests/test_windows_ui_smoke.py
