@@ -28,7 +28,5 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[test]"
-      - name: Test pass 1
-        run: python -m pytest -q --durations=20
-      - name: Test pass 2
+      - name: Test
         run: python -m pytest -q --durations=20
