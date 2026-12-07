@@ -27,6 +27,8 @@ def test_desktop_window_builds_with_real_pyside_widgets_without_audio_hardware()
         assert not window.capture_button.isEnabled()
         assert window.prepare_session_button.text() == "Подготовить сессию"
         assert not window.prepare_session_button.isEnabled()
+        assert window.level_calibration_button.text() == "Калибровать уровень"
+        assert not window.level_calibration_button.isEnabled()
         assert "Проект не открыт" in window.stage_title.text()
         app.processEvents()
     finally:
