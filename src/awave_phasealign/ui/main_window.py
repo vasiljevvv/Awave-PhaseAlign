@@ -810,7 +810,7 @@ class MainWindow(QMainWindow):
                 enabled=False
         self.level_calibration_button.setEnabled(enabled)
         if session is not None and session.selected_level_dbfs is not None:
-            self.level_calibration_button.setText(f"Уровень принят · ${session.selected_level_dbfs:.1f} dBFS")
+            self.level_calibration_button.setText(f"Уровень принят · {session.selected_level_dbfs:.1f} dBFS")
         else:
             self.level_calibration_button.setText("Калибровать уровень")
 
