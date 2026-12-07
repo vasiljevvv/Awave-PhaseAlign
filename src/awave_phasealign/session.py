@@ -120,6 +120,9 @@ class CaptureQualitySnapshot:
     accepted: bool
     arrival_ms: float | None
     arrival_error: str | None
+    quality_gate_status: str = "rejected"
+    quality_gate_blockers: tuple[str, ...] = ()
+    quality_gate_warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.quality_report, QualityReport):
@@ -143,6 +146,17 @@ class CaptureQualitySnapshot:
             raise ValueError("nominal_capture_to_playback_ratio must be finite and positive")
         if not isinstance(self.accepted, bool):
             raise ValueError("accepted must be boolean")
+        if self.quality_gate_status not in {"accepted", "limited", "rejected"}:
+            raise ValueError("quality_gate_status must be accepted, limited or rejected")
+        if self.accepted != (self.quality_gate_status != "rejected"):
+            raise ValueError("quality gate status and accepted flag disagree")
+        for field_name in ("quality_gate_blockers", "quality_gate_warnings"):
+            values = getattr(self, field_name)
+            if (not isinstance(values, tuple)
+                    or any(not isinstance(item, str) or not item.strip() for item in values)):
+                raise ValueError(f"{field_name} must be a tuple of non-empty strings")
+        if self.accepted and self.quality_gate_blockers:
+            raise ValueError("an accepted quality gate cannot contain blockers")
         if self.arrival_ms is not None and not math.isfinite(self.arrival_ms):
             raise ValueError("arrival_ms must be finite or None")
         if self.arrival_error is not None and not isinstance(self.arrival_error, str):
@@ -510,6 +524,9 @@ class MeasurementSession:
             accepted=ready,
             arrival_ms=arrival_ms,
             arrival_error=arrival_error,
+            quality_gate_status=gate_report.status,
+            quality_gate_blockers=gate_report.blockers,
+            quality_gate_warnings=gate_report.warnings,
         ))
         self._linearity_validation = None
         self._repeatability_result = None

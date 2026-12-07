@@ -142,12 +142,24 @@ def _decode(value: Any, archive_arrays, used_arrays: set[str]) -> Any:
         if not isinstance(raw_fields, dict):
             raise SessionArchiveError("invalid dataclass fields")
         expected = {item.name for item in fields(cls)}
-        if set(raw_fields) != expected:
+        legacy_quality_fields = {
+            "quality_gate_status", "quality_gate_blockers", "quality_gate_warnings",
+        }
+        if cls is CaptureQualitySnapshot:
+            missing = expected - set(raw_fields)
+            if (set(raw_fields) - expected
+                    or missing not in (set(), legacy_quality_fields)):
+                raise SessionArchiveError(f"invalid fields for {cls.__name__}")
+        elif set(raw_fields) != expected:
             raise SessionArchiveError(f"invalid fields for {cls.__name__}")
         decoded = {
             key: _decode(item, archive_arrays, used_arrays)
             for key, item in raw_fields.items()
         }
+        if cls is CaptureQualitySnapshot and legacy_quality_fields.issubset(expected - set(raw_fields)):
+            decoded["quality_gate_status"] = "accepted" if decoded["accepted"] else "rejected"
+            decoded["quality_gate_blockers"] = ()
+            decoded["quality_gate_warnings"] = ()
         try:
             return cls(**decoded)
         except (TypeError, ValueError) as exc:

@@ -94,6 +94,9 @@ def test_session_archive_round_trip_preserves_frf_workflow_and_quality_metrics(t
     assert len(restored.capture_quality_history) == 3
     assert restored.capture_quality_history[0].accepted
     assert restored.capture_quality_history[0].broadband_snr_report.snr_db == 30.0
+    assert restored.capture_quality_history[0].quality_gate_status == "accepted"
+    assert restored.capture_quality_history[0].quality_gate_blockers == ()
+    assert restored.capture_quality_history[0].quality_gate_warnings == ()
     for actual, expected in zip(restored.responses, original.responses):
         np.testing.assert_array_equal(actual.frequencies_hz, expected.frequencies_hz)
         np.testing.assert_array_equal(actual.transfer, expected.transfer)
@@ -199,5 +202,53 @@ def test_session_archive_preserves_rejected_capture_diagnostics_without_consumin
     assert restored.completed_repeats == 0
     assert restored.responses == ()
     assert len(restored.capture_quality_history) == 1
-    assert not restored.capture_quality_history[0].accepted
-    assert restored.capture_quality_history[0].quality_report.reasons == ("clipping",)
+    snapshot = restored.capture_quality_history[0]
+    assert not snapshot.accepted
+    assert snapshot.quality_report.reasons == ("clipping",)
+    assert snapshot.quality_gate_status == "rejected"
+    assert "clipping" in snapshot.quality_gate_blockers
+    assert snapshot.quality_gate_warnings
+
+
+
+def test_legacy_archive_migrates_capture_quality_snapshot_fields(tmp_path):
+    archive = tmp_path / "current.awavesq"
+    legacy = tmp_path / "legacy.awavesq"
+    save_measurement_session(_session(), archive)
+    with zipfile.ZipFile(archive, "r") as source:
+        manifest = json.loads(source.read("manifest.json"))
+        arrays = source.read("arrays.npz")
+
+    snapshots = manifest["session"]["fields"]["capture_quality_history"]["$tuple"]
+    for snapshot in snapshots:
+        fields = snapshot["fields"]
+        fields.pop("quality_gate_status")
+        fields.pop("quality_gate_blockers")
+        fields.pop("quality_gate_warnings")
+
+    with zipfile.ZipFile(legacy, "w", compression=zipfile.ZIP_DEFLATED) as target:
+        target.writestr("manifest.json", json.dumps(manifest))
+        target.writestr("arrays.npz", arrays)
+
+    restored = load_measurement_session(legacy)
+    assert len(restored.capture_quality_history) == 3
+    for snapshot in restored.capture_quality_history:
+        assert snapshot.quality_gate_status == "accepted"
+        assert snapshot.quality_gate_blockers == ()
+        assert snapshot.quality_gate_warnings == ()
+
+
+def test_archive_rejects_partial_legacy_quality_gate_schema(tmp_path):
+    archive = tmp_path / "current.awavesq"
+    malformed = tmp_path / "malformed.awavesq"
+    save_measurement_session(_session(), archive)
+    with zipfile.ZipFile(archive, "r") as source:
+        manifest = json.loads(source.read("manifest.json"))
+        arrays = source.read("arrays.npz")
+    snapshot = manifest["session"]["fields"]["capture_quality_history"]["$tuple"][0]["fields"]
+    snapshot.pop("quality_gate_warnings")
+    with zipfile.ZipFile(malformed, "w", compression=zipfile.ZIP_DEFLATED) as target:
+        target.writestr("manifest.json", json.dumps(manifest))
+        target.writestr("arrays.npz", arrays)
+    with pytest.raises(SessionArchiveError, match="invalid fields for CaptureQualitySnapshot"):
+        load_measurement_session(malformed)
