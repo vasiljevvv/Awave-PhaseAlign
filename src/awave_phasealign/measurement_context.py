@@ -38,7 +38,6 @@ def _digest(payload: object) -> str:
 def _device_identity(device: AudioDevice, direction: str) -> dict:
     return {
         "direction": direction,
-        "transient_id": device.transient_id,
         "identity_key": device.identity_key,
         "host_api": device.host_api,
         "name": device.name,

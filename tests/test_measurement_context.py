@@ -88,6 +88,35 @@ def test_context_requires_fixed_position_attestation_and_valid_protocol_endpoint
         _build(data, input_channel=1)
 
 
+def test_context_endpoint_fingerprint_ignores_transient_portaudio_indexes():
+    data = _setup()
+    original = _build(data)
+    input_device = data[2]
+    output_device = data[3]
+    same_input = AudioDevice(
+        99, 7, input_device.name, input_device.host_api,
+        input_device.max_input_channels, input_device.max_output_channels,
+        input_device.default_sample_rate, False, False,
+    )
+    same_output = AudioDevice(
+        101, 7, output_device.name, output_device.host_api,
+        output_device.max_input_channels, output_device.max_output_channels,
+        output_device.default_sample_rate, False, False,
+    )
+    refreshed = _build(data, input_device=same_input, output_device=same_output)
+    assert refreshed.signal_chain_fingerprint == original.signal_chain_fingerprint
+    assert refreshed.system_context_fingerprint == original.system_context_fingerprint
+
+    different_input = AudioDevice(
+        99, 7, "Different USB Microphone", input_device.host_api,
+        input_device.max_input_channels, input_device.max_output_channels,
+        input_device.default_sample_rate, False, False,
+    )
+    changed = _build(data, input_device=different_input)
+    assert changed.signal_chain_fingerprint != original.signal_chain_fingerprint
+    assert changed.system_context_fingerprint != original.system_context_fingerprint
+
+
 def test_context_requires_current_confirmed_individual_route():
     data = _setup()
     data[0].advance()

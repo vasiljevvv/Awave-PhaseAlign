@@ -108,7 +108,7 @@ def _confirmed_route(
         workflow.require_stage_confirmation(stage_id)
     except (RuntimeError, ValueError) as exc:
         raise SessionPreparationError(
-            f"confirm the individual DSP routing stage first: {stage_id}"
+            f"individual DSP routing confirmation is missing or stale: {stage_id}"
         ) from exc
     stage = next((item for item in workflow.stages if item.stage_id == stage_id), None)
     if stage is None:
@@ -217,18 +217,15 @@ def prepare_a10d_emitter_session(
     _require_acoustic_baseline(workflow, emitter_index, acoustic_crossover)
     routing_stage_id, routing_fingerprint = _confirmed_route(workflow, emitter_index)
 
-    # PortAudio exposes transient indexes, not persistent Windows endpoint IDs.
-    # Include them to prevent silently reusing a prepared session after the
-    # enumeration changes; a new session must be prepared after device refresh.
+    # PortAudio indexes are enumeration-local. Bind the session to the
+    # best-effort endpoint descriptor instead; never fingerprint transient IDs.
     input_identity = {
-        "transient_id": input_device.transient_id,
         "identity_key": input_device.identity_key,
         "host_api": input_device.host_api,
         "name": input_device.name,
         "max_input_channels": input_device.max_input_channels,
     }
     output_identity = {
-        "transient_id": output_device.transient_id,
         "identity_key": output_device.identity_key,
         "host_api": output_device.host_api,
         "name": output_device.name,
