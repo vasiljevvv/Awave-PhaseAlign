@@ -1,0 +1,95 @@
+import math
+
+import pytest
+
+from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
+from awave_phasealign.a10d_guided_plan import build_a10d_measurement_workflow_stages
+from awave_phasealign.acoustic_crossover import AcousticCrossoverConfig
+from awave_phasealign.audio_backend import AudioDevice, AudioFormat
+from awave_phasealign.guided_workflow import GuidedWorkflow
+from awave_phasealign.measurement_context import (
+    MeasurementContextError, build_a10d_summation_context,
+)
+from awave_phasealign.microphone_calibration import parse_microphone_calibration
+
+
+def _setup():
+    crossovers = tuple(AcousticCrossoverConfig() for _ in range(7))
+    workflow = GuidedWorkflow(build_a10d_measurement_workflow_stages(crossovers))
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    workflow.advance()
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    dsp = A10DDSPState(tuple(
+        (index, A10DEmitterDSPState(0.0, 0, 0)) for index in range(7)
+    ), user_confirmed=True)
+    input_device = AudioDevice(
+        3, 0, "USB Measurement Mic", "Windows WASAPI",
+        1, 0, 48000.0, False, False,
+    )
+    output_device = AudioDevice(
+        5, 0, "Laptop Headphones", "Windows WASAPI",
+        0, 2, 48000.0, False, False,
+    )
+    calibration = parse_microphone_calibration(
+        "# orientation_deg=0\n20,0\n100,0.2\n1000,0.4\n20000,0.5",
+        source_name="EM-01_0deg.txt", orientation_deg=0,
+    )
+    return workflow, dsp, input_device, output_device, calibration
+
+
+def _build(data, **overrides):
+    workflow, dsp, input_device, output_device, calibration = data
+    values = dict(
+        workflow=workflow,
+        emitter_index=0,
+        current_dsp_state=dsp,
+        microphone_position_description="Microphone fixed at driver head position",
+        microphone_position_fixed=True,
+        input_device=input_device,
+        output_device=output_device,
+        input_format=AudioFormat(48000, 1, "float32"),
+        output_format=AudioFormat(48000, 2, "float32"),
+        input_channel=0,
+        microphone_calibration=calibration,
+    )
+    values.update(overrides)
+    return build_a10d_summation_context(**values)
+
+
+def test_context_is_derived_from_confirmed_route_and_actual_acquisition_evidence():
+    context = _build(_setup())
+    assert context.dsp_state_fingerprint.startswith("a10d-dsp-state-v1:")
+    assert context.playback_level_dbfs == pytest.approx(20 * math.log10(0.18))
+    assert len(context.frequency_grid_fingerprint) == 64
+    assert context.fingerprint()
+
+
+def test_context_changes_when_microphone_position_or_signal_chain_changes():
+    data = _setup()
+    original = _build(data)
+    moved = _build(data, microphone_position_description="Microphone fixed on passenger headrest")
+    changed_chain = _build(data, input_format=AudioFormat(48000, 1, "int16"))
+    assert original.system_context_fingerprint != moved.system_context_fingerprint
+    assert original.signal_chain_fingerprint != changed_chain.signal_chain_fingerprint
+    assert original.frequency_grid_fingerprint == moved.frequency_grid_fingerprint
+
+
+def test_context_requires_fixed_position_attestation_and_valid_protocol_endpoints():
+    data = _setup()
+    with pytest.raises(MeasurementContextError, match="remains fixed"):
+        _build(data, microphone_position_fixed=False)
+    with pytest.raises(MeasurementContextError, match="48,000 Hz"):
+        _build(data, input_format=AudioFormat(44100, 1, "float32"))
+    with pytest.raises(MeasurementContextError, match="48 kHz stereo float32"):
+        _build(data, output_format=AudioFormat(48000, 2, "int16"))
+    with pytest.raises(MeasurementContextError, match="at least eight"):
+        _build(data, microphone_position_description="seat")
+    with pytest.raises(MeasurementContextError, match="input channel"):
+        _build(data, input_channel=1)
+
+
+def test_context_requires_current_confirmed_individual_route():
+    data = _setup()
+    data[0].advance()
+    with pytest.raises((MeasurementContextError, RuntimeError), match="route|routing"):
+        _build(data)
