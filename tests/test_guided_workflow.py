@@ -503,7 +503,7 @@ def test_guided_workflow_can_attach_and_detach_a_runtime_session_logger():
     workflow.set_session_logger(None)
 
     assert events[0][0] == "guided_workflow_logger_attached"
-    assert events[1][0] == "guided_stage_confirmed"
+    assert events[1][0] == "workflow_stage_confirmed"
     assert workflow._session_logger is None
 
 
