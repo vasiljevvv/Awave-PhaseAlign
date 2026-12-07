@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
 from ..capture_pipeline import execute_protocol_capture
-from .capture_setup import build_session_protocol
+from .capture_setup import build_session_protocol, prepare_session_capture
 from .presentation import EMITTERS, project_summary
 from .audio_formats import format_options, format_label
 from .theme import APP_STYLESHEET
@@ -99,7 +99,7 @@ class MainWindow(QMainWindow):
         note=QLabel("Физическая проверка Windows 11, микрофона и DSP A10D ещё не проводилась."); note.setObjectName("muted"); note.setWordWrap(True)
         state.body.addWidget(self.input_status); state.body.addWidget(self.output_status); state.body.addWidget(note); right.addWidget(state)
         quick=SectionCard("Быстрые действия"); open_btn=QPushButton("Открыть проект"); open_btn.setObjectName("primary"); open_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); open_btn.clicked.connect(self.open_project)
-        audio_btn=QPushButton("Настроить аудиоустройства"); audio_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_MediaVolume)); audio_btn.clicked.connect(lambda:self.select_page(1)); quick.body.addWidget(open_btn); quick.body.addWidget(audio_btn); right.addWidget(quick); right.addStretch(1); row.addLayout(right,2); layout.addLayout(row,1); return page
+        audio_btn=QPushButton("Настроить аудиоустройства"); audio_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_MediaVolume)); audio_btn.clicked.connect(lambda:self.select_page(1)); quick.body.addWidget(self.overview_open_button); quick.body.addWidget(audio_btn); right.addWidget(quick); right.addStretch(1); row.addLayout(right,2); layout.addLayout(row,1); return page
 
     def _audio(self):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(18); layout.addLayout(self._header("Аудиоустройства","Системные endpoints Windows · WASAPI · без whitelist производителей и моделей"))
@@ -126,7 +126,7 @@ class MainWindow(QMainWindow):
         for widget in (self.path_label,self.name_label,self.workflow_label,self.sessions_label,self.autosave_label): card.body.addWidget(widget)
         buttons=QHBoxLayout(); open_btn=QPushButton("Открыть .awaveproj"); open_btn.setObjectName("primary"); open_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); open_btn.clicked.connect(self.open_project)
         self.save_btn=QPushButton("Сохранить контрольную точку"); self.save_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.save_btn.clicked.connect(self.save_project); self.save_btn.setEnabled(False)
-        buttons.addWidget(open_btn); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
+        buttons.addWidget(self.project_open_button); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
         disclaimer=QLabel("Исходная PCM/IR-запись и GUI измерительного цикла пока не подключены. Приложение не имитирует измерения и не выдаёт настройки DSP без подтверждённых данных."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
 
 
@@ -231,12 +231,14 @@ class MainWindow(QMainWindow):
             combo.blockSignals(False); self._show_device(direction)
         self.statusBar().showMessage(f"Найдено устройств: {len(devices)} · входов: {self.input_combo.count()} · выходов: {self.output_combo.count()}")
         if not devices: self._device_error("Windows не вернула аудиоустройства.",False)
+        self._update_capture_controls()
 
     def _device_error(self,message,show):
         self.input_combo.clear(); self.output_combo.clear(); self.input_format_combo.clear(); self.output_format_combo.clear(); self.input_channel_combo.clear(); self.input_channel_combo.setEnabled(False); self.input_format_combo.setEnabled(False); self.output_format_combo.setEnabled(False); self.input_info.setText(message); self.output_info.setText(message)
         self.input_status.setText("Микрофон: недоступен"); self.output_status.setText("Выход: недоступен")
         self.statusBar().showMessage("Аудиоустройства недоступны")
         if show: QMessageBox.warning(self,"Аудиоустройства",message)
+        self._update_capture_controls()
 
     def _selected_device(self,direction):
         combo=self.input_combo if direction=="input" else self.output_combo; identity=combo.currentData()
@@ -307,6 +309,7 @@ class MainWindow(QMainWindow):
         source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]
         (self.input_probe if direction=="input" else self.output_probe).setEnabled(True)
         self.format_result.setText(("Проверка входа" if direction=="input" else "Проверка выхода")+": не завершена. "+message)
+        self._update_capture_controls()
 
     def _selected_session(self):
         if self.project is None or not hasattr(self,"session_combo"):
@@ -358,6 +361,10 @@ class MainWindow(QMainWindow):
                        self.output_format_combo,self.input_channel_combo,
                        self.input_probe,self.output_probe):
             widget.setEnabled(not busy and widget.count()>0 if isinstance(widget,QComboBox) else not busy)
+        for widget in (self.session_combo,self.repeat_combo,self.device_refresh_button,
+                       self.overview_open_button,self.project_open_button,self.save_btn):
+            widget.setEnabled(not busy and (widget is not self.session_combo and widget is not self.repeat_combo
+                                           or widget.count()>0 if isinstance(widget,QComboBox) else not busy))
         self.capture_stop_button.setEnabled(busy)
         self.capture_button.setEnabled(False if busy else True)
         if not busy:
@@ -370,6 +377,13 @@ class MainWindow(QMainWindow):
             session,input_device,output_device,input_format,output_format,protocol,input_channel=self._capture_configuration()
         except Exception as exc:
             QMessageBox.warning(self,"Измерение не готово",str(exc))
+            self._update_capture_controls()
+            return
+        try:
+            # Protocol validation is complete before advancing a pending repeat.
+            protocol=prepare_session_capture(session,output_format)
+        except Exception as exc:
+            QMessageBox.warning(self,"Повтор не запущен",str(exc))
             self._update_capture_controls()
             return
         task=_CaptureTask(self.backend,input_device,output_device,input_format,

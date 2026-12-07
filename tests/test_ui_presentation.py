@@ -181,3 +181,51 @@ def test_build_session_protocol_rejects_unconfirmed_or_incompatible_setup():
     session = MeasurementSession("CDT-left", context_fingerprint="ctx")
     with pytest.raises(RuntimeError, match="PLAYBACK_CAPTURE"):
         build_session_protocol(session, AudioFormat(48_000, 2, "float32"))
+
+
+def test_repeat_capture_setup_is_read_only_until_user_starts_capture():
+    from awave_phasealign.audio_backend import AudioFormat
+    from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProbeReport
+    from awave_phasealign.session import MeasurementSession
+    from awave_phasealign.summation_context import SummationMeasurementContext
+    from awave_phasealign.ui.capture_setup import build_session_protocol, prepare_session_capture
+    from awave_phasealign.workflow import MeasurementState
+
+    context = SummationMeasurementContext(
+        system_context_fingerprint="system",
+        microphone_position_fingerprint="mic-position",
+        reference_path_fingerprint="reference-path",
+        timebase_reference_fingerprint="timebase",
+        dsp_state_fingerprint="dsp",
+        playback_level_reference_fingerprint="marker-level",
+        playback_level_dbfs=-30.0,
+        signal_chain_fingerprint="chain",
+        frequency_grid_fingerprint="frequency-grid",
+    )
+    session = MeasurementSession(
+        "CDT-left", context_fingerprint="session-context",
+        system_context_fingerprint="system", channel_group=(1,),
+        summation_context=context, sweep_channel="left",
+        routing_fingerprint="confirmed-route",
+    )
+    session.routing_prepared()
+    session.confirm_routing()
+    report = LevelProbeReport(
+        playback_level_dbfs=-24.0, captured_peak_dbfs=-18.0,
+        signal_rms_dbfs=-30.0, noise_rms_dbfs=-55.0,
+        snr_db=25.0, clipping_fraction=0.0, stable=True,
+    )
+    session.level_calibration_finished(LevelCalibrationResult(
+        accepted=True, selected_level_dbfs=-24.0, reports=(report,),
+        reasons=(), context_fingerprint="session-context",
+    ))
+    session._workflow.state = MeasurementState.REPEAT_MEASUREMENT
+    output = AudioFormat(48_000, 2, "float32")
+
+    # Readiness refreshes may construct the protocol but must not mutate workflow state.
+    build_session_protocol(session, output)
+    assert session.state is MeasurementState.REPEAT_MEASUREMENT
+
+    protocol = prepare_session_capture(session, output)
+    assert protocol.sweep_channel == "left"
+    assert session.state is MeasurementState.PLAYBACK_CAPTURE

@@ -15,8 +15,11 @@ def build_session_protocol(session: MeasurementSession, output_format: AudioForm
         raise TypeError("session must be a MeasurementSession")
     if not isinstance(output_format, AudioFormat):
         raise TypeError("output_format must be an AudioFormat")
-    if session.state is not MeasurementState.PLAYBACK_CAPTURE:
-        raise RuntimeError("session must be in PLAYBACK_CAPTURE")
+    if session.state not in {
+        MeasurementState.PLAYBACK_CAPTURE,
+        MeasurementState.REPEAT_MEASUREMENT,
+    }:
+        raise RuntimeError("session must be in PLAYBACK_CAPTURE or REPEAT_MEASUREMENT")
     session.validate_guided_routing()
     if session.summation_context is None:
         raise ValueError("session has no confirmed shared summation context")
@@ -39,3 +42,13 @@ def build_session_protocol(session: MeasurementSession, output_format: AudioForm
         sample_rate=48_000, marker_level=marker_level, sweep_level=sweep_level,
     )
     return build_protocol(config, sweep_channel=session.sweep_channel)
+
+
+def prepare_session_capture(session: MeasurementSession, output_format: AudioFormat) -> ProtocolSignal:
+    """Validate the setup, then enter PLAYBACK_CAPTURE for a user-started repeat."""
+    protocol = build_session_protocol(session, output_format)
+    if session.state is MeasurementState.REPEAT_MEASUREMENT:
+        session.start_repeat_measurement()
+    if session.state is not MeasurementState.PLAYBACK_CAPTURE:
+        raise RuntimeError("session did not enter PLAYBACK_CAPTURE")
+    return protocol
