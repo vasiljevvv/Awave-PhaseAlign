@@ -142,6 +142,12 @@ def arrival_latency_from_capture(
     # requested threshold; if the earliest sustained crossing is not stable,
     # reject the capture instead of returning a plausible but ambiguous delay.
     noise_floor = noise_sigma * robust_noise
+    requested_level = relative_threshold * peak_amplitude
+    if noise_floor >= requested_level:
+        raise ValueError(
+            "arrival onset is ambiguous: pre-arrival noise floor masks the requested "
+            "direct-arrival threshold"
+        )
     sensitivity_levels = tuple(
         max(noise_floor, factor * relative_threshold * peak_amplitude)
         for factor in (0.1, 1.0, 2.0)
