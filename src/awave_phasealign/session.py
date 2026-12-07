@@ -14,6 +14,7 @@ from .quality import (
     FrequencyDependentSnrReport, IrTailReport, MeasurementSeries,
     RepeatabilityReport, SweepSnrReport, assess_repeatability,
 )
+from .quality_gate import evaluate_capture_quality
 from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse, QualityReport
 from .summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from .linearity import LinearityReport, compare_level_responses
@@ -473,9 +474,8 @@ class MeasurementSession:
             raise RuntimeError("a capture can be recorded only in PLAYBACK_CAPTURE")
         if not isinstance(analysis, CaptureAnalysis):
             raise TypeError("analysis must be a CaptureAnalysis")
-        ready = analysis.capture_quality_ready
-        if not isinstance(ready, bool):
-            raise TypeError("capture_quality_ready must be boolean")
+        gate_report = evaluate_capture_quality(analysis)
+        ready = gate_report.accepted
         arrival_ms = None
         arrival_error = None
         if ready:
@@ -518,10 +518,15 @@ class MeasurementSession:
         if ready:
             self._workflow.analysis_finished(True)
         if self._session_logger is not None:
-            self._session_logger.event('capture_analysis_committed', speaker_id=self.speaker_id,
-                                       accepted=ready, capture_count=len(self._series.responses),
-                                       acoustic_arrival_ms=arrival_ms, acoustic_arrival_error=arrival_error,
-                                       state=self.state.value)
+            self._session_logger.event(
+                'capture_analysis_committed', speaker_id=self.speaker_id,
+                accepted=ready, quality_gate_status=gate_report.status,
+                quality_gate_blockers=gate_report.blockers,
+                quality_gate_warnings=gate_report.warnings,
+                capture_count=len(self._series.responses),
+                acoustic_arrival_ms=arrival_ms, acoustic_arrival_error=arrival_error,
+                state=self.state.value,
+            )
         self._notify_change("capture_analysis_committed")
         return ready
 
