@@ -28,7 +28,6 @@ def test_desktop_window_builds_with_real_pyside_widgets_without_audio_hardware()
         assert window.prepare_session_button.text() == "Подготовить сессию"
         assert not window.prepare_session_button.isEnabled()
         assert window.capture_button.text() == "Запустить автоматическую серию"
-        assert "Автоматическая измерительная серия" in window.findChild(type(window.capture_readiness.parent()), "capture") .text() if False else True
         assert "Проект не открыт" in window.stage_title.text()
         app.processEvents()
     finally:
@@ -331,7 +330,7 @@ def test_automatic_measurement_task_stops_after_bounded_attempts_and_leaves_retr
 
     assert len(failed)==1
     assert failed[0][0]=="CapturePipelineError"
-    assert "after 3 attempts" in failed[0][1]
+    assert "после 3 попыток" in failed[0][1]
     assert session.resumes==3
     assert session.completed_repeats==0
     assert session.state.value=="playback_capture"
