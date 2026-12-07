@@ -192,7 +192,7 @@ def parse_microphone_calibration(
             if not header_seen and "freq" in lowered and ("db" in lowered or "spl" in lowered):
                 header_seen = True
                 continue
-            raise MicrophoneCalibrationError(f"unrecognized text at line {line_number}")")
+            raise MicrophoneCalibrationError(f"unrecognized text at line {line_number}")
         if len(values) not in {2, 3}:
             raise MicrophoneCalibrationError(f"line {line_number} must contain 2 or 3 numeric columns")
         if column_count is None:
