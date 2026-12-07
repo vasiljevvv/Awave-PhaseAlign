@@ -29,7 +29,7 @@ def _capture():
     deconvolution = SweepDeconvolution(
         impulse_response=ir,
         reference_impulse_response=ir.copy(),
-        ir_start_sample=detected_peak - 1200.0,
+        ir_start_sample=detected_peak - 24.0,
         expected_linear_peak_sample=expected_peak,
         detected_peak_sample=detected_peak,
         peak_value=0.8,
@@ -73,6 +73,9 @@ def test_build_ir_retains_fractional_timing_and_marker_reference():
     result = build_rew_impulse_response(analysis, protocol)
     assert result.sample_rate_hz == protocol.sample_rate
     assert result.detected_peak_sample == pytest.approx(result.expected_linear_peak_sample + 24.5)
+    assert result.source_ir_start_sample == pytest.approx(result.detected_peak_sample - 24.0)
+    assert result.ir_start_sample == pytest.approx(result.expected_linear_peak_sample - 24.0)
+    assert int(np.argmax(np.abs(result.impulse_response))) in {48, 49}
     assert result.arrival_latency_samples == pytest.approx(24.5)
     assert result.marker_1_sample == pytest.approx(protocol.marker_1_sample)
     assert result.marker_2_sample == pytest.approx(protocol.marker_2_sample)
@@ -90,6 +93,7 @@ def test_wav_json_bundle_round_trip_preserves_ir_and_timing(tmp_path):
     np.testing.assert_allclose(restored.impulse_response, original.impulse_response, rtol=1e-7, atol=1e-8)
     assert restored.sample_rate_hz == original.sample_rate_hz
     assert restored.ir_start_sample == original.ir_start_sample
+    assert restored.source_ir_start_sample == original.source_ir_start_sample
     assert restored.detected_peak_sample == original.detected_peak_sample
     assert restored.marker_1_sample == original.marker_1_sample
     assert restored.marker_2_sample == original.marker_2_sample
@@ -122,7 +126,7 @@ def test_bundle_rejects_missing_or_inconsistent_sidecar_fields(tmp_path):
     manifest = json.loads(sidecar.read_text(encoding="utf-8"))
     manifest.pop("marker_2_sample")
     sidecar.write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(ValueError, match="missing required timing fields"):
+    with pytest.raises(ValueError, match="sidecar SHA-256"):
         import_rew_ir_bundle(wav)
 
 
@@ -134,3 +138,22 @@ def test_build_ir_rejects_capture_without_accepted_quality_gate():
     )
     with pytest.raises(ValueError, match="quality-accepted"):
         build_rew_impulse_response(rejected, protocol)
+
+
+
+def test_external_pcm16_wav_is_imported_as_unreferenced_waveform(tmp_path):
+    import struct
+    samples = np.asarray([0.0, 0.25, -0.5, 0.75, 0.0], dtype=np.float64)
+    pcm = np.round(np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+    rate = 48_000
+    fmt = struct.pack("<HHIIHH", 1, 1, rate, rate * 2, 2, 16)
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt
+    body += b"data" + struct.pack("<I", len(pcm)) + pcm
+    wav_bytes = b"RIFF" + struct.pack("<I", len(body)) + body
+    path = tmp_path / "rew-export.wav"
+    path.write_bytes(wav_bytes)
+
+    imported = import_rew_wav(path)
+    assert imported.timing_evidence is False
+    assert imported.sample_rate_hz == rate
+    np.testing.assert_allclose(imported.samples, samples, atol=1.0 / 32768.0)

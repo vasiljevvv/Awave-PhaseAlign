@@ -887,4 +887,5 @@ class MeasurementSession:
         self._repeatability_result = None
         self._capture_quality_history = []
         self._arrival_times_ms = []
+        self._impulse_responses = []
         self._notify_change("measurement_session_restarted")
