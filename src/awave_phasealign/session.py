@@ -254,6 +254,21 @@ class MeasurementSession:
                 },
             )
 
+    def set_session_logger(self, session_logger) -> None:
+        """Attach or detach the structured logger used for subsequent session events."""
+        if session_logger is not None and not callable(getattr(session_logger, "event", None)):
+            raise TypeError("session_logger must provide an event() method")
+        if session_logger is self._session_logger:
+            return
+        self._session_logger = session_logger
+        if session_logger is not None:
+            session_logger.event(
+                "measurement_session_logger_attached",
+                speaker_id=self.speaker_id,
+                state=self.state.value,
+                completed_repeats=self.completed_repeats,
+            )
+
     def add_change_listener(self, listener) -> None:
         """Register a callback invoked after a durable session-state change."""
         if not callable(listener):

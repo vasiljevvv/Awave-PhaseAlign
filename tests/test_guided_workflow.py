@@ -486,3 +486,28 @@ def test_auto_confirm_journal_entry_is_rejected_for_non_auto_stage():
     }
     with pytest.raises(ValueError, match="does not match"):
         GuidedWorkflow.from_dict((stage,), payload)
+
+
+
+def test_guided_workflow_can_attach_and_detach_a_runtime_session_logger():
+    events = []
+
+    class Logger:
+        def event(self, name, **details):
+            events.append((name, details))
+
+    workflow = GuidedWorkflow(_stages())
+    logger = Logger()
+    workflow.set_session_logger(logger)
+    workflow.confirm_current_stage(("route-cdt-r", "mute-others"))
+    workflow.set_session_logger(None)
+
+    assert events[0][0] == "guided_workflow_logger_attached"
+    assert events[1][0] == "guided_stage_confirmed"
+    assert workflow._session_logger is None
+
+
+def test_guided_workflow_rejects_invalid_runtime_logger():
+    workflow = GuidedWorkflow(_stages())
+    with pytest.raises(TypeError, match="event"):
+        workflow.set_session_logger(object())

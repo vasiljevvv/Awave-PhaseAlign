@@ -162,6 +162,20 @@ class GuidedWorkflow:
                 } for stage in stages],
             )
 
+    def set_session_logger(self, session_logger) -> None:
+        """Attach or detach the structured logger used for subsequent workflow events."""
+        if session_logger is not None and not callable(getattr(session_logger, "event", None)):
+            raise TypeError("session_logger must provide an event() method")
+        if session_logger is self._session_logger:
+            return
+        self._session_logger = session_logger
+        if session_logger is not None:
+            session_logger.event(
+                "guided_workflow_logger_attached",
+                current_stage=self.current_stage.stage_id,
+                journal_entries=len(self._journal),
+            )
+
     def add_change_listener(self, listener) -> None:
         """Register a lightweight callback for durable workflow state changes."""
         if not callable(listener):

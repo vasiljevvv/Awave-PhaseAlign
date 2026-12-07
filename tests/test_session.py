@@ -720,3 +720,28 @@ def test_session_log_captures_route_crossover_and_level_probe_metadata(tmp_path)
     calibration = next(item for item in records if item["event"] == "level_calibration_finished")
     assert calibration["details"]["probes"][0]["playback_level_dbfs"] == -36.0
     assert calibration["details"]["probes"][0]["snr_db"] == 36.0
+
+
+
+def test_measurement_session_can_attach_and_detach_runtime_logger():
+    events = []
+
+    class Logger:
+        def event(self, name, **details):
+            events.append((name, details))
+
+    session = MeasurementSession("speaker", context_fingerprint="ctx")
+    logger = Logger()
+    session.set_session_logger(logger)
+    session.routing_prepared()
+    session.set_session_logger(None)
+
+    assert events[0][0] == "measurement_session_logger_attached"
+    assert events[1][0] == "routing_prepared"
+    assert session._session_logger is None
+
+
+def test_measurement_session_rejects_invalid_runtime_logger():
+    session = MeasurementSession("speaker", context_fingerprint="ctx")
+    with pytest.raises(TypeError, match="event"):
+        session.set_session_logger(object())

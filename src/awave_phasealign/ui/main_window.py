@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
 from ..capture_pipeline import execute_protocol_capture
+from ..session_log_controller import SessionLogController
 from .capture_setup import prepare_session_capture, validate_session_protocol
 from .presentation import EMITTERS, project_summary
 from .audio_formats import format_options, format_label
@@ -63,6 +64,7 @@ class MainWindow(QMainWindow):
     def __init__(self,backend=None):
         super().__init__(); self.setWindowTitle("Awave PhaseAlign"); self.resize(1440,900); self.setMinimumSize(1160,740)
         self.backend=backend; self.devices=(); self.project=None; self.tasks=[]; self.pool=QThreadPool.globalInstance(); self.capture_task=None; self.capture_active=False
+        self.session_log_controller=SessionLogController()
         self._build(); self.setStyleSheet(APP_STYLESHEET); self.refresh_devices(False); self._update_project()
 
     def _icon(self,name): return self.style().standardIcon(name)
@@ -127,7 +129,13 @@ class MainWindow(QMainWindow):
         buttons=QHBoxLayout(); self.project_open_button=QPushButton("Открыть .awaveproj"); self.project_open_button.setObjectName("primary"); self.project_open_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogOpenButton)); self.project_open_button.clicked.connect(self.open_project)
         self.save_btn=QPushButton("Сохранить контрольную точку"); self.save_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.save_btn.clicked.connect(self.save_project); self.save_btn.setEnabled(False)
         buttons.addWidget(self.project_open_button); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
-        disclaimer=QLabel("Исходная PCM/IR-запись и GUI измерительного цикла пока не подключены. Приложение не имитирует измерения и не выдаёт настройки DSP без подтверждённых данных."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
+        logging=SectionCard("Журнал измерений","Структурированные события проекта, маршрутизации, калибровки и захватов")
+        self.log_status_label=QLabel("Журнал не запущен. Выберите папку для сохранения JSONL."); self.log_status_label.setObjectName("muted"); self.log_status_label.setWordWrap(True)
+        self.log_start_button=QPushButton("Выбрать папку журнала"); self.log_start_button.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.log_start_button.clicked.connect(self._start_session_log)
+        self.log_stop_button=QPushButton("Остановить журнал"); self.log_stop_button.setEnabled(False); self.log_stop_button.clicked.connect(self._stop_session_log)
+        log_actions=QHBoxLayout(); log_actions.addWidget(self.log_start_button); log_actions.addWidget(self.log_stop_button); log_actions.addStretch(1)
+        logging.body.addWidget(self.log_status_label); logging.body.addLayout(log_actions); layout.addWidget(logging)
+        disclaimer=QLabel("Исходная PCM/IR-запись и полный мастер подготовки сессии ещё не подключены. Приложение не имитирует измерения и не выдаёт настройки DSP без подтверждённых данных."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
 
 
     def _measurement_page(self):
@@ -374,6 +382,8 @@ class MainWindow(QMainWindow):
         for widget in (self.device_refresh_button,self.overview_open_button,self.project_open_button):
             widget.setEnabled(not busy)
         self.save_btn.setEnabled(not busy and self.project is not None)
+        self.log_start_button.setEnabled(not busy and not self.session_log_controller.active)
+        self.log_stop_button.setEnabled(not busy and self.session_log_controller.active)
         self.capture_stop_button.setEnabled(busy)
         self.capture_button.setEnabled(False if busy else True)
         if not busy:
@@ -422,6 +432,73 @@ class MainWindow(QMainWindow):
         self.capture_readiness.setObjectName("warn")
         self.statusBar().showMessage("Измерительный захват не принят")
 
+    def _attach_logger_to_project(self, logger):
+        if self.project is None:
+            return
+        project=self.project.project
+        project.workflow.set_session_logger(logger)
+        for session in project.sessions:
+            session.set_session_logger(logger)
+
+    def _refresh_log_controls(self):
+        if not hasattr(self,"log_status_label"):
+            return
+        controller=self.session_log_controller
+        if controller.active:
+            self.log_status_label.setText(f"Журнал записывается: {controller.log_path}")
+            self.log_status_label.setObjectName("good")
+        elif controller.status=="error":
+            self.log_status_label.setText(f"Ошибка журнала: {controller.last_error}")
+            self.log_status_label.setObjectName("warn")
+        elif controller.status=="cancelled":
+            self.log_status_label.setText("Выбор папки отменён. Журнал не создан.")
+            self.log_status_label.setObjectName("muted")
+        elif controller.log_path is not None:
+            self.log_status_label.setText(f"Последний журнал: {controller.log_path}")
+            self.log_status_label.setObjectName("muted")
+        else:
+            self.log_status_label.setText("Журнал не запущен. Выберите папку для сохранения JSONL.")
+            self.log_status_label.setObjectName("muted")
+        self.log_start_button.setEnabled(not controller.active and not self.capture_active)
+        self.log_stop_button.setEnabled(controller.active and not self.capture_active)
+
+    def _start_session_log(self):
+        if self.capture_active or self.session_log_controller.active:
+            return
+        try:
+            logger=self.session_log_controller.start_with_chooser(
+                lambda: QFileDialog.getExistingDirectory(
+                    self,"Выберите папку журнала измерений",""
+                )
+            )
+            if logger is not None:
+                self._attach_logger_to_project(logger)
+                self.session_log_controller.event(
+                    "desktop_logging_enabled",
+                    project_name=None if self.project is None else self.project.project.name,
+                )
+        except Exception as exc:
+            try:
+                self._attach_logger_to_project(None)
+            finally:
+                try:
+                    self.session_log_controller.stop(status="attachment_failed")
+                except Exception:
+                    pass
+            QMessageBox.warning(self,"Журнал измерений",f"Не удалось запустить журнал.\n\n{type(exc).__name__}: {exc}")
+        self._refresh_log_controls()
+
+    def _stop_session_log(self):
+        if self.capture_active or not self.session_log_controller.active:
+            return
+        try:
+            self.session_log_controller.event("desktop_logging_disabled")
+            self._attach_logger_to_project(None)
+            self.session_log_controller.stop(status="user_stopped")
+        except Exception as exc:
+            QMessageBox.warning(self,"Журнал измерений",f"Ошибка завершения журнала: {type(exc).__name__}: {exc}")
+        self._refresh_log_controls()
+
     def open_project(self):
         if self.capture_active:
             return
@@ -434,7 +511,14 @@ class MainWindow(QMainWindow):
             try: previous.close()
             except ProjectAutosaveError as exc:
                 candidate.close(); QMessageBox.critical(self,"Сохранение текущего проекта",f"Переключение отменено: текущий проект не удалось сохранить.\n\n{exc}"); return
-        self.project=candidate; self._update_project(); self._refresh_session_inspector(); self.statusBar().showMessage(f"Проект открыт · {Path(path).name} · автосохранение активно")
+        self.project=candidate
+        if self.session_log_controller.active:
+            try:
+                self._attach_logger_to_project(self.session_log_controller._logger)
+                self.session_log_controller.event("project_opened",project_name=candidate.project.name)
+            except Exception as exc:
+                QMessageBox.warning(self,"Журнал измерений",f"Проект открыт, но журнал не подключён: {exc}")
+        self._update_project(); self._refresh_session_inspector(); self.statusBar().showMessage(f"Проект открыт · {Path(path).name} · автосохранение активно")
 
     def save_project(self):
         if self.capture_active or self.project is None: return
@@ -460,6 +544,7 @@ class MainWindow(QMainWindow):
             if item.widget(): item.widget().deleteLater()
         for card in cards: self.metrics.addWidget(card,1)
         self._refresh_session_inspector()
+        self._refresh_log_controls()
 
     def closeEvent(self,event):
         if self.capture_active:
@@ -473,6 +558,13 @@ class MainWindow(QMainWindow):
             except ProjectAutosaveError as exc:
                 choice=QMessageBox.warning(self,"Не удалось сохранить проект",f"Последняя контрольная точка не записана:\n{exc}\n\nЗакрыть приложение без подтверждённого сохранения?",QMessageBox.StandardButton.Close|QMessageBox.StandardButton.Cancel,QMessageBox.StandardButton.Cancel)
                 if choice!=QMessageBox.StandardButton.Close: event.ignore(); return
+        if self.session_log_controller.active:
+            try:
+                self.session_log_controller.event("desktop_application_closed")
+                self._attach_logger_to_project(None)
+                self.session_log_controller.stop(status="application_closed")
+            except Exception as exc:
+                QMessageBox.warning(self,"Журнал измерений",f"Не удалось корректно завершить журнал: {exc}")
         event.accept()
 
 
