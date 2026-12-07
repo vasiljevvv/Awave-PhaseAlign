@@ -338,6 +338,7 @@ def execute_protocol_capture(
         if commit_to_session:
             accepted = session.record_capture(
                 analysis, context_fingerprint=context_fingerprint,
+                protocol=protocol,
             )
         else:
             # Group captures bypass the individual session commit, not the

@@ -31,6 +31,7 @@ from .session import (
     SessionLinearityValidation, SessionRepeatabilityResult,
 )
 from .signal_protocol import ComplexFrequencyResponse, QualityReport
+from .rew_ir_exchange import RewImpulseResponse
 from .summation_context import SummationMeasurementContext
 from .workflow import MeasurementState, MeasurementWorkflow
 
@@ -48,7 +49,7 @@ _TYPES = {
         FrequencyDependentSnrReport, IrTailReport, RepeatabilityReport,
         SweepSnrReport, LinearityCaptureEvidence, SessionLinearityValidation,
         SessionRepeatabilityResult, CaptureQualitySnapshot,
-        ComplexFrequencyResponse, QualityReport,
+        ComplexFrequencyResponse, QualityReport, RewImpulseResponse,
         SummationMeasurementContext,
     )
 }
@@ -189,6 +190,7 @@ def _session_manifest(session: MeasurementSession, arrays: dict[str, np.ndarray]
             "microphone_calibration_provenance": session.microphone_calibration_provenance,
             "guided_workflow_required": session._guided_workflow is not None,
             "responses": _encode(session.responses, arrays),
+            "impulse_responses": _encode(session.impulse_responses, arrays),
             "arrival_times_ms": _encode(session.arrival_times_ms, arrays),
             "capture_quality_history": _encode(session.capture_quality_history, arrays),
             "level_calibration": _encode(session.level_calibration, arrays),
@@ -437,6 +439,12 @@ def load_measurement_session(
                 raise ValueError("saved FRF contains invalid grid, values or phase origin")
             session._series.add(response)
         session._arrival_times_ms = list(arrivals)
+        impulse_responses = payload.get("impulse_responses", tuple(None for _ in range(completed)))
+        if (not isinstance(impulse_responses, tuple) or len(impulse_responses) != completed
+                or any(item is not None and not isinstance(item, RewImpulseResponse)
+                       for item in impulse_responses)):
+            raise ValueError("saved impulse-response records do not match the repeat count")
+        session._impulse_responses = list(impulse_responses)
         quality_history = payload["capture_quality_history"]
         if (not isinstance(quality_history, tuple)
                 or len(quality_history) < completed

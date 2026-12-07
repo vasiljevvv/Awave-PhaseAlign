@@ -9,6 +9,7 @@ from awave_phasealign.quality import (
     FrequencyBandSnr, FrequencyDependentSnrReport, SweepSnrReport,
 )
 from awave_phasealign.session import MeasurementSession
+from awave_phasealign.rew_ir_exchange import RewImpulseResponse
 from awave_phasealign.session_archive import (
     SessionArchiveError, load_measurement_session, save_measurement_session,
 )
@@ -270,3 +271,48 @@ def test_archive_rejects_partial_legacy_quality_gate_schema(tmp_path):
         target.writestr("arrays.npz", arrays)
     with pytest.raises(SessionArchiveError, match="invalid fields for CaptureQualitySnapshot"):
         load_measurement_session(malformed)
+
+
+
+def test_session_archive_round_trip_preserves_timing_qualified_ir(tmp_path):
+    original = _session()
+    ir = np.zeros(256, dtype=np.float64)
+    ir[32] = 0.75
+    capture = RewImpulseResponse(
+        impulse_response=ir,
+        sample_rate_hz=48_000,
+        ir_start_sample=100_000.0,
+        expected_linear_peak_sample=103_600.0,
+        detected_peak_sample=103_612.25,
+        sweep_start_sample=20_000.0,
+        marker_1_sample=12_000.5,
+        marker_2_sample=450_000.75,
+        marker_1_peak=0.91,
+        marker_2_peak=0.89,
+        clock_ratio=1.00001,
+        drift_ppm=10.0,
+        capture_sample_rate_hz=48_000,
+        nominal_capture_to_playback_ratio=1.0,
+        protocol_sweep_start_sample=20_000,
+        protocol_sweep_length_samples=83_601,
+        protocol_marker_1_sample=12_000,
+        protocol_marker_2_sample=450_000,
+        protocol_marker_length_samples=1_200,
+        sweep_start_hz=20.0,
+        sweep_end_hz=20_000.0,
+        sweep_channel="left",
+        protocol_sha256="a" * 64,
+    )
+    original._impulse_responses = [capture, capture, capture]
+    archive = tmp_path / "session-with-ir.awavesq"
+    save_measurement_session(original, archive)
+
+    restored = load_measurement_session(archive)
+    assert len(restored.impulse_responses) == 3
+    for actual in restored.impulse_responses:
+        assert actual is not None
+        np.testing.assert_array_equal(actual.impulse_response, capture.impulse_response)
+        assert actual.detected_peak_sample == capture.detected_peak_sample
+        assert actual.marker_1_sample == capture.marker_1_sample
+        assert actual.marker_2_sample == capture.marker_2_sample
+        assert actual.protocol_sha256 == capture.protocol_sha256

@@ -16,6 +16,7 @@ from .quality import (
 )
 from .quality_gate import evaluate_capture_quality
 from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse, QualityReport
+from .rew_ir_exchange import RewImpulseResponse, build_rew_impulse_response
 from .summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from .linearity import LinearityReport, compare_level_responses
 from .workflow import MeasurementState, MeasurementWorkflow
@@ -274,6 +275,7 @@ class MeasurementSession:
         self._repeatability_result: SessionRepeatabilityResult | None = None
         self._arrival_times_ms: list[float | None] = []
         self._capture_quality_history: list[CaptureQualitySnapshot] = []
+        self._impulse_responses: list[RewImpulseResponse | None] = []
         if self._session_logger is not None:
             crossover = self._acoustic_crossover
             self._session_logger.event(
@@ -400,6 +402,11 @@ class MeasurementSession:
         return tuple(self._series.responses)
 
     @property
+    def impulse_responses(self) -> tuple[RewImpulseResponse | None, ...]:
+        """Timing-qualified deconvolved IRs aligned one-to-one with accepted repeats."""
+        return tuple(self._impulse_responses)
+
+    @property
     def arrival_times_ms(self) -> tuple[float | None, ...]:
         """Accepted-capture acoustic arrival latencies relative to the sweep origin."""
         return tuple(self._arrival_times_ms)
@@ -514,7 +521,8 @@ class MeasurementSession:
         self._notify_change("repeat_measurement_started")
 
     def record_capture(
-        self, analysis: CaptureAnalysis, *, context_fingerprint: str
+        self, analysis: CaptureAnalysis, *, context_fingerprint: str,
+        protocol=None,
     ) -> bool:
         """Commit one analysis only when its unchanged measurement context matches."""
         self.validate_guided_routing()
@@ -547,10 +555,19 @@ class MeasurementSession:
                 # distinction explicit; the seven-emitter delay stage will
                 # refuse a series containing any missing arrival.
                 arrival_error = str(exc)
-            # Add first: if the frequency grid is incompatible, leave the
-            # workflow in PLAYBACK_CAPTURE and do not consume a repeat.
+            # Bind the deconvolved IR to the exact playback protocol and both
+            # acoustic markers before consuming this repeat. Older/offline
+            # callers may omit protocol; their IR slot remains explicitly empty.
+            ir_capture = (
+                build_rew_impulse_response(analysis, protocol)
+                if protocol is not None and analysis.deconvolution is not None
+                else None
+            )
+            # Add first: if the frequency grid or timing provenance is invalid,
+            # leave the workflow in PLAYBACK_CAPTURE and do not consume a repeat.
             self._series.add(analysis.frf)
             self._arrival_times_ms.append(arrival_ms)
+            self._impulse_responses.append(ir_capture)
 
         self._capture_quality_history.append(CaptureQualitySnapshot(
             quality_report=analysis.quality_report,
