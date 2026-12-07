@@ -619,17 +619,30 @@ def test_front_subwoofer_integration_still_requires_linearity_evidence():
         )
 
 
-def test_system_optimizer_rejects_stale_linearity_reference_path():
-    frequencies = np.linspace(100.0, 1000.0, 32)
-    sessions = _seven_sessions(frequencies)
+def test_rigid_integration_rejects_stale_linearity_reference_path():
+    frequencies = np.linspace(45.0, 180.0, 80)
+    baseline = A10DDSPState(
+        tuple((index, A10DEmitterDSPState(0.0, 0, 0)) for index in range(7)),
+        user_confirmed=True,
+    )
+    context = _summation_context(frequencies, dsp_state_fingerprint=baseline.fingerprint())
+    sessions = [
+        _accepted_session(
+            f"emitter_{index}", frequencies, phase_deg=index * 3,
+            channel_group=A10D_EMITTER_CHANNEL_GROUPS[index],
+            summation_context=context,
+        )
+        for index in range(7)
+    ]
     evidence = sessions[2].linearity_validation
-    from dataclasses import replace
     sessions[2]._linearity_validation = replace(
         evidence, reference_path_fingerprint="stale-right-cdt-path"
     )
     with pytest.raises(ValueError, match="stale multi-level linearity reference path"):
         optimize_measured_system(
-            sessions, delay_candidates_ms=np.array([-1.0, 0.0, 1.0]),
+            sessions, delay_candidates_ms=np.array([0.0]),
+            alignment_scope="front_subwoofer_rigid",
+            current_dsp_state=baseline,
         )
 
 
