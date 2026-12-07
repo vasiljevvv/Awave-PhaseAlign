@@ -137,6 +137,37 @@ def test_arrival_detector_resolves_fractional_sample_shifts_on_a_bandlimited_pul
     assert measured_sample_shifts == pytest.approx(shifts, abs=0.12)
 
 
+
+def test_arrival_detector_rejects_weak_direct_arrival_hidden_by_stronger_reflection():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import arrival_latency_from_capture
+
+    sample_rate = 48_000
+    ir_start = 10_000.0
+    sample = np.arange(7_200, dtype=np.float64)
+    direct_relative = sample - 3_500.0
+    reflection_relative = sample - 3_800.0
+    impulse = (
+        0.005 * np.exp(-0.5 * (direct_relative / 18.0) ** 2)
+        * np.cos(2.0 * np.pi * 6_000.0 * direct_relative / sample_rate)
+        + np.exp(-0.5 * (reflection_relative / 18.0) ** 2)
+        * np.cos(2.0 * np.pi * 6_000.0 * reflection_relative / sample_rate)
+    )
+    analysis = SimpleNamespace(
+        capture_quality_ready=True,
+        quality_report=SimpleNamespace(accepted=True),
+        deconvolution=SimpleNamespace(
+            impulse_response=impulse,
+            sample_rate=sample_rate,
+            ir_start_sample=ir_start,
+            expected_linear_peak_sample=ir_start + 3_500.0,
+            detected_peak_sample=ir_start + 3_800.0,
+        ),
+    )
+    with pytest.raises(ValueError, match="ambiguous"):
+        arrival_latency_from_capture(analysis)
+
+
 def test_arrival_detector_rejects_missing_or_unqualified_ir():
     from types import SimpleNamespace
     from awave_phasealign.physical_delay import arrival_latency_from_capture
