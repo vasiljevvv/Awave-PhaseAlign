@@ -1038,12 +1038,69 @@ def build_post_physical_delay_measurement_stage(
     if len(session_items) != 7:
         raise ValueError("post-delay phase baseline requires seven fresh emitter sessions")
     fingerprint = current_state.fingerprint()
+    common_system_context = None
+    common_summation_context_fingerprint = None
     for index, (session, group) in enumerate(zip(session_items, expected_groups)):
         if getattr(session, "channel_group", None) != group:
             raise ValueError(f"post-delay session {index} must represent output group {group}")
+
         context = getattr(session, "summation_context", None)
         if getattr(context, "dsp_state_fingerprint", None) != fingerprint:
             raise RuntimeError("pre-delay or stale-DSP measurement sessions cannot be used for phase optimization")
+        system_context = getattr(session, "system_context_fingerprint", None)
+        context_system = getattr(context, "system_context_fingerprint", None)
+        if (not isinstance(system_context, str) or not system_context.strip()
+                or context_system != system_context):
+            raise RuntimeError("post-delay sessions must carry one matching confirmed system context")
+        if common_system_context is None:
+            common_system_context = system_context
+        elif system_context != common_system_context:
+            raise RuntimeError("post-delay emitter sessions were captured under different system contexts")
+
+        context_fingerprint = getattr(context, "fingerprint", None)
+        if not callable(context_fingerprint):
+            raise TypeError("post-delay session summation context must provide a stable fingerprint")
+        context_digest = context_fingerprint()
+        if common_summation_context_fingerprint is None:
+            common_summation_context_fingerprint = context_digest
+        elif context_digest != common_summation_context_fingerprint:
+            raise RuntimeError("post-delay emitter sessions do not share identical summation measurement conditions")
+
+        repeatability = getattr(session, "repeatability_result", None)
+        report = getattr(repeatability, "report", None)
+        responses = tuple(getattr(session, "responses", ()))
+        completed_repeats = getattr(session, "completed_repeats", None)
+        measurement_count = getattr(report, "measurement_count", None)
+        if (getattr(repeatability, "accepted", False) is not True
+                or getattr(report, "accepted", False) is not True):
+            raise RuntimeError(f"post-delay emitter session {index} has not passed FRF repeatability")
+        if (type(measurement_count) is not int or measurement_count < 3
+                or type(completed_repeats) is not int
+                or completed_repeats != measurement_count
+                or len(responses) != measurement_count):
+            raise ValueError(f"post-delay emitter session {index} must contain at least three accepted, repeatability-checked captures")
+
+        linearity = getattr(session, "linearity_validation", None)
+        session_context_fingerprint = getattr(session, "context_fingerprint", None)
+        reference_path_fingerprint = getattr(context, "reference_path_fingerprint", None)
+        if (getattr(linearity, "accepted", False) is not True
+                or getattr(linearity, "status", None) != "accepted"):
+            raise RuntimeError(f"post-delay emitter session {index} has not passed multi-level linearity validation")
+        if (not isinstance(session_context_fingerprint, str)
+                or not session_context_fingerprint.strip()
+                or getattr(linearity, "context_fingerprint", None) != session_context_fingerprint
+                or getattr(linearity, "reference_path_fingerprint", None) != reference_path_fingerprint):
+            raise RuntimeError(f"post-delay emitter session {index} linearity evidence belongs to a different measurement context")
+        if (getattr(linearity, "comparison", None) is None
+                or getattr(getattr(linearity, "comparison", None), "compared_bin_count", 0) < 1
+                or len(getattr(linearity, "low_level_captures", ())) < 2
+                or len(getattr(linearity, "high_level_captures", ())) < 2):
+            raise ValueError(f"post-delay emitter session {index} has incomplete multi-level linearity evidence")
+        if (getattr(getattr(linearity, "low_level_calibration", None), "accepted", False) is not True
+                or getattr(getattr(linearity, "high_level_calibration", None), "accepted", False) is not True
+                or getattr(getattr(linearity, "low_repeatability", None), "accepted", False) is not True
+                or getattr(getattr(linearity, "high_repeatability", None), "accepted", False) is not True):
+            raise RuntimeError(f"post-delay emitter session {index} linearity evidence lacks accepted level calibration or repeatability")
     return WorkflowStage(
         "verify-post-physical-delay-measurements",
         "Повторные измерения после физической временной привязки",

@@ -11,6 +11,7 @@ from awave_phasealign.a10d_guided_plan import (
     build_front_alignment_followup_stages,
     build_group_routing_stage,
     build_individual_routing_stage,
+    build_post_physical_delay_measurement_stage,
 )
 from awave_phasealign.guided_workflow import GuidedWorkflow
 from awave_phasealign.physical_delay import PhysicalDelaySolution
@@ -823,3 +824,124 @@ def test_final_rear_fill_rejects_stale_dsp_state_after_front_validation():
     )
     with pytest.raises(RuntimeError, match="latest confirmed DSP state"):
         build_final_rear_fill_stage(changed, workflow=workflow)
+
+
+
+def _post_delay_test_sessions(state, *, repeatability=True, linearity=True):
+    from awave_phasealign.summation_context import SummationMeasurementContext
+
+    context = SummationMeasurementContext(
+        system_context_fingerprint="system-context-v1",
+        microphone_position_fingerprint="mic-position-v1",
+        reference_path_fingerprint="reference-path-v1",
+        timebase_reference_fingerprint="timebase-v1",
+        dsp_state_fingerprint=state.fingerprint(),
+        playback_level_reference_fingerprint="marker-level-v1",
+        playback_level_dbfs=-36.0,
+        signal_chain_fingerprint="signal-chain-v1",
+        frequency_grid_fingerprint="frequency-grid-v1",
+    )
+    sessions = []
+    for index, group in enumerate(((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))):
+        session_context = f"emitter-context-{index}"
+        report = SimpleNamespace(accepted=True, measurement_count=3)
+        repeatability_result = SimpleNamespace(
+            accepted=repeatability, report=report if repeatability else None,
+        )
+        low_repeatability = SimpleNamespace(accepted=True)
+        high_repeatability = SimpleNamespace(accepted=True)
+        linearity_validation = SimpleNamespace(
+            accepted=linearity,
+            status="accepted" if linearity else "rejected",
+            context_fingerprint=session_context,
+            reference_path_fingerprint=context.reference_path_fingerprint,
+            comparison=SimpleNamespace(compared_bin_count=24),
+            low_level_captures=(object(), object()),
+            high_level_captures=(object(), object()),
+            low_level_calibration=SimpleNamespace(accepted=True),
+            high_level_calibration=SimpleNamespace(accepted=True),
+            low_repeatability=low_repeatability,
+            high_repeatability=high_repeatability,
+        )
+        sessions.append(SimpleNamespace(
+            channel_group=group,
+            summation_context=context,
+            system_context_fingerprint=context.system_context_fingerprint,
+            context_fingerprint=session_context,
+            repeatability_result=repeatability_result,
+            responses=(object(), object(), object()),
+            completed_repeats=3,
+            linearity_validation=linearity_validation,
+        ))
+    return sessions
+
+
+def test_post_physical_delay_stage_requires_fresh_repeatable_linear_sessions():
+    state = _baseline()
+    workflow = _physical_workflow(state)
+    stage = build_post_physical_delay_measurement_stage(
+        state, workflow=workflow, sessions=_post_delay_test_sessions(state),
+    )
+    assert stage.stage_id == "verify-post-physical-delay-measurements"
+
+
+def test_post_physical_delay_stage_rejects_missing_or_failed_repeatability():
+    state = _baseline()
+    workflow = _physical_workflow(state)
+    with pytest.raises(RuntimeError, match="FRF repeatability"):
+        build_post_physical_delay_measurement_stage(
+            state, workflow=workflow,
+            sessions=_post_delay_test_sessions(state, repeatability=False),
+        )
+
+
+def test_post_physical_delay_stage_rejects_insufficient_repeat_count():
+    state = _baseline()
+    workflow = _physical_workflow(state)
+    sessions = _post_delay_test_sessions(state)
+    sessions[0].responses = (object(), object())
+    sessions[0].completed_repeats = 2
+    with pytest.raises(ValueError, match="at least three"):
+        build_post_physical_delay_measurement_stage(state, workflow=workflow, sessions=sessions)
+
+
+def test_post_physical_delay_stage_requires_accepted_linearity_evidence():
+    state = _baseline()
+    workflow = _physical_workflow(state)
+    with pytest.raises(RuntimeError, match="multi-level linearity"):
+        build_post_physical_delay_measurement_stage(
+            state, workflow=workflow,
+            sessions=_post_delay_test_sessions(state, linearity=False),
+        )
+
+
+def test_post_physical_delay_stage_rejects_stale_linearity_context():
+    state = _baseline()
+    workflow = _physical_workflow(state)
+    sessions = _post_delay_test_sessions(state)
+    sessions[0].linearity_validation.context_fingerprint = "stale-context"
+    with pytest.raises(RuntimeError, match="different measurement context"):
+        build_post_physical_delay_measurement_stage(state, workflow=workflow, sessions=sessions)
+
+
+def test_post_physical_delay_stage_rejects_mixed_system_contexts():
+    state = _baseline()
+    workflow = _physical_workflow(state)
+    sessions = _post_delay_test_sessions(state)
+    sessions[0].system_context_fingerprint = "different-system"
+    with pytest.raises(RuntimeError, match="different system contexts|matching confirmed system context"):
+        build_post_physical_delay_measurement_stage(state, workflow=workflow, sessions=sessions)
+
+
+def test_post_physical_delay_stage_rejects_mismatched_summation_contexts():
+    from dataclasses import replace
+
+    state = _baseline()
+    workflow = _physical_workflow(state)
+    sessions = _post_delay_test_sessions(state)
+    original = sessions[0].summation_context
+    sessions[0].summation_context = replace(
+        original, microphone_position_fingerprint="different-mic-position",
+    )
+    with pytest.raises(RuntimeError, match="identical summation measurement conditions"):
+        build_post_physical_delay_measurement_stage(state, workflow=workflow, sessions=sessions)
