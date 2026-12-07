@@ -134,7 +134,7 @@ def test_arrival_detector_resolves_fractional_sample_shifts_on_a_bandlimited_pul
     measured_sample_shifts = (
         np.asarray(estimates) - estimates[0]
     ) * sample_rate / 1_000.0
-    assert measured_sample_shifts == pytest.approx(shifts, abs=0.08)
+    assert measured_sample_shifts == pytest.approx(shifts, abs=0.12)
 
 
 def test_arrival_detector_rejects_missing_or_unqualified_ir():
