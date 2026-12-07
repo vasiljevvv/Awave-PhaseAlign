@@ -218,6 +218,7 @@ class MeasurementSession:
         if session_logger is not None and not callable(getattr(session_logger, 'event', None)):
             raise TypeError('session_logger must provide an event() method')
         self._session_logger = session_logger
+        self._change_listeners = []
         self._routing_stage_id = routing_stage_id
         self._workflow = MeasurementWorkflow(
             speaker_id, required_repeats=required_repeats
@@ -252,6 +253,22 @@ class MeasurementSession:
                     "fingerprint": None if crossover is None else crossover.fingerprint(),
                 },
             )
+
+    def add_change_listener(self, listener) -> None:
+        """Register a callback invoked after a durable session-state change."""
+        if not callable(listener):
+            raise TypeError("listener must be callable")
+        if listener not in self._change_listeners:
+            self._change_listeners.append(listener)
+
+    def remove_change_listener(self, listener) -> None:
+        """Remove a previously registered session change callback."""
+        if listener in self._change_listeners:
+            self._change_listeners.remove(listener)
+
+    def _notify_change(self, event: str) -> None:
+        for listener in tuple(self._change_listeners):
+            listener(self, event)
 
     @property
     def summation_context(self) -> SummationMeasurementContext | None:
@@ -363,6 +380,7 @@ class MeasurementSession:
                 routing_fingerprint=self._routing_fingerprint,
                 guided_stage_id=self._routing_stage_id,
             )
+        self._notify_change("routing_prepared")
 
     def validate_guided_routing(self) -> None:
         """Reject capture if the acknowledged route has since been changed."""
@@ -376,6 +394,7 @@ class MeasurementSession:
             self._session_logger.event('routing_confirmed', speaker_id=self.speaker_id,
                                        routing_fingerprint=self._routing_fingerprint,
                                        guided_stage_id=self._routing_stage_id)
+        self._notify_change("routing_confirmed")
 
     def level_calibration_finished(self, result: LevelCalibrationResult) -> None:
         """Accept only a successful level-calibration result for this exact context."""
@@ -416,6 +435,7 @@ class MeasurementSession:
                     "stable": item.stable,
                 } for item in result.reports],
             )
+        self._notify_change("level_calibration_finished")
 
     def start_repeat_measurement(self) -> None:
         self.validate_guided_routing()
@@ -423,6 +443,7 @@ class MeasurementSession:
         if self._session_logger is not None:
             self._session_logger.event('repeat_measurement_started', speaker_id=self.speaker_id,
                                        state=self.state.value)
+        self._notify_change("repeat_measurement_started")
 
     def record_capture(
         self, analysis: CaptureAnalysis, *, context_fingerprint: str
@@ -486,6 +507,7 @@ class MeasurementSession:
                                        accepted=ready, capture_count=len(self._series.responses),
                                        acoustic_arrival_ms=arrival_ms, acoustic_arrival_error=arrival_error,
                                        state=self.state.value)
+        self._notify_change("capture_analysis_committed")
         return ready
 
     def record_capture_failure(self, reason: str) -> None:
@@ -498,6 +520,7 @@ class MeasurementSession:
         self._workflow.quality_result(False)
         if self._session_logger is not None:
             self._session_logger.event('capture_failed', speaker_id=self.speaker_id, reason=reason)
+        self._notify_change("capture_failed")
 
     def assess_series(self, **kwargs) -> SessionRepeatabilityResult:
         """Run the actual FRF repeatability calculation and feed its result to workflow."""
@@ -515,6 +538,7 @@ class MeasurementSession:
                     accepted=False, reasons=result.reasons, measurement_count=len(self._series.responses),
                     status='inconclusive',
                 )
+            self._notify_change("repeatability_assessed")
             return result
         result = SessionRepeatabilityResult(report, report.accepted, report.reasons)
         self._repeatability_result = result
@@ -523,6 +547,7 @@ class MeasurementSession:
             self._session_logger.event('repeatability_assessed', speaker_id=self.speaker_id,
                                        accepted=report.accepted, reasons=report.reasons,
                                        measurement_count=report.measurement_count)
+        self._notify_change("repeatability_assessed")
         return result
 
     def assess_linearity(
@@ -712,22 +737,26 @@ class MeasurementSession:
                 threshold_basis=validation.threshold_basis,
                 threshold_basis_fingerprint=validation.threshold_basis_fingerprint,
             )
+        self._notify_change("linearity_assessed")
         return validation
 
     def recommendation_presented(self) -> None:
         self._workflow.recommendation_presented()
         if self._session_logger is not None:
             self._session_logger.event('dsp_recommendation_presented', speaker_id=self.speaker_id)
+        self._notify_change("recommendation_presented")
 
     def confirm_manual_dsp_edit(self) -> None:
         self._workflow.confirm_manual_dsp_edit()
         if self._session_logger is not None:
             self._session_logger.event('manual_dsp_edit_confirmed', speaker_id=self.speaker_id)
+        self._notify_change("manual_dsp_edit_confirmed")
 
     def verification_result(self, passed: bool) -> None:
         self._workflow.verification_result(passed)
         if self._session_logger is not None:
             self._session_logger.event('verification_result', speaker_id=self.speaker_id, passed=passed)
+        self._notify_change("verification_result")
 
     def restart_after_retry(
         self, *, context_fingerprint: str,
@@ -765,3 +794,5 @@ class MeasurementSession:
         self._linearity_validation = None
         self._repeatability_result = None
         self._capture_quality_history = []
+        self._arrival_times_ms = []
+        self._notify_change("measurement_session_restarted")

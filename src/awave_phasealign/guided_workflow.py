@@ -145,6 +145,7 @@ class GuidedWorkflow:
         if session_logger is not None and not callable(getattr(session_logger, 'event', None)):
             raise TypeError('session_logger must provide an event() method')
         self._session_logger = session_logger
+        self._change_listeners = []
         if self._session_logger is not None:
             self._session_logger.event(
                 'guided_workflow_created', stage_ids=stage_ids, stage_count=len(stages),
@@ -160,6 +161,22 @@ class GuidedWorkflow:
                     } for action in stage.actions],
                 } for stage in stages],
             )
+
+    def add_change_listener(self, listener) -> None:
+        """Register a lightweight callback for durable workflow state changes."""
+        if not callable(listener):
+            raise TypeError("listener must be callable")
+        if listener not in self._change_listeners:
+            self._change_listeners.append(listener)
+
+    def remove_change_listener(self, listener) -> None:
+        """Remove a previously registered workflow change callback."""
+        if listener in self._change_listeners:
+            self._change_listeners.remove(listener)
+
+    def _notify_change(self, event: str) -> None:
+        for listener in tuple(self._change_listeners):
+            listener(self, event)
 
     @property
     def stages(self) -> tuple[WorkflowStage, ...]:
@@ -245,6 +262,7 @@ class GuidedWorkflow:
                 acknowledged_action_ids=tuple(sorted(supplied)), changed_keys=changed_keys,
                 confirmed_values={key: confirmed_values[key] for key in updates},
             )
+        self._notify_change("stage_confirmed")
 
     def advance(self) -> None:
         if self.is_complete:
@@ -271,6 +289,7 @@ class GuidedWorkflow:
             self._session_logger.event('workflow_stage_advanced', previous_stage_id=previous,
                                        next_stage_id=None if self.is_complete else self.current_stage.stage_id,
                                        is_complete=self.is_complete)
+        self._notify_change("stage_advanced")
 
     def append_stages(self, stages: tuple[WorkflowStage, ...]) -> None:
         """Append newly generated stages after the current workflow is complete.
@@ -324,6 +343,7 @@ class GuidedWorkflow:
                     for stage in stages
                 ],
             )
+        self._notify_change("stages_appended")
 
     def require_stage_confirmation(self, stage_id: str) -> None:
         """Gate an operation on a previously user-confirmed stage."""

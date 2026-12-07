@@ -25,6 +25,7 @@ from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 from .session import CaptureQualitySnapshot, LinearityCaptureEvidence, MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
 from .session_archive import SessionArchiveError, load_measurement_session, save_measurement_session
 from .project_archive import A10DProject, ProjectArchiveError, load_a10d_project, save_a10d_project
+from .project_autosave import A10DProjectAutosave, ProjectAutosaveError, ProjectAutosaveStatus
 from .system_session_optimizer import optimize_measured_system
 from .group_session import GroupCaptureEvidence, GroupLevelCalibrationEvidence, GroupMeasurementResult, GroupMeasurementSession, IndividualEmitterEvidence, SystemSummationReport, build_system_summation_report
 from .summation_context import (
