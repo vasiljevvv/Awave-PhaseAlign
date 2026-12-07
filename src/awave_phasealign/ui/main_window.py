@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
 from ..capture_pipeline import execute_protocol_capture
-from .capture_setup import build_session_protocol, prepare_session_capture, validate_session_protocol
+from .capture_setup import prepare_session_capture, validate_session_protocol
 from .presentation import EMITTERS, project_summary
 from .audio_formats import format_options, format_label
 from .theme import APP_STYLESHEET
@@ -322,7 +322,7 @@ class MainWindow(QMainWindow):
         sessions=self.project.project.sessions
         return sessions[int(index)] if 0 <= int(index) < len(sessions) else None
 
-    def _capture_configuration(self):
+    def _capture_configuration(self, *, prepare=False):
         session=self._selected_session()
         if session is None:
             raise RuntimeError("В проекте нет выбранной измерительной сессии")
@@ -341,7 +341,7 @@ class MainWindow(QMainWindow):
         output_format.validate(max_channels=output_device.max_output_channels,allow_integer=False)
         if self.capture_active:
             raise RuntimeError("Измерительный захват уже выполняется")
-        if getattr(self, "_prepare_capture", False):
+        if prepare:
             protocol=prepare_session_capture(session,output_format)
         else:
             validate_session_protocol(session,output_format)
@@ -383,14 +383,11 @@ class MainWindow(QMainWindow):
         if self.capture_active:
             return
         try:
-            self._prepare_capture=True
-            session,input_device,output_device,input_format,output_format,protocol,input_channel=self._capture_configuration()
+            session,input_device,output_device,input_format,output_format,protocol,input_channel=self._capture_configuration(prepare=True)
         except Exception as exc:
             QMessageBox.warning(self,"Измерение не готово",str(exc))
             self._update_capture_controls()
             return
-        finally:
-            self._prepare_capture=False
         task=_CaptureTask(self.backend,input_device,output_device,input_format,
                           output_format,protocol,session,input_channel)
         task.signals.done.connect(self._capture_done)
