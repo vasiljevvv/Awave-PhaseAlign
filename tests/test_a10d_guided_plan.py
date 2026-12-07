@@ -310,19 +310,23 @@ def test_acoustic_crossover_stage_records_existing_metadata_without_dsp_edit_com
         ),
     )
     stage = build_acoustic_crossover_metadata_stage(configurations)
-    actions = {action.key: action for action in stage.actions}
-    assert len(actions) == 14
-    assert actions["acoustic_crossover.emitter_0.hpf"].desired_value == (
-        '{"filter_type":"Linkwitz-Riley","frequency_hz":400.0,"slope_db_oct":24.0}'
-    )
-    assert actions["acoustic_crossover.emitter_0.lpf"].desired_value == "OFF"
-    assert actions["acoustic_crossover.emitter_6.hpf"].desired_value == "OFF"
-    assert actions["acoustic_crossover.emitter_6.lpf"].desired_value == (
-        '{"filter_type":"Linkwitz-Riley","frequency_hz":70.0,"slope_db_oct":24.0}'
-    )
-    assert all(action.category == "acoustic_crossover_metadata" for action in stage.actions)
-    assert all("не меняйте" in action.instruction.lower() or "не меняйте цифровой" in action.instruction.lower()
-               or "не команда dsp" in action.instruction.lower() for action in stage.actions)
+    import json
+
+    assert len(stage.actions) == 1
+    action = stage.actions[0]
+    snapshot = json.loads(action.desired_value)
+    assert len(snapshot) == 7
+    assert snapshot[0]["hpf"] == {
+        "filter_type": "Linkwitz-Riley", "frequency_hz": 400.0, "slope_db_oct": 24.0,
+    }
+    assert snapshot[0]["lpf"] == "OFF"
+    assert snapshot[6]["hpf"] == "OFF"
+    assert snapshot[6]["lpf"] == {
+        "filter_type": "Linkwitz-Riley", "frequency_hz": 70.0, "slope_db_oct": 24.0,
+    }
+    assert action.key == "acoustic_crossover.baseline"
+    assert action.category == "acoustic_crossover_metadata"
+    assert "не команда" in action.instruction.lower()
 
 
 def test_acoustic_crossover_stage_rejects_missing_or_untyped_emitter_metadata():
@@ -876,7 +880,7 @@ def _post_delay_test_sessions(state, *, repeatability=True, linearity=True):
     return sessions
 
 
-def test_post_physical_delay_stage_requires_fresh_repeatable_linear_sessions():
+def test_post_physical_delay_stage_requires_fresh_repeatable_sessions():
     state = _baseline()
     workflow = _physical_workflow(state)
     stage = build_post_physical_delay_measurement_stage(
