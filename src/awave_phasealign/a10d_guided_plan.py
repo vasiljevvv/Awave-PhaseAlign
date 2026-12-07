@@ -1026,6 +1026,8 @@ def build_post_physical_delay_measurement_stage(
     workflow.require_stage_confirmation(_PHYSICAL_DELAY_STAGE_ID)
     snapshot = workflow.confirmed_snapshot.as_dict()
     for key, value in current_state.to_snapshot_values().items():
+        if not key.endswith(".delay_ms"):
+            continue
         saved = snapshot.get(key)
         if (isinstance(saved, bool) or not isinstance(saved, (int, float))
                 or not math.isfinite(saved)
