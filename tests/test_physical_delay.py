@@ -168,6 +168,38 @@ def test_arrival_detector_rejects_weak_direct_arrival_hidden_by_stronger_reflect
         arrival_latency_from_capture(analysis)
 
 
+def test_arrival_detector_rejects_when_noise_floor_masks_direct_arrival_threshold():
+    from types import SimpleNamespace
+    from awave_phasealign.physical_delay import arrival_latency_from_capture
+
+    sample_rate = 48_000
+    ir_start = 10_000.0
+    sample = np.arange(7_200, dtype=np.float64)
+    rng = np.random.default_rng(20261208)
+    impulse = rng.normal(0.0, 0.02, size=len(sample))
+    direct_relative = sample - 3_500.0
+    reflection_relative = sample - 3_800.0
+    impulse += (
+        0.05 * np.exp(-0.5 * (direct_relative / 18.0) ** 2)
+        * np.cos(2.0 * np.pi * 6_000.0 * direct_relative / sample_rate)
+        + np.exp(-0.5 * (reflection_relative / 18.0) ** 2)
+        * np.cos(2.0 * np.pi * 6_000.0 * reflection_relative / sample_rate)
+    )
+    analysis = SimpleNamespace(
+        capture_quality_ready=True,
+        quality_report=SimpleNamespace(accepted=True),
+        deconvolution=SimpleNamespace(
+            impulse_response=impulse,
+            sample_rate=sample_rate,
+            ir_start_sample=ir_start,
+            expected_linear_peak_sample=ir_start + 3_500.0,
+            detected_peak_sample=ir_start + 3_800.0,
+        ),
+    )
+    with pytest.raises(ValueError, match="noise floor masks"):
+        arrival_latency_from_capture(analysis)
+
+
 def test_arrival_detector_rejects_missing_or_unqualified_ir():
     from types import SimpleNamespace
     from awave_phasealign.physical_delay import arrival_latency_from_capture
