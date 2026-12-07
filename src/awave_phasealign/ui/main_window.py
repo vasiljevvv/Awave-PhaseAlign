@@ -135,7 +135,7 @@ class MainWindow(QMainWindow):
         guided=SectionCard("Текущий этап настройки","Ручные действия на DSP. Программа фиксирует подтверждение, но не изменяет DSP.")
         self.stage_title=QLabel("Проект не открыт"); self.stage_title.setObjectName("cardTitle")
         self.stage_status=QLabel("Создайте или откройте проект, чтобы увидеть последовательность настройки."); self.stage_status.setObjectName("muted"); self.stage_status.setWordWrap(True)
-        self.stage_actions=QListWidget(); self.stage_actions.setMinimumHeight(190)
+        self.stage_actions=QListWidget(); self.stage_actions.setMinimumHeight(190); self.stage_actions.setWordWrap(True)
         self.stage_confirm_button=QPushButton("Подтвердить выполненные действия"); self.stage_confirm_button.setObjectName("primary"); self.stage_confirm_button.clicked.connect(self._confirm_guided_stage)
         self.stage_advance_button=QPushButton("Следующий этап"); self.stage_advance_button.setEnabled(False); self.stage_advance_button.clicked.connect(self._advance_guided_stage)
         stage_buttons=QHBoxLayout(); stage_buttons.addWidget(self.stage_confirm_button); stage_buttons.addWidget(self.stage_advance_button); stage_buttons.addStretch(1)
@@ -481,7 +481,7 @@ class MainWindow(QMainWindow):
             value_text=str(action.desired_value)
             if len(value_text)>240:
                 value_text=value_text[:237]+"..."
-            item=QListWidgetItem(f"{action.category.upper()} · {action.instruction}\\nОжидаемая запись: {value_text}")
+            item=QListWidgetItem(f"{action.category.upper()} · {action.instruction}\nОжидаемая запись: {value_text}")
             item.setData(Qt.ItemDataRole.UserRole,action.action_id)
             item.setFlags(item.flags()|Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked)
@@ -618,7 +618,8 @@ class MainWindow(QMainWindow):
         note.setWordWrap(True)
         note.setObjectName("muted")
         layout.addWidget(note)
-        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Create|QDialogButtonBox.StandardButton.Cancel)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Создать проект")
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
