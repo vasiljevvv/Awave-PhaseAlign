@@ -586,7 +586,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self,"Журнал измерений",f"Проект создан, но журнал не подключён: {exc}")
         self._update_project()
         self.statusBar().showMessage(f"Создан проект · {Path(path).name} · автосохранение активно")
-        self.select_page(2)
+        self.select_page(3)
 
     def open_project(self):
         if self.capture_active:
