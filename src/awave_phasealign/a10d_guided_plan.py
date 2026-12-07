@@ -18,7 +18,7 @@ from .guided_workflow import GuidedWorkflow, WorkflowAction, WorkflowStage
 from .summation_diagnostics import A10D_SUMMATION_GROUPS
 from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 from .a10d_dsp_state import A10DDSPState
-from .physical_delay import PhysicalDelaySolution
+from .physical_delay import (\n    PhysicalDelaySolution,\n    derive_acoustic_delay_targets_from_sessions,\n)
 
 _PHYSICAL_DELAY_STAGE_ID = "apply-physical-arrival-delays"
 
@@ -974,3 +974,88 @@ def build_front_alignment_followup_stages(
         raise ValueError("front alignment follow-up requires front_stage optimizer scope")
     return (build_dsp_adjustment_stage(recommendations, current_state, workflow=workflow),)
 
+
+
+
+def append_physical_delay_adjustment_stage(
+    workflow: GuidedWorkflow,
+    sessions,
+    current_state: A10DDSPState,
+    current_delay_ms,
+    *,
+    max_relative_uncertainty_ms: float,
+) -> PhysicalDelaySolution:
+    """Derive and append the physical-delay stage after the initial capture plan.
+
+    The seven sessions must have been captured with the exact currently
+    confirmed DSP fingerprint. This only adds a measured proposal; it never
+    changes DSP state or acknowledges user actions.
+    """
+    if not isinstance(workflow, GuidedWorkflow):
+        raise TypeError("workflow must be a GuidedWorkflow")
+    if not workflow.is_complete:
+        raise RuntimeError("initial measurement workflow must be complete before physical-delay planning")
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
+    solution = derive_acoustic_delay_targets_from_sessions(
+        sessions, current_delay_ms,
+        max_relative_uncertainty_ms=max_relative_uncertainty_ms,
+    )
+    if solution.source_dsp_state_fingerprint != current_state.fingerprint():
+        raise RuntimeError("physical-delay sessions do not match the currently confirmed DSP state")
+    workflow.append_stages((build_physical_delay_adjustment_stage(solution, current_state),))
+    return solution
+
+
+def build_post_physical_delay_measurement_stage(
+    current_state: A10DDSPState,
+    *,
+    workflow: GuidedWorkflow,
+    sessions,
+) -> WorkflowStage:
+    """Gate phase work on fresh seven-emitter sessions after delay application."""
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
+    if not isinstance(workflow, GuidedWorkflow):
+        raise TypeError("workflow must be a GuidedWorkflow")
+    workflow.require_stage_confirmation(_PHYSICAL_DELAY_STAGE_ID)
+    snapshot = workflow.confirmed_snapshot.as_dict()
+    for key, value in current_state.to_snapshot_values().items():
+        saved = snapshot.get(key)
+        if (isinstance(saved, bool) or not isinstance(saved, (int, float))
+                or not math.isfinite(saved)
+                or not math.isclose(float(saved), float(value), rel_tol=0.0, abs_tol=1e-9)):
+            raise RuntimeError("newly confirmed DSP snapshot does not match the applied physical-delay settings")
+    session_items = tuple(sessions)
+    expected_groups = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    if len(session_items) != 7:
+        raise ValueError("post-delay phase baseline requires seven fresh emitter sessions")
+    fingerprint = current_state.fingerprint()
+    for index, (session, group) in enumerate(zip(session_items, expected_groups)):
+        if getattr(session, "channel_group", None) != group:
+            raise ValueError(f"post-delay session {index} must represent output group {group}")
+        context = getattr(session, "summation_context", None)
+        if getattr(context, "dsp_state_fingerprint", None) != fingerprint:
+            raise RuntimeError("pre-delay or stale-DSP measurement sessions cannot be used for phase optimization")
+    return WorkflowStage(
+        "verify-post-physical-delay-measurements",
+        "Повторные измерения после физической временной привязки",
+        (
+            WorkflowAction(
+                "confirm-post-physical-delay-dsp-snapshot",
+                "alignment.post_physical_delay_dsp_fingerprint",
+                "dsp_snapshot",
+                "Подтвердите, что новые измерения выполнены после ввода всех абсолютных задержек A10D и с неизменными полярностью, Phase Rotation, кроссоверами и PEQ.",
+                fingerprint,
+            ),
+            WorkflowAction(
+                "confirm-post-physical-delay-captures",
+                "alignment.post_physical_delay_measurements",
+                "verification",
+                "Подтвердите, что получены новые принятые измерительные сессии для всех семи излучателей с текущим DSP-состоянием. Старые FRF, снятые до изменения задержек, для фазовой оптимизации не использовать.",
+                "seven_fresh_post_delay_sessions_confirmed",
+            ),
+        ),
+    )

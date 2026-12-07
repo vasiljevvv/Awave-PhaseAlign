@@ -839,3 +839,78 @@ def test_final_rear_fill_rejects_stale_dsp_state_after_front_validation():
     )
     with pytest.raises(RuntimeError, match="latest confirmed DSP state"):
         build_final_rear_fill_stage(changed, workflow=workflow)
+
+
+
+def test_physical_delay_sessions_append_measured_stage_to_completed_workflow():
+    from types import SimpleNamespace
+    from awave_phasealign.a10d_guided_plan import append_physical_delay_adjustment_stage
+    from awave_phasealign.guided_workflow import WorkflowAction, WorkflowStage
+
+    state = _baseline()
+    sessions = tuple(
+        SimpleNamespace(
+            channel_group=group,
+            system_context_fingerprint="same-system-context",
+            summation_context=SimpleNamespace(dsp_state_fingerprint=state.fingerprint()),
+            arrival_times_ms=(1.0, 1.0, 1.0),
+            responses=(object(), object(), object()),
+            repeatability_result=SimpleNamespace(accepted=True),
+        )
+        for group in ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    )
+    initial = WorkflowStage(
+        "initial-capture-plan-complete", "Initial capture plan",
+        (WorkflowAction("initial-capture-done", "test.initial", "verification",
+                        "Initial captures complete", True),),
+    )
+    workflow = GuidedWorkflow((initial,))
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    workflow.advance()
+    solution = append_physical_delay_adjustment_stage(
+        workflow, sessions, state, (0.0,) * 7,
+        max_relative_uncertainty_ms=0.01,
+    )
+    assert solution.source_dsp_state_fingerprint == state.fingerprint()
+    assert workflow.current_stage.stage_id == "apply-physical-arrival-delays"
+    assert workflow.current_stage.actions[-1].key == "alignment.physical_delay_measurements"
+
+
+def test_post_physical_delay_gate_rejects_stale_measurement_sessions():
+    from types import SimpleNamespace
+    from awave_phasealign.a10d_guided_plan import build_post_physical_delay_measurement_stage
+
+    original = _baseline()
+    apply_stage = build_physical_delay_adjustment_stage(_physical_solution(original), original)
+    workflow = GuidedWorkflow((apply_stage,))
+    workflow.confirm_current_stage(tuple(a.action_id for a in workflow.pending_actions))
+    workflow.advance()
+    fresh = tuple(
+        SimpleNamespace(
+            channel_group=group,
+            summation_context=SimpleNamespace(dsp_state_fingerprint=original.fingerprint()),
+        )
+        for group in ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    )
+    gate = build_post_physical_delay_measurement_stage(
+        original, workflow=workflow, sessions=fresh,
+    )
+    assert gate.stage_id == "verify-post-physical-delay-measurements"
+
+    changed_emitters = list(original.emitters)
+    changed_emitters[0] = (0, A10DEmitterDSPState(0.5, 0, 0))
+    changed = A10DDSPState(tuple(changed_emitters), user_confirmed=True)
+    with pytest.raises(RuntimeError, match="newly confirmed DSP snapshot"):
+        build_post_physical_delay_measurement_stage(
+            changed, workflow=workflow, sessions=fresh,
+        )
+
+    stale = list(fresh)
+    stale[3] = SimpleNamespace(
+        channel_group=(4,),
+        summation_context=SimpleNamespace(dsp_state_fingerprint="stale"),
+    )
+    with pytest.raises(RuntimeError, match="pre-delay or stale-DSP"):
+        build_post_physical_delay_measurement_stage(
+            original, workflow=workflow, sessions=tuple(stale),
+        )
