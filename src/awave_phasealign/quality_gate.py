@@ -122,12 +122,34 @@ def evaluate_capture_quality(analysis) -> CaptureQualityGateReport:
                 if not isinstance(accepted_band, (bool, np.bool_)):
                     blockers.append(f"frequency-dependent SNR band {index + 1} has no boolean acceptance result")
                     band_results_valid = False
+                signal_power = getattr(band, "signal_power", None)
+                noise_power = getattr(band, "noise_power", None)
+                valid_powers = (
+                    isinstance(signal_power, (int, float))
+                    and not isinstance(signal_power, bool)
+                    and np.isfinite(signal_power) and signal_power >= 0
+                    and isinstance(noise_power, (int, float))
+                    and not isinstance(noise_power, bool)
+                    and np.isfinite(noise_power) and noise_power >= 0
+                )
+                if not valid_powers:
+                    blockers.append(f"frequency-dependent SNR band {index + 1} has invalid signal/noise power")
+                    band_results_valid = False
                 if isinstance(snr, bool) or not isinstance(snr, (int, float)) or np.isnan(snr):
                     blockers.append(f"frequency-dependent SNR band {index + 1} has an invalid SNR value")
                     band_results_valid = False
                 elif accepted_band is True and not np.isfinite(snr):
-                    blockers.append(f"accepted frequency-dependent SNR band {index + 1} has a non-finite SNR value")
-                    band_results_valid = False
+                    # An infinite positive SNR is mathematically valid when the
+                    # estimated quiet-window noise power is exactly zero (within
+                    # the estimator's numerical floor) and signal power exists.
+                    # It must not be used to conceal missing/invalid power data.
+                    ideal_silence = (
+                        valid_powers and np.isposinf(snr)
+                        and noise_power <= 1e-30 and signal_power > 1e-30
+                    )
+                    if not ideal_silence:
+                        blockers.append(f"accepted frequency-dependent SNR band {index + 1} has an inconsistent non-finite SNR value")
+                        band_results_valid = False
                 if accepted_band is False and not (
                     isinstance(getattr(band, "reason", None), str)
                     and getattr(band, "reason").strip()

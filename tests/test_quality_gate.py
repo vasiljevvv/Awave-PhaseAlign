@@ -110,7 +110,7 @@ def test_quality_gate_rejects_non_boolean_validity_mask():
     assert any("mask must be boolean" in item for item in report.blockers)
 
 
-def test_quality_gate_rejects_accepted_band_with_infinite_snr():
+def test_quality_gate_accepts_infinite_snr_when_quiet_window_is_exactly_silent():
     analysis = _analysis()
     band = analysis.frequency_snr_report.bands[0]
     analysis.frequency_snr_report = replace(
@@ -118,14 +118,50 @@ def test_quality_gate_rejects_accepted_band_with_infinite_snr():
         bands=(
             FrequencyBandSnr(
                 band.low_hz, band.high_hz, float("inf"),
-                band.signal_power, band.noise_power, True,
+                1.0, 0.0, True,
+            ),
+            analysis.frequency_snr_report.bands[1],
+        ),
+    )
+    report = evaluate_capture_quality(analysis)
+    assert report.accepted
+    assert report.status == "accepted"
+
+
+def test_quality_gate_rejects_infinite_snr_with_nonzero_noise_power():
+    analysis = _analysis()
+    band = analysis.frequency_snr_report.bands[0]
+    analysis.frequency_snr_report = replace(
+        analysis.frequency_snr_report,
+        bands=(
+            FrequencyBandSnr(
+                band.low_hz, band.high_hz, float("inf"),
+                1.0, 0.001, True,
             ),
             analysis.frequency_snr_report.bands[1],
         ),
     )
     report = evaluate_capture_quality(analysis)
     assert not report.accepted
-    assert any("non-finite SNR" in item for item in report.blockers)
+    assert any("inconsistent non-finite SNR" in item for item in report.blockers)
+
+
+def test_quality_gate_rejects_invalid_frequency_band_power():
+    analysis = _analysis()
+    band = analysis.frequency_snr_report.bands[0]
+    analysis.frequency_snr_report = replace(
+        analysis.frequency_snr_report,
+        bands=(
+            FrequencyBandSnr(
+                band.low_hz, band.high_hz, 25.0,
+                float("nan"), 0.001, True,
+            ),
+            analysis.frequency_snr_report.bands[1],
+        ),
+    )
+    report = evaluate_capture_quality(analysis)
+    assert not report.accepted
+    assert any("invalid signal/noise power" in item for item in report.blockers)
 
 
 def test_quality_gate_rejects_overlapping_frequency_bands():
