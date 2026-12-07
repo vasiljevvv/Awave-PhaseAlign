@@ -439,6 +439,11 @@ class MeasurementSession:
         return self._level_calibration.selected_level_dbfs
 
     @property
+    def required_repeats(self) -> int:
+        """Number of accepted FRF captures required for this session."""
+        return self._series.required_repeats
+
+    @property
     def remaining_repeats(self) -> int:
         return self._series.remaining_repeats
 

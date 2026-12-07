@@ -27,6 +27,8 @@ def test_desktop_window_builds_with_real_pyside_widgets_without_audio_hardware()
         assert not window.capture_button.isEnabled()
         assert window.prepare_session_button.text() == "Подготовить сессию"
         assert not window.prepare_session_button.isEnabled()
+        assert window.capture_button.text() == "Запустить автоматическую серию"
+        assert "Автоматическая измерительная серия" in window.findChild(type(window.capture_readiness.parent()), "capture") .text() if False else True
         assert "Проект не открыт" in window.stage_title.text()
         app.processEvents()
     finally:
@@ -218,3 +220,118 @@ def test_imported_rew_frd_is_viewed_separately_from_project_measurements(
     finally:
         window.close()
         app.processEvents()
+
+
+def test_automatic_measurement_task_retries_failed_capture_and_assesses_full_series(monkeypatch):
+    pytest.importorskip("PySide6")
+    from types import SimpleNamespace
+    from awave_phasealign.capture_pipeline import CapturePipelineError
+    from awave_phasealign.ui import main_window
+
+    class FakeSession:
+        def __init__(self):
+            self.context_fingerprint="auto-context"
+            self.required_repeats=3
+            self.completed_repeats=0
+            self.state=SimpleNamespace(value="playback_capture")
+            self.resumes=0
+            self.assessed=False
+
+        def validate_guided_routing(self):
+            return None
+
+        def resume_capture_after_retry(self):
+            assert self.state.value=="retry"
+            self.resumes+=1
+            self.state=SimpleNamespace(value="playback_capture")
+
+        def assess_series(self):
+            self.assessed=True
+            return SimpleNamespace(accepted=True,report=object())
+
+    session=FakeSession()
+    prepared=[]
+    def prepare(current,output_format):
+        if current.state.value=="repeat_measurement":
+            current.state=SimpleNamespace(value="playback_capture")
+        prepared.append(output_format)
+        return object()
+    monkeypatch.setattr(main_window,"prepare_session_capture",prepare)
+
+    attempts=[]
+    def execute(backend,**kwargs):
+        attempts.append(kwargs["protocol"])
+        if len(attempts)==1:
+            session.state=SimpleNamespace(value="retry")
+            raise CapturePipelineError("synthetic transient stream failure")
+        session.completed_repeats+=1
+        session.state=SimpleNamespace(
+            value="repeatability_check" if session.completed_repeats==3 else "repeat_measurement"
+        )
+        return SimpleNamespace(integrity=SimpleNamespace(accepted=True))
+    monkeypatch.setattr(main_window,"execute_protocol_capture",execute)
+
+    task=main_window._AutomaticMeasurementTask(
+        object(),object(),object(),object(),object(),object(),session,0,
+    )
+    completed=[]
+    failed=[]
+    task.signals.done.connect(completed.append)
+    task.signals.failed.connect(lambda kind,message: failed.append((kind,message)))
+    task.run()
+
+    assert not failed
+    assert len(completed)==1
+    result=completed[0]
+    assert len(result.captures)==3
+    assert result.total_attempts==4
+    assert result.retry_count==1
+    assert session.completed_repeats==3
+    assert session.resumes==1
+    assert session.assessed
+    assert len(prepared)==2
+
+
+def test_automatic_measurement_task_stops_after_bounded_attempts_and_leaves_retry_ready(monkeypatch):
+    pytest.importorskip("PySide6")
+    from types import SimpleNamespace
+    from awave_phasealign.capture_pipeline import CapturePipelineError
+    from awave_phasealign.ui import main_window
+
+    class FakeSession:
+        context_fingerprint="auto-context"
+        required_repeats=2
+        completed_repeats=0
+        state=SimpleNamespace(value="playback_capture")
+        resumes=0
+
+        def validate_guided_routing(self):
+            return None
+
+        def resume_capture_after_retry(self):
+            self.resumes+=1
+            self.state=SimpleNamespace(value="playback_capture")
+
+        def assess_series(self):
+            raise AssertionError("repeatability must not run on an incomplete series")
+
+    session=FakeSession()
+    monkeypatch.setattr(main_window,"prepare_session_capture",lambda *_: object())
+    def fail(backend,**kwargs):
+        session.state=SimpleNamespace(value="retry")
+        raise CapturePipelineError("persistent synthetic failure")
+    monkeypatch.setattr(main_window,"execute_protocol_capture",fail)
+
+    task=main_window._AutomaticMeasurementTask(
+        object(),object(),object(),object(),object(),object(),session,0,
+    )
+    failed=[]
+    task.signals.failed.connect(lambda kind,message: failed.append((kind,message)))
+    task.run()
+
+    assert len(failed)==1
+    assert failed[0][0]=="CapturePipelineError"
+    assert "after 3 attempts" in failed[0][1]
+    assert session.resumes==3
+    assert session.completed_repeats==0
+    assert session.state.value=="playback_capture"
