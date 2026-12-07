@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -167,6 +169,53 @@ def _calibration():
         ),),
         reasons=(), context_fingerprint="capture-context-v1",
     )
+
+
+
+def test_project_autosave_preserves_rejected_capture_diagnostics_after_restart(tmp_path):
+    from awave_phasealign.workflow import MeasurementState
+
+    path = tmp_path / "rejected-capture.awaveproj"
+    manager = A10DProjectAutosave.create(
+        path, name="Changan UNI-S", workflow=_workflow(),
+    )
+    session = MeasurementSession(
+        "front_left", context_fingerprint="capture-context-v1",
+        required_repeats=3, channel_group=(3,),
+    )
+    manager.add_session(session)
+    session.routing_prepared()
+    session.confirm_routing()
+    session.level_calibration_finished(_calibration())
+
+    accepted_shape = _accepted_capture()
+    rejected_quality = replace(
+        accepted_shape.quality_report,
+        accepted=False,
+        reasons=("capture quality gate rejected this attempt",),
+    )
+    rejected_capture = replace(accepted_shape, quality_report=rejected_quality)
+    assert not session.record_capture(
+        rejected_capture, context_fingerprint="capture-context-v1",
+    )
+    assert session.state is MeasurementState.RETRY
+    assert session.responses == ()
+    assert len(session.capture_quality_history) == 1
+    assert not session.capture_quality_history[0].accepted
+    manager.close()
+
+    resumed = A10DProjectAutosave.open(path)
+    restored = resumed.project.sessions[0]
+    assert restored.state is MeasurementState.RETRY
+    assert restored.completed_repeats == 0
+    assert restored.responses == ()
+    assert len(restored.capture_quality_history) == 1
+    assert not restored.capture_quality_history[0].accepted
+    assert restored.capture_quality_history[0].quality_report.reasons == (
+        "capture quality gate rejected this attempt",
+    )
+    resumed.close()
+
 
 
 def test_project_autosave_restores_partial_frf_series_and_continues(tmp_path):
