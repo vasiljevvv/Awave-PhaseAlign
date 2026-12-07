@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
 from .presentation import EMITTERS, project_summary
+from .audio_formats import format_options, format_label
 from .theme import APP_STYLESHEET
 from .widgets import MetricCard, ResponsePlot, SectionCard, VehicleMap
 
@@ -28,7 +29,7 @@ class _FormatProbe(QRunnable):
     def run(self):
         try:
             result=self.backend.probe_input_formats(self.device) if self.direction=="input" else self.backend.probe_output_formats(self.device)
-            self.signals.done.emit((self.direction,result))
+            self.signals.done.emit((self.direction,self.device.transient_id,result))
         except Exception as exc: self.signals.failed.emit(self.direction, f"{type(exc).__name__}: {exc}")
 
 
@@ -78,11 +79,11 @@ class MainWindow(QMainWindow):
         page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(18); layout.addLayout(self._header("Аудиоустройства","Системные endpoints Windows · WASAPI · без whitelist производителей и моделей"))
         row=QHBoxLayout(); row.setSpacing(14)
         inp=SectionCard("Вход микрофона","Любой USB-микрофон, предоставленный Windows как capture endpoint")
-        self.input_combo=QComboBox(); self.input_combo.currentIndexChanged.connect(lambda:self._show_device("input")); self.input_info=QLabel("Обновите список устройств"); self.input_info.setObjectName("muted"); self.input_info.setWordWrap(True)
-        self.input_probe=QPushButton("Проверить форматы"); self.input_probe.clicked.connect(lambda:self._probe("input")); inp.body.addWidget(self.input_combo); inp.body.addWidget(self.input_info); inp.body.addWidget(self.input_probe)
+        self.input_combo=QComboBox(); self.input_combo.currentIndexChanged.connect(lambda:self._device_changed("input")); self.input_format_combo=QComboBox(); self.input_format_combo.setEnabled(False); self.input_info=QLabel("Обновите список устройств"); self.input_info.setObjectName("muted"); self.input_info.setWordWrap(True)
+        self.input_probe=QPushButton("Проверить форматы"); self.input_probe.clicked.connect(lambda:self._probe("input")); inp.body.addWidget(self.input_combo); inp.body.addWidget(self.input_info); inp.body.addWidget(QLabel("Формат захвата")); inp.body.addWidget(self.input_format_combo); inp.body.addWidget(self.input_probe)
         out=SectionCard("Выход воспроизведения","Стереовыход компьютера, включая разъём наушников, если он виден Windows")
-        self.output_combo=QComboBox(); self.output_combo.currentIndexChanged.connect(lambda:self._show_device("output")); self.output_info=QLabel("Обновите список устройств"); self.output_info.setObjectName("muted"); self.output_info.setWordWrap(True)
-        self.output_probe=QPushButton("Проверить форматы"); self.output_probe.clicked.connect(lambda:self._probe("output")); out.body.addWidget(self.output_combo); out.body.addWidget(self.output_info); out.body.addWidget(self.output_probe)
+        self.output_combo=QComboBox(); self.output_combo.currentIndexChanged.connect(lambda:self._device_changed("output")); self.output_format_combo=QComboBox(); self.output_format_combo.setEnabled(False); self.output_info=QLabel("Обновите список устройств"); self.output_info.setObjectName("muted"); self.output_info.setWordWrap(True)
+        self.output_probe=QPushButton("Проверить форматы"); self.output_probe.clicked.connect(lambda:self._probe("output")); out.body.addWidget(self.output_combo); out.body.addWidget(self.output_info); out.body.addWidget(QLabel("Формат воспроизведения")); out.body.addWidget(self.output_format_combo); out.body.addWidget(self.output_probe)
         row.addWidget(inp,1); row.addWidget(out,1); layout.addLayout(row)
         actions=QHBoxLayout(); refresh=QPushButton("Обновить список устройств"); refresh.setIcon(self._icon(QStyle.StandardPixmap.SP_BrowserReload)); refresh.clicked.connect(lambda:self.refresh_devices(True)); actions.addWidget(refresh); actions.addStretch(1); layout.addLayout(actions)
         result=SectionCard("Поддерживаемые форматы","Результат фактического запроса к драйверу выбранного endpoint")
@@ -186,6 +187,7 @@ class MainWindow(QMainWindow):
         try: devices=self.backend.list_devices()
         except Exception as exc: self._device_error(f"{type(exc).__name__}: {exc}",show_errors); return
         self.devices=devices
+        self.input_format_combo.clear(); self.input_format_combo.setEnabled(False); self.output_format_combo.clear(); self.output_format_combo.setEnabled(False)
         for combo,direction in ((self.input_combo,"input"),(self.output_combo,"output")):
             combo.blockSignals(True); combo.clear()
             for d in devices:
@@ -198,7 +200,7 @@ class MainWindow(QMainWindow):
         if not devices: self._device_error("Windows не вернула аудиоустройства.",False)
 
     def _device_error(self,message,show):
-        self.input_combo.clear(); self.output_combo.clear(); self.input_info.setText(message); self.output_info.setText(message)
+        self.input_combo.clear(); self.output_combo.clear(); self.input_format_combo.clear(); self.output_format_combo.clear(); self.input_format_combo.setEnabled(False); self.output_format_combo.setEnabled(False); self.input_info.setText(message); self.output_info.setText(message)
         self.input_status.setText("Микрофон: недоступен"); self.output_status.setText("Выход: недоступен")
         self.statusBar().showMessage("Аудиоустройства недоступны")
         if show: QMessageBox.warning(self,"Аудиоустройства",message)
@@ -206,6 +208,11 @@ class MainWindow(QMainWindow):
     def _selected_device(self,direction):
         combo=self.input_combo if direction=="input" else self.output_combo; identity=combo.currentData()
         return next((d for d in self.devices if d.transient_id==identity),None)
+
+    def _device_changed(self,direction):
+        format_combo=self.input_format_combo if direction=="input" else self.output_format_combo
+        format_combo.clear(); format_combo.setEnabled(False)
+        self._show_device(direction)
 
     def _show_device(self,direction):
         d=self._selected_device(direction)
@@ -222,12 +229,21 @@ class MainWindow(QMainWindow):
         (self.input_probe if direction=="input" else self.output_probe).setEnabled(False); self.format_result.setText("Запрашиваем поддерживаемые форматы у драйвера…"); self.pool.start(task)
 
     def _probe_done(self,result):
-        direction,formats=result; source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]
+        direction,device_id,formats=result; source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]
         (self.input_probe if direction=="input" else self.output_probe).setEnabled(True)
-        if not formats: self.format_result.setText("Драйвер не подтвердил ни одного проверенного формата. Обновите список и проверьте настройки Windows.")
+        device_combo=self.input_combo if direction=="input" else self.output_combo
+        format_combo=self.input_format_combo if direction=="input" else self.output_format_combo
+        if device_combo.currentData()!=device_id:
+            return
+        options=format_options(formats,direction)
+        format_combo.clear()
+        for audio_format in options:
+            format_combo.addItem(format_label(audio_format),audio_format)
+        format_combo.setEnabled(bool(options))
+        if not options:
+            self.format_result.setText("Драйвер не подтвердил пригодный формат. Для воспроизведения требуется стерео float32; для микрофона — минимум один входной канал.")
         else:
-            lines=[f"{f.sample_rate:,} Hz · {f.channels} ch · {f.dtype} · {'WASAPI Exclusive' if f.exclusive else 'Shared'}" for f in formats]
-            self.format_result.setText(f"Подтверждено форматов: {len(formats)}\n"+"\n".join(lines[:30]))
+            self.format_result.setText(f"Выбрано: {format_label(options[0])}. Подтверждено пригодных форматов: {len(options)}. Выбор получен из ответа драйвера.")
 
     def _probe_failed(self,direction,message):
         source=self.sender(); self.tasks=[t for t in self.tasks if t.signals is not source]

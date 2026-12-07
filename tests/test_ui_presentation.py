@@ -74,3 +74,33 @@ def test_response_plot_data_rejects_mismatched_arrays_and_unknown_mode():
         response_plot_data(response, "magnitude")
     with pytest.raises(ValueError, match="mode"):
         response_plot_data(response, "unknown")
+
+
+def test_audio_format_options_only_offer_driver_confirmed_compatible_formats():
+    from awave_phasealign.audio_backend import AudioFormat
+    from awave_phasealign.ui.audio_formats import format_options, format_label
+
+    offered = (
+        AudioFormat(48_000, 2, "float32"),
+        AudioFormat(44_100, 1, "int16"),
+        AudioFormat(48_000, 2, "int16"),
+        AudioFormat(96_000, 2, "float32", exclusive=True),
+    )
+    inputs = format_options(offered, "input")
+    outputs = format_options(offered, "output")
+    assert inputs[0] == AudioFormat(48_000, 2, "float32")
+    assert outputs == (
+        AudioFormat(48_000, 2, "float32"),
+        AudioFormat(96_000, 2, "float32", exclusive=True),
+    )
+    assert "WASAPI Exclusive" in format_label(outputs[1])
+
+
+def test_audio_format_options_reject_unknown_direction_and_ignore_incompatible_output():
+    import pytest
+    from awave_phasealign.audio_backend import AudioFormat
+    from awave_phasealign.ui.audio_formats import format_options
+
+    assert format_options((AudioFormat(48_000, 1, "float32"),), "output") == ()
+    with pytest.raises(ValueError, match="direction"):
+        format_options((), "monitor")
