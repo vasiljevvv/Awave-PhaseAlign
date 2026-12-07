@@ -33,3 +33,44 @@ def test_all_desktop_entrypoint_and_ui_modules_compile_without_qt_runtime():
     assert sources
     for source in sources:
         compile(source.read_text(encoding="utf-8"), str(source), "exec")
+
+
+
+def test_response_plot_data_preserves_invalid_frequency_gaps():
+    import numpy as np
+    from types import SimpleNamespace
+    from awave_phasealign.ui.presentation import response_plot_data
+
+    response = SimpleNamespace(
+        frequencies_hz=np.array([20.0, 40.0, 80.0, 160.0]),
+        magnitude_db=np.array([-2.0, -1.0, np.nan, 0.5]),
+        phase_deg=np.array([-180.0, -90.0, 0.0, np.inf]),
+        valid_bins=np.array([True, True, True, True]),
+    )
+    frequencies, magnitude = response_plot_data(response, "magnitude")
+    assert frequencies.tolist() == [20.0, 40.0, 80.0, 160.0]
+    assert magnitude[:2].tolist() == [-2.0, -1.0]
+    assert np.isnan(magnitude[2])
+    assert magnitude[3] == 0.5
+
+    _, phase = response_plot_data(response, "phase")
+    assert phase[:2].tolist() == [-180.0, -90.0]
+    assert np.isnan(phase[3])
+
+
+def test_response_plot_data_rejects_mismatched_arrays_and_unknown_mode():
+    import numpy as np
+    import pytest
+    from types import SimpleNamespace
+    from awave_phasealign.ui.presentation import response_plot_data
+
+    response = SimpleNamespace(
+        frequencies_hz=np.array([20.0, 40.0]),
+        magnitude_db=np.array([0.0]),
+        phase_deg=np.array([0.0, 10.0]),
+        valid_bins=np.array([True, True]),
+    )
+    with pytest.raises(ValueError, match="matching shapes"):
+        response_plot_data(response, "magnitude")
+    with pytest.raises(ValueError, match="mode"):
+        response_plot_data(response, "unknown")

@@ -113,3 +113,127 @@ class VehicleMap(QWidget):
         pos=event.position(); nearest=min(self.POINTS,key=lambda i:QLineF(self._point(i),pos).length())
         if QLineF(self._point(nearest),pos).length()<29:
             self.selected=nearest; self.emitterSelected.emit(nearest); self.update()
+
+
+
+class ResponsePlot(QWidget):
+    """Log-frequency FRF plot for a real, accepted measurement response."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(330)
+        self.setObjectName("responsePlot")
+        self._frequencies = None
+        self._values = None
+        self._mode = "magnitude"
+        self._message = "Откройте проект с сохранёнными измерениями"
+
+    def set_response(self, response, mode: str = "magnitude"):
+        from .presentation import response_plot_data
+
+        self._frequencies, self._values = response_plot_data(response, mode)
+        self._mode = mode
+        finite = self._values[self._valid_mask()]
+        self._message = (
+            "Нет достоверных частотных отсчётов для отображения"
+            if finite.size < 2 else ""
+        )
+        self.update()
+
+    def set_empty(self, message: str):
+        self._frequencies = None
+        self._values = None
+        self._message = message
+        self.update()
+
+    def _valid_mask(self):
+        import numpy as np
+
+        if self._frequencies is None or self._values is None:
+            return np.zeros(0, dtype=bool)
+        return (
+            np.isfinite(self._frequencies) & (self._frequencies > 0)
+            & np.isfinite(self._values)
+        )
+
+    def paintEvent(self, _event):
+        import math
+        import numpy as np
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#0d1723"))
+        plot = QRectF(76, 20, max(10, self.width() - 102), max(10, self.height() - 72))
+        painter.setFont(QFont("Segoe UI", 8))
+        mask = self._valid_mask()
+        if self._frequencies is None or int(np.count_nonzero(mask)) < 2:
+            painter.setPen(QColor("#91a3b8"))
+            painter.drawText(plot, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self._message)
+            painter.end()
+            return
+
+        fx = self._frequencies[mask]
+        vy = self._values[mask]
+        x_min = float(np.min(fx))
+        x_max = float(np.max(fx))
+        if x_max <= x_min:
+            painter.setPen(QColor("#91a3b8"))
+            painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, "Недостаточный частотный диапазон")
+            painter.end()
+            return
+        y_min, y_max = (float(v) for v in np.percentile(vy, [2, 98]))
+        if y_max - y_min < 1e-6:
+            y_min -= 1.0
+            y_max += 1.0
+        else:
+            margin = max(2.0, (y_max - y_min) * 0.08)
+            y_min -= margin
+            y_max += margin
+
+        log_min, log_max = math.log10(x_min), math.log10(x_max)
+        def map_x(freq):
+            return plot.left() + (math.log10(float(freq)) - log_min) / (log_max - log_min) * plot.width()
+        def map_y(value):
+            return plot.bottom() - (float(value) - y_min) / (y_max - y_min) * plot.height()
+
+        painter.setPen(QPen(QColor("#27394d"), 1))
+        for tick in range(5):
+            value = y_min + (y_max - y_min) * tick / 4
+            yy = map_y(value)
+            painter.drawLine(QPointF(plot.left(), yy), QPointF(plot.right(), yy))
+            painter.setPen(QColor("#8fa2b8"))
+            painter.drawText(QRectF(2, yy - 9, 66, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{value:.0f}")
+            painter.setPen(QPen(QColor("#27394d"), 1))
+
+        ticks = (20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000)
+        for freq in ticks:
+            if x_min <= freq <= x_max:
+                xx = map_x(freq)
+                painter.drawLine(QPointF(xx, plot.top()), QPointF(xx, plot.bottom()))
+                label = f"{freq // 1000}k" if freq >= 1000 else str(freq)
+                painter.setPen(QColor("#8fa2b8"))
+                painter.drawText(QRectF(xx - 22, plot.bottom() + 7, 44, 18), Qt.AlignmentFlag.AlignHCenter, label)
+                painter.setPen(QPen(QColor("#27394d"), 1))
+
+        path = QPainterPath()
+        started = False
+        for freq, value in zip(self._frequencies, self._values):
+            if not (math.isfinite(float(freq)) and freq > 0 and math.isfinite(float(value))):
+                started = False
+                continue
+            point = QPointF(map_x(freq), map_y(value))
+            if started:
+                path.lineTo(point)
+            else:
+                path.moveTo(point)
+                started = True
+        painter.setClipRect(plot)
+        painter.setPen(QPen(QColor("#48dfbd"), 1.8))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+        painter.setClipping(False)
+        painter.setPen(QColor("#e4edf7"))
+        axis_label = "Уровень, dB" if self._mode == "magnitude" else "Фаза, °"
+        painter.drawText(QRectF(2, 0, 70, 18), Qt.AlignmentFlag.AlignRight, axis_label)
+        painter.drawText(QRectF(plot.left(), self.height() - 23, plot.width(), 18), Qt.AlignmentFlag.AlignHCenter, "Частота, Hz · логарифмическая шкала")
+        painter.end()

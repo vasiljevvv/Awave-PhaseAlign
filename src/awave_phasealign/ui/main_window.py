@@ -14,7 +14,7 @@ from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
 from .presentation import EMITTERS, project_summary
 from .theme import APP_STYLESHEET
-from .widgets import MetricCard, SectionCard, VehicleMap
+from .widgets import MetricCard, ResponsePlot, SectionCard, VehicleMap
 
 
 class _Signals(QObject):
@@ -46,14 +46,14 @@ class MainWindow(QMainWindow):
         side=QVBoxLayout(side_widget); side.setContentsMargins(18,24,18,18); side.setSpacing(8)
         brand=QLabel("AWAVE"); brand.setObjectName("brand"); sub=QLabel("PHASE ALIGN"); sub.setObjectName("brandAccent")
         side.addWidget(brand); side.addWidget(sub); side.addSpacing(28); self.nav=[]
-        items=[("Обзор",QStyle.StandardPixmap.SP_DesktopIcon),("Аудиоустройства",QStyle.StandardPixmap.SP_MediaVolume),("Проект и данные",QStyle.StandardPixmap.SP_DialogSaveButton)]
+        items=[("Обзор",QStyle.StandardPixmap.SP_DesktopIcon),("Аудиоустройства",QStyle.StandardPixmap.SP_MediaVolume),("Анализ измерений",QStyle.StandardPixmap.SP_FileDialogContentsView),("Проект и данные",QStyle.StandardPixmap.SP_DialogSaveButton)]
         self.stack=QStackedWidget()
         for i,(label,icon) in enumerate(items):
             b=QPushButton(label); b.setObjectName("nav"); b.setIcon(self._icon(icon)); b.setCheckable(True); b.clicked.connect(lambda _=False,n=i:self.select_page(n)); side.addWidget(b); self.nav.append(b)
         side.addStretch(1); foot=QLabel("WINDOWS 11 EDITION\nResearch build · 0.1.0"); foot.setObjectName("muted"); foot.setStyleSheet("font-size:8pt"); side.addWidget(foot)
         outer.addWidget(side_widget)
         content=QWidget(); col=QVBoxLayout(content); col.setContentsMargins(30,24,30,18); col.addWidget(self.stack)
-        self.stack.addWidget(self._overview()); self.stack.addWidget(self._audio()); self.stack.addWidget(self._project_page())
+        self.stack.addWidget(self._overview()); self.stack.addWidget(self._audio()); self.stack.addWidget(self._measurement_page()); self.stack.addWidget(self._project_page())
         outer.addWidget(content,1); self.setCentralWidget(root); self.setStatusBar(QStatusBar()); self.statusBar().showMessage("Ожидание · физическая проверка оборудования не выполнялась"); self.select_page(0)
 
     def _header(self,title,subtitle):
@@ -101,6 +101,76 @@ class MainWindow(QMainWindow):
         self.save_btn=QPushButton("Сохранить контрольную точку"); self.save_btn.setIcon(self._icon(QStyle.StandardPixmap.SP_DialogSaveButton)); self.save_btn.clicked.connect(self.save_project); self.save_btn.setEnabled(False)
         buttons.addWidget(open_btn); buttons.addWidget(self.save_btn); buttons.addStretch(1); card.body.addLayout(buttons); layout.addWidget(card)
         disclaimer=QLabel("Исходная PCM/IR-запись и GUI измерительного цикла пока не подключены. Приложение не имитирует измерения и не выдаёт настройки DSP без подтверждённых данных."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
+
+
+    def _measurement_page(self):
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(14)
+        layout.addLayout(self._header("Анализ измерений","Просмотр сохранённых комплексных FRF · данные из .awaveproj, без синтетических кривых"))
+        selectors=QHBoxLayout(); selectors.setSpacing(10)
+        self.session_combo=QComboBox(); self.session_combo.setMinimumWidth(280); self.session_combo.currentIndexChanged.connect(self._refresh_session_inspector)
+        self.repeat_combo=QComboBox(); self.repeat_combo.setMinimumWidth(180); self.repeat_combo.currentIndexChanged.connect(self._show_selected_response)
+        selectors.addWidget(QLabel("Излучатель")); selectors.addWidget(self.session_combo,2); selectors.addWidget(QLabel("Повтор")); selectors.addWidget(self.repeat_combo,1)
+        self.magnitude_button=QPushButton("АЧХ"); self.magnitude_button.setCheckable(True); self.magnitude_button.setChecked(True); self.magnitude_button.clicked.connect(lambda:self._set_plot_mode("magnitude"))
+        self.phase_button=QPushButton("Фаза"); self.phase_button.setCheckable(True); self.phase_button.clicked.connect(lambda:self._set_plot_mode("phase"))
+        selectors.addWidget(self.magnitude_button); selectors.addWidget(self.phase_button); layout.addLayout(selectors)
+        self.response_plot=ResponsePlot(); plot_card=SectionCard("Комплексная частотная характеристика","Только принятые повторы · пропуски недостоверных частот не интерполируются",raised=True); plot_card.body.addWidget(self.response_plot,1); layout.addWidget(plot_card,1)
+        details=SectionCard("Данные выбранной сессии")
+        self.measurement_details=QLabel("Откройте проект, содержащий сохранённые измерения."); self.measurement_details.setObjectName("muted"); self.measurement_details.setWordWrap(True); details.body.addWidget(self.measurement_details); layout.addWidget(details)
+        return page
+
+    def _set_plot_mode(self,mode):
+        self.magnitude_button.setChecked(mode=="magnitude"); self.phase_button.setChecked(mode=="phase")
+        self._show_selected_response()
+
+    def _refresh_session_inspector(self,*_args):
+        if not hasattr(self,"session_combo"): return
+        self.session_combo.blockSignals(True); self.session_combo.clear()
+        sessions=() if self.project is None else self.project.project.sessions
+        for index,session in enumerate(sessions):
+            channels=session.channel_group
+            channel_label=("CH"+"/CH".join(str(ch) for ch in channels)) if channels else "Каналы не указаны"
+            self.session_combo.addItem(f"{session.speaker_id} · {channel_label} · {len(session.responses)} повт.",index)
+        self.session_combo.blockSignals(False)
+        self.repeat_combo.blockSignals(True); self.repeat_combo.clear()
+        session_index=self.session_combo.currentData()
+        if session_index is not None:
+            session=sessions[int(session_index)]
+            for index in range(len(session.responses)):
+                self.repeat_combo.addItem(f"Повтор {index+1}",index)
+        self.repeat_combo.blockSignals(False)
+        self._show_selected_response()
+
+    def _show_selected_response(self,*_args):
+        if not hasattr(self,"response_plot"): return
+        if self.project is None:
+            self.response_plot.set_empty("Откройте проект с сохранёнными измерениями")
+            self.measurement_details.setText("Нет активного проекта.")
+            return
+        sessions=self.project.project.sessions
+        session_index=self.session_combo.currentData()
+        if session_index is None or not sessions:
+            self.response_plot.set_empty("В проекте пока нет сохранённых измерительных сессий")
+            self.measurement_details.setText("Создайте или откройте проект с измерительными сессиями. График не заполняется демонстрационными данными.")
+            return
+        session=sessions[int(session_index)]
+        response_index=self.repeat_combo.currentData()
+        if response_index is None or not session.responses:
+            self.response_plot.set_empty("Для этой сессии ещё нет принятых FRF")
+        else:
+            response=session.responses[int(response_index)]
+            self.response_plot.set_response(response,"magnitude" if self.magnitude_button.isChecked() else "phase")
+        channels=session.channel_group
+        channel_label="CH"+"/CH".join(str(ch) for ch in channels) if channels else "не назначены"
+        repeatability=session.repeatability_result
+        repeatability_text=("пройдена" if repeatability and repeatability.accepted else "не пройдена" if repeatability else "не оценена")
+        arrivals=[value for value in session.arrival_times_ms if value is not None]
+        arrival_text=(f"акустическое прибытие: {len(arrivals)} оценок" if arrivals else "акустическое прибытие: нет достоверных оценок")
+        self.measurement_details.setText(
+            f"Сессия: {session.speaker_id} · {channel_label}\n"
+            f"Состояние: {session.state.value} · принято повторов: {session.completed_repeats} · осталось: {session.remaining_repeats}\n"
+            f"Калибровка уровня: {'принята' if session.selected_level_dbfs is not None else 'не выполнена'} · повторяемость: {repeatability_text}\n"
+            f"{arrival_text} · попыток контроля качества: {len(session.capture_quality_history)}"
+        )
 
     def select_page(self,index):
         self.stack.setCurrentIndex(index)
@@ -174,7 +244,7 @@ class MainWindow(QMainWindow):
             try: previous.close()
             except ProjectAutosaveError as exc:
                 candidate.close(); QMessageBox.critical(self,"Сохранение текущего проекта",f"Переключение отменено: текущий проект не удалось сохранить.\n\n{exc}"); return
-        self.project=candidate; self._update_project(); self.statusBar().showMessage(f"Проект открыт · {Path(path).name} · автосохранение активно")
+        self.project=candidate; self._update_project(); self._refresh_session_inspector(); self.statusBar().showMessage(f"Проект открыт · {Path(path).name} · автосохранение активно")
 
     def save_project(self):
         if self.project is None: return
@@ -199,6 +269,7 @@ class MainWindow(QMainWindow):
             item=self.metrics.takeAt(0)
             if item.widget(): item.widget().deleteLater()
         for card in cards: self.metrics.addWidget(card,1)
+        self._refresh_session_inspector()
 
     def closeEvent(self,event):
         if self.project is not None:
