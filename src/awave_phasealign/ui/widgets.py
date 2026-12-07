@@ -146,6 +146,28 @@ class ResponsePlot(QWidget):
         self._message = message
         self.update()
 
+    def set_curve_data(self, frequencies_hz, values, *, mode: str = "magnitude"):
+        """Display an externally imported curve without converting it into a measured FRF."""
+        import numpy as np
+
+        if mode not in {"magnitude", "phase"}:
+            raise ValueError("mode must be magnitude or phase")
+        frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+        curve = np.asarray(values, dtype=np.float64)
+        if (frequencies.ndim != 1 or curve.shape != frequencies.shape
+                or len(frequencies) < 2 or not np.all(np.isfinite(frequencies))
+                or np.any(frequencies <= 0) or np.any(np.diff(frequencies) <= 0)):
+            raise ValueError("external curve requires matching, increasing positive frequency bins")
+        curve = curve.copy()
+        curve[~np.isfinite(curve)] = np.nan
+        if np.count_nonzero(np.isfinite(curve)) < 2:
+            raise ValueError("external curve has fewer than two finite values")
+        self._frequencies = frequencies.copy()
+        self._values = curve
+        self._mode = mode
+        self._message = ""
+        self.update()
+
     def _valid_mask(self):
         import numpy as np
 

@@ -20,7 +20,7 @@ from ..microphone_calibration import (
     load_builtin_em01_calibration, load_microphone_calibration,
 )
 from ..session_log_controller import SessionLogController
-from ..rew_exchange import export_rew_frd_file
+from ..rew_exchange import export_rew_frd_file, import_rew_frd
 from ..rew_ir_exchange import export_rew_ir_bundle
 from .capture_setup import prepare_session_capture, validate_session_protocol
 from .project_setup import A10D_EMITTER_LABELS, build_initial_workflow
@@ -192,7 +192,16 @@ class MainWindow(QMainWindow):
         self.magnitude_button=QPushButton("АЧХ"); self.magnitude_button.setCheckable(True); self.magnitude_button.setChecked(True); self.magnitude_button.clicked.connect(lambda:self._set_plot_mode("magnitude"))
         self.phase_button=QPushButton("Фаза"); self.phase_button.setCheckable(True); self.phase_button.clicked.connect(lambda:self._set_plot_mode("phase"))
         selectors.addWidget(self.magnitude_button); selectors.addWidget(self.phase_button); layout.addLayout(selectors)
-        self.response_plot=ResponsePlot(); plot_card=SectionCard("Комплексная частотная характеристика","Только принятые повторы · пропуски недостоверных частот не интерполируются",raised=True); plot_card.body.addWidget(self.response_plot,1); layout.addWidget(plot_card,1)
+        self.response_plot=ResponsePlot(); plot_card=SectionCard("Частотная характеристика","Измерения проекта и отдельный просмотр импортированного REW FRD",raised=True); plot_card.body.addWidget(self.response_plot,1); layout.addWidget(plot_card,1)
+        self.imported_rew_response=None
+        self.import_rew_frd_button=QPushButton("Импорт FRD · просмотр")
+        self.import_rew_frd_button.clicked.connect(self._import_rew_frd)
+        self.show_project_response_button=QPushButton("Вернуться к измерению")
+        self.show_project_response_button.setEnabled(False)
+        self.show_project_response_button.clicked.connect(self._show_selected_response)
+        external_actions=QHBoxLayout()
+        external_actions.addWidget(self.import_rew_frd_button); external_actions.addWidget(self.show_project_response_button); external_actions.addStretch(1)
+        layout.addLayout(external_actions)
         details=SectionCard("Данные выбранной сессии","Экспорт измерений для REW без изменения исходных данных")
         self.measurement_details=QLabel("Откройте проект, содержащий сохранённые измерения."); self.measurement_details.setObjectName("muted"); self.measurement_details.setWordWrap(True); details.body.addWidget(self.measurement_details)
         rew_actions=QHBoxLayout()
@@ -214,7 +223,52 @@ class MainWindow(QMainWindow):
 
     def _set_plot_mode(self,mode):
         self.magnitude_button.setChecked(mode=="magnitude"); self.phase_button.setChecked(mode=="phase")
-        self._show_selected_response()
+        if self.imported_rew_response is not None:
+            self._show_imported_rew_response()
+        else:
+            self._show_selected_response()
+
+    def _show_imported_rew_response(self):
+        response=self.imported_rew_response
+        if response is None:
+            return
+        mode="magnitude" if self.magnitude_button.isChecked() else "phase"
+        values=response.magnitude_db if mode=="magnitude" else response.phase_deg
+        if values is None:
+            self.response_plot.set_empty("В импортированном FRD нет фазы. Фазовые данные не синтезируются.")
+        else:
+            self.response_plot.set_curve_data(response.frequencies_hz,values,mode=mode)
+        phase_state="есть" if response.phase_deg is not None else "нет"
+        self.measurement_details.setText(
+            f"Внешний FRD для просмотра: {response.title or 'без названия'}\\n"
+            f"Точек: {len(response.frequencies_hz)} · уровень: {response.level_kind} · фаза: {phase_state}\\n"
+            "Файл не добавлен в измерительную сессию и не участвует в расчёте временной привязки."
+        )
+        self.show_project_response_button.setEnabled(True)
+        self.export_frd_button.setEnabled(False)
+        self.export_ir_button.setEnabled(False)
+
+    def _import_rew_frd(self):
+        path,_=QFileDialog.getOpenFileName(
+            self,"Импорт измерения REW","","REW frequency response (*.frd *.txt);;Все файлы (*)"
+        )
+        if not path:
+            return
+        try:
+            content=Path(path).read_bytes()
+            response=import_rew_frd(content,title=Path(path).stem)
+        except Exception as exc:
+            QMessageBox.warning(self,"FRD не принят",f"{type(exc).__name__}: {exc}")
+            return
+        self.imported_rew_response=response
+        if response.phase_deg is None:
+            self.phase_button.setEnabled(False)
+            self.magnitude_button.setChecked(True)
+        else:
+            self.phase_button.setEnabled(True)
+        self._show_imported_rew_response()
+        self.statusBar().showMessage(f"FRD загружен для отдельного просмотра: {path}")
+
 
     def _refresh_session_inspector(self,*_args):
         if not hasattr(self,"session_combo"): return
@@ -237,6 +291,10 @@ class MainWindow(QMainWindow):
 
     def _show_selected_response(self,*_args):
         if not hasattr(self,"response_plot"): return
+        if self.imported_rew_response is not None:
+            self.imported_rew_response=None
+            self.show_project_response_button.setEnabled(False)
+            self.phase_button.setEnabled(True)
         self.export_frd_button.setEnabled(False)
         self.export_ir_button.setEnabled(False)
         if self.project is None:

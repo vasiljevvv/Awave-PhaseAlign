@@ -118,3 +118,55 @@ def test_rew_export_actions_use_selected_repeat_and_preserve_ir_bundle(
         window.project = None
         window.close()
         app.processEvents()
+
+
+
+def test_imported_rew_frd_is_viewed_separately_from_project_measurements(
+    monkeypatch, tmp_path,
+):
+    pytest.importorskip("PySide6")
+    import numpy as np
+
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+    from awave_phasealign.rew_exchange import RewFrequencyResponse
+    from awave_phasealign.ui import main_window
+
+    app = QApplication.instance() or QApplication([])
+    window = main_window.MainWindow(
+        backend=type("EmptyBackend", (), {"list_devices": lambda self: ()})()
+    )
+    frequencies = np.geomspace(20.0, 20000.0, 16)
+    imported = RewFrequencyResponse(
+        frequencies_hz=frequencies,
+        magnitude_db=np.linspace(-4.0, 2.0, 16),
+        phase_deg=None,
+        level_kind="spl_db",
+        title="REW external",
+        metadata={},
+    )
+    source = tmp_path / "external.frd"
+    source.write_text("external")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(source), "")
+    )
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        main_window, "import_rew_frd", lambda content, **kwargs: imported
+    )
+    try:
+        window._import_rew_frd()
+        assert window.imported_rew_response is imported
+        assert window.response_plot._mode == "magnitude"
+        np.testing.assert_array_equal(window.response_plot._frequencies, frequencies)
+        assert not window.phase_button.isEnabled()
+        assert window.show_project_response_button.isEnabled()
+        assert "не добавлен в измерительную сессию" in window.measurement_details.text()
+
+        window._show_selected_response()
+        assert window.imported_rew_response is None
+        assert window.phase_button.isEnabled()
+    finally:
+        window.close()
+        app.processEvents()
