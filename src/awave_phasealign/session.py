@@ -10,8 +10,11 @@ import numpy as np
 from .acoustic_crossover import AcousticCrossoverConfig
 from .global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from .level_calibration import LevelCalibrationResult
-from .quality import MeasurementSeries, RepeatabilityReport, assess_repeatability
-from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse
+from .quality import (
+    FrequencyDependentSnrReport, IrTailReport, MeasurementSeries,
+    RepeatabilityReport, SweepSnrReport, assess_repeatability,
+)
+from .signal_protocol import CaptureAnalysis, ComplexFrequencyResponse, QualityReport
 from .summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 from .linearity import LinearityReport, compare_level_responses
 from .workflow import MeasurementState, MeasurementWorkflow
@@ -103,6 +106,48 @@ class SessionRepeatabilityResult:
     reasons: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class CaptureQualitySnapshot:
+    """Compact immutable diagnostics retained for one capture attempt."""
+
+    quality_report: QualityReport
+    broadband_snr_report: SweepSnrReport | None
+    ir_tail_report: IrTailReport | None
+    frequency_snr_report: FrequencyDependentSnrReport | None
+    capture_sample_rate_hz: int | None
+    nominal_capture_to_playback_ratio: float
+    accepted: bool
+    arrival_ms: float | None
+    arrival_error: str | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.quality_report, QualityReport):
+            raise TypeError("quality_report must be a QualityReport")
+        if self.broadband_snr_report is not None and not isinstance(self.broadband_snr_report, SweepSnrReport):
+            raise TypeError("broadband_snr_report must be SweepSnrReport or None")
+        if self.ir_tail_report is not None and not isinstance(self.ir_tail_report, IrTailReport):
+            raise TypeError("ir_tail_report must be IrTailReport or None")
+        if self.frequency_snr_report is not None and not isinstance(self.frequency_snr_report, FrequencyDependentSnrReport):
+            raise TypeError("frequency_snr_report must be FrequencyDependentSnrReport or None")
+        if self.capture_sample_rate_hz is not None and (
+            isinstance(self.capture_sample_rate_hz, bool)
+            or not isinstance(self.capture_sample_rate_hz, int)
+            or self.capture_sample_rate_hz < 8000
+        ):
+            raise ValueError("capture_sample_rate_hz must be None or an integer >= 8000")
+        if (isinstance(self.nominal_capture_to_playback_ratio, bool)
+                or not isinstance(self.nominal_capture_to_playback_ratio, (int, float))
+                or not math.isfinite(self.nominal_capture_to_playback_ratio)
+                or self.nominal_capture_to_playback_ratio <= 0):
+            raise ValueError("nominal_capture_to_playback_ratio must be finite and positive")
+        if not isinstance(self.accepted, bool):
+            raise ValueError("accepted must be boolean")
+        if self.arrival_ms is not None and not math.isfinite(self.arrival_ms):
+            raise ValueError("arrival_ms must be finite or None")
+        if self.arrival_error is not None and not isinstance(self.arrival_error, str):
+            raise TypeError("arrival_error must be a string or None")
+
+
 class MeasurementSession:
     """Coordinate one unchanged-DSP measurement series for one physical emitter.
 
@@ -184,6 +229,7 @@ class MeasurementSession:
         self._linearity_validation: SessionLinearityValidation | None = None
         self._repeatability_result: SessionRepeatabilityResult | None = None
         self._arrival_times_ms: list[float | None] = []
+        self._capture_quality_history: list[CaptureQualitySnapshot] = []
         if self._session_logger is not None:
             crossover = self._acoustic_crossover
             self._session_logger.event(
@@ -272,6 +318,11 @@ class MeasurementSession:
     def arrival_times_ms(self) -> tuple[float | None, ...]:
         """Accepted-capture acoustic arrival latencies relative to the sweep origin."""
         return tuple(self._arrival_times_ms)
+
+    @property
+    def capture_quality_history(self) -> tuple[CaptureQualitySnapshot, ...]:
+        """Per-attempt quality and SNR evidence; raw recordings are not retained."""
+        return tuple(self._capture_quality_history)
 
     @property
     def repeatability_result(self) -> SessionRepeatabilityResult | None:
@@ -413,6 +464,17 @@ class MeasurementSession:
             self._series.add(analysis.frf)
             self._arrival_times_ms.append(arrival_ms)
 
+        self._capture_quality_history.append(CaptureQualitySnapshot(
+            quality_report=analysis.quality_report,
+            broadband_snr_report=analysis.broadband_snr_report,
+            ir_tail_report=analysis.ir_tail_report,
+            frequency_snr_report=analysis.frequency_snr_report,
+            capture_sample_rate_hz=analysis.capture_sample_rate_hz,
+            nominal_capture_to_playback_ratio=analysis.nominal_capture_to_playback_ratio,
+            accepted=ready,
+            arrival_ms=arrival_ms,
+            arrival_error=arrival_error,
+        ))
         self._linearity_validation = None
         self._repeatability_result = None
         self._workflow.capture_finished()
@@ -702,3 +764,4 @@ class MeasurementSession:
         self._level_calibration = None
         self._linearity_validation = None
         self._repeatability_result = None
+        self._capture_quality_history = []
