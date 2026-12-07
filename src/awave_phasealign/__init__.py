@@ -24,6 +24,7 @@ from .a10d_guided_plan import (A10DAlignmentPhase, build_a10d_alignment_sequence
 from .rear_fill import DEFAULT_REAR_FILL_POLICY, RearFillPolicy
 from .session import CaptureQualitySnapshot, LinearityCaptureEvidence, MeasurementSession, SessionLinearityValidation, SessionRepeatabilityResult
 from .session_archive import SessionArchiveError, load_measurement_session, save_measurement_session
+from .project_archive import A10DProject, ProjectArchiveError, load_a10d_project, save_a10d_project
 from .system_session_optimizer import optimize_measured_system
 from .group_session import GroupCaptureEvidence, GroupLevelCalibrationEvidence, GroupMeasurementResult, GroupMeasurementSession, IndividualEmitterEvidence, SystemSummationReport, build_system_summation_report
 from .summation_context import (
@@ -61,7 +62,7 @@ __all__ = [
     "RearFillPolicy", "DEFAULT_REAR_FILL_POLICY",
     "DSPConfigurationSnapshot", "A10DDSPState", "A10DEmitterDSPState", "GuidedWorkflow", "WorkflowAction", "WorkflowJournalEntry", "WorkflowStage", "SessionLogger", "SessionLogController",
     "A10DAlignmentPhase", "build_a10d_alignment_sequence", "build_acoustic_crossover_metadata_stage", "build_a10d_measurement_workflow_stages", "build_dsp_adjustment_stage", "build_front_alignment_followup_stages", "build_group_routing_stage", "build_individual_routing_stage", "build_rear_fill_guidance_stage", "build_final_rear_fill_routing_stage",
-    "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "CaptureQualitySnapshot", "SessionArchiveError", "save_measurement_session", "load_measurement_session", "GroupCaptureEvidence", "GroupLevelCalibrationEvidence", "GroupMeasurementResult", "GroupMeasurementSession", "IndividualEmitterEvidence", "SystemSummationReport", "build_system_summation_report", "LinearityCaptureEvidence", "SessionLinearityValidation", "SessionRepeatabilityResult", "optimize_measured_system",
+    "MeasurementState", "MeasurementWorkflow", "MeasurementSession", "CaptureQualitySnapshot", "SessionArchiveError", "save_measurement_session", "load_measurement_session", "A10DProject", "ProjectArchiveError", "save_a10d_project", "load_a10d_project", "GroupCaptureEvidence", "GroupLevelCalibrationEvidence", "GroupMeasurementResult", "GroupMeasurementSession", "IndividualEmitterEvidence", "SystemSummationReport", "build_system_summation_report", "LinearityCaptureEvidence", "SessionLinearityValidation", "SessionRepeatabilityResult", "optimize_measured_system",
     "A10D_SUMMATION_GROUPS", "ComplexSummationDiagnostic", "diagnose_complex_summation",
     "SummationMeasurementContext", "frequency_grid_fingerprint", "require_compatible_summation_contexts",
     "CapturePipelineError", "CapturePipelineResult", "execute_group_protocol_capture", "execute_protocol_capture", "MeasurementSeries", "RepeatabilityReport", "SweepSnrReport",
