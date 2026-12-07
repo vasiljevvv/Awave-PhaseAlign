@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from awave_phasealign.audio_backend import AudioDevice
+from awave_phasealign.microphone_calibration import load_builtin_em01_calibration
 from awave_phasealign.ui.main_window import MainWindow
 
 
@@ -89,6 +90,55 @@ def test_duplicate_display_names_include_host_api_and_capabilities():
         assert any("Windows WASAPI" in label for label in labels)
         assert any("MME" in label for label in labels)
         assert all("IN 2ch / OUT 0ch" in label for label in labels)
+    finally:
+        window.close()
+        app.processEvents()
+
+
+
+def test_em01_calibration_manager_requires_explicit_orientation_and_loads_exact_curve():
+    app = _app()
+    window = MainWindow(backend=MutableBackend(()))
+    try:
+        assert window.mic_orientation_combo.currentData() is None
+        assert window.microphone_calibration is None
+        window.mic_orientation_combo.setCurrentIndex(1)
+        window._load_builtin_microphone_calibration()
+        calibration = window.microphone_calibration
+        assert calibration is not None
+        assert calibration.orientation_deg == 0
+        assert calibration.source_sha256 == "9bc540cb72eb7d73aee89ba1285f052ae199c4d429c16db520860af28cabb0b1"
+        assert "500" in window.mic_calibration_info.text()
+        assert "20.77–20000.73 Hz" in window.mic_calibration_info.text()
+        window.mic_orientation_combo.setCurrentIndex(2)
+        assert window.microphone_calibration is None
+        assert "сброшена" in window.mic_calibration_info.text()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_session_capture_requires_exact_microphone_calibration_fingerprint():
+    from types import SimpleNamespace
+    app = _app()
+    window = MainWindow(backend=MutableBackend(()))
+    calibration = load_builtin_em01_calibration(orientation_deg=0)
+    session = SimpleNamespace(
+        microphone_calibration_fingerprint=calibration.fingerprint,
+        microphone_calibration_provenance={
+            "orientation_deg": 0,
+            "source_sha256": calibration.source_sha256,
+        },
+    )
+    try:
+        with pytest.raises(RuntimeError, match="Загрузите тот же файл"):
+            window._microphone_calibration_for_session(session)
+        window.mic_orientation_combo.setCurrentIndex(1)
+        window._set_microphone_calibration(calibration)
+        assert window._microphone_calibration_for_session(session) is calibration
+        window.mic_orientation_combo.setCurrentIndex(2)
+        with pytest.raises(RuntimeError, match="Загрузите тот же файл"):
+            window._microphone_calibration_for_session(session)
     finally:
         window.close()
         app.processEvents()

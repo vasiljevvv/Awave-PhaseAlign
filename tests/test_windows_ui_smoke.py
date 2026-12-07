@@ -51,11 +51,14 @@ def test_capture_task_forwards_the_active_session_logger(monkeypatch):
         main_window, "execute_protocol_capture", fake_execute_protocol_capture
     )
     session = SimpleNamespace(context_fingerprint="capture-context")
+    microphone_calibration = object()
     task = main_window._CaptureTask(
         object(), object(), object(), object(), object(), object(),
         session, 0, session_logger=logger,
+        microphone_calibration=microphone_calibration,
     )
     task.run()
 
     assert captured["session_logger"] is logger
+    assert captured["microphone_calibration"] is microphone_calibration
     assert captured["context_fingerprint"] == "capture-context"

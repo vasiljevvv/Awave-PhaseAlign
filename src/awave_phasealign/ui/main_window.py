@@ -15,6 +15,10 @@ from PySide6.QtWidgets import (
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
 from ..capture_pipeline import execute_protocol_capture
+from ..microphone_calibration import (
+    MicrophoneCalibration, MicrophoneCalibrationError,
+    load_builtin_em01_calibration, load_microphone_calibration,
+)
 from ..session_log_controller import SessionLogController
 from .capture_setup import prepare_session_capture, validate_session_protocol
 from .project_setup import A10D_EMITTER_LABELS, build_initial_workflow
@@ -41,12 +45,14 @@ class _FormatProbe(QRunnable):
 
 class _CaptureTask(QRunnable):
     def __init__(self, backend, input_device, output_device, input_format,
-                 output_format, protocol, session, input_channel, session_logger=None):
+                 output_format, protocol, session, input_channel, session_logger=None,
+                 microphone_calibration=None):
         super().__init__()
         self.backend=backend; self.input_device=input_device; self.output_device=output_device
         self.input_format=input_format; self.output_format=output_format
         self.protocol=protocol; self.session=session; self.input_channel=input_channel
         self.session_logger=session_logger
+        self.microphone_calibration=microphone_calibration
         self.cancel_event=threading.Event(); self.signals=_Signals()
 
     def run(self):
@@ -58,6 +64,7 @@ class _CaptureTask(QRunnable):
                 session=self.session, context_fingerprint=self.session.context_fingerprint,
                 input_channel=self.input_channel, cancel_event=self.cancel_event,
                 session_logger=self.session_logger,
+                microphone_calibration=self.microphone_calibration,
             )
             self.signals.done.emit(result)
         except Exception as exc:
@@ -69,6 +76,8 @@ class MainWindow(QMainWindow):
         super().__init__(); self.setWindowTitle("Awave PhaseAlign"); self.resize(1440,900); self.setMinimumSize(1160,740)
         self.backend=backend; self.devices=(); self.project=None; self.tasks=[]; self.pool=QThreadPool.globalInstance(); self.capture_task=None; self.capture_active=False
         self.session_log_controller=SessionLogController()
+        self.microphone_calibration: MicrophoneCalibration | None = None
+        self.microphone_calibration_path: Path | None = None
         self._build(); self.setStyleSheet(APP_STYLESHEET); self.refresh_devices(False); self._update_project()
 
     def _icon(self,name): return self.style().standardIcon(name)
@@ -117,6 +126,26 @@ class MainWindow(QMainWindow):
         self.output_combo=QComboBox(); self.output_combo.currentIndexChanged.connect(lambda:self._device_changed("output")); self.output_format_combo=QComboBox(); self.output_format_combo.setEnabled(False); self.output_info=QLabel("Обновите список устройств"); self.output_info.setObjectName("muted"); self.output_info.setWordWrap(True)
         self.output_probe=QPushButton("Проверить форматы"); self.output_probe.clicked.connect(lambda:self._probe("output")); out.body.addWidget(self.output_combo); out.body.addWidget(self.output_info); out.body.addWidget(QLabel("Формат воспроизведения")); out.body.addWidget(self.output_format_combo); out.body.addWidget(self.output_probe)
         row.addWidget(inp,1); row.addWidget(out,1); layout.addLayout(row)
+        calibration=SectionCard("Калибровка микрофона","EM-01: выберите фактическую ориентацию 0° или 90°. Приложение не определяет её автоматически.")
+        calibration_row=QHBoxLayout()
+        self.mic_orientation_combo=QComboBox()
+        self.mic_orientation_combo.addItem("Выберите ориентацию микрофона",None)
+        self.mic_orientation_combo.addItem("0°",0)
+        self.mic_orientation_combo.addItem("90°",90)
+        self.mic_orientation_combo.currentIndexChanged.connect(self._mic_orientation_changed)
+        self.mic_builtin_button=QPushButton("Загрузить EM-01")
+        self.mic_builtin_button.clicked.connect(self._load_builtin_microphone_calibration)
+        self.mic_file_button=QPushButton("Выбрать файл…")
+        self.mic_file_button.clicked.connect(self._load_microphone_calibration_file)
+        calibration_row.addWidget(self.mic_orientation_combo,1)
+        calibration_row.addWidget(self.mic_builtin_button)
+        calibration_row.addWidget(self.mic_file_button)
+        calibration.body.addLayout(calibration_row)
+        self.mic_calibration_info=QLabel("Калибровочная кривая не загружена. Сессия с привязанной калибровкой не будет записана без совпадающего файла.")
+        self.mic_calibration_info.setObjectName("muted")
+        self.mic_calibration_info.setWordWrap(True)
+        calibration.body.addWidget(self.mic_calibration_info)
+        layout.addWidget(calibration)
         actions=QHBoxLayout(); self.device_refresh_button=QPushButton("Обновить список устройств"); self.device_refresh_button.setIcon(self._icon(QStyle.StandardPixmap.SP_BrowserReload)); self.device_refresh_button.clicked.connect(lambda:self.refresh_devices(True)); actions.addWidget(self.device_refresh_button); actions.addStretch(1); layout.addLayout(actions)
         result=SectionCard("Поддерживаемые форматы","Результат фактического запроса к драйверу выбранного endpoint")
         self.format_result=QLabel("Проверка ещё не запускалась."); self.format_result.setObjectName("muted"); self.format_result.setWordWrap(True); result.body.addWidget(self.format_result); layout.addWidget(result); layout.addStretch(1); return page
@@ -400,10 +429,103 @@ class MainWindow(QMainWindow):
         sessions=self.project.project.sessions
         return sessions[int(index)] if 0 <= int(index) < len(sessions) else None
 
+    def _mic_orientation_changed(self,*_args):
+        orientation=self.mic_orientation_combo.currentData()
+        if self.microphone_calibration is not None and self.microphone_calibration.orientation_deg != orientation:
+            self.microphone_calibration=None
+            self.microphone_calibration_path=None
+            self.mic_calibration_info.setText("Ориентация изменена. Предыдущая кривая сброшена; загрузите соответствующий файл.")
+            self.mic_calibration_info.setObjectName("warn")
+        enabled=orientation in {0,90} and not self.capture_active
+        self.mic_builtin_button.setEnabled(enabled)
+        self.mic_file_button.setEnabled(enabled)
+        self._update_capture_controls()
+
+    def _set_microphone_calibration(self, calibration, source_path=None):
+        if not isinstance(calibration,MicrophoneCalibration):
+            raise TypeError("Ожидался проверенный объект калибровки микрофона")
+        if calibration.orientation_deg != self.mic_orientation_combo.currentData():
+            raise MicrophoneCalibrationError("Ориентация файла не совпадает с выбранной ориентацией микрофона")
+        self.microphone_calibration=calibration
+        self.microphone_calibration_path=Path(source_path) if source_path is not None else None
+        low,high=calibration.frequency_range_hz
+        phase="есть" if calibration.has_phase_correction else "нет"
+        sensitivity=("не указана" if calibration.sensitivity_dbfs_per_pa is None
+                     else f"{calibration.sensitivity_dbfs_per_pa:.3f} dBFS/Pa")
+        source=("встроенный файл" if source_path is None else str(Path(source_path)))
+        self.mic_calibration_info.setText(
+            f"{calibration.source_name} · {source}\n"
+            f"Ориентация: {calibration.orientation_deg}° · точек: {len(calibration.frequencies_hz)} · "
+            f"диапазон: {low:.2f}–{high:.2f} Hz\n"
+            f"Фазовая коррекция: {phase} · чувствительность: {sensitivity}\n"
+            f"SHA-256: {calibration.source_sha256}\nFingerprint: {calibration.fingerprint}"
+        )
+        self.mic_calibration_info.setObjectName("good")
+        if self.session_log_controller.active:
+            self.session_log_controller.event(
+                "microphone_calibration_loaded",source_name=calibration.source_name,
+                orientation_deg=calibration.orientation_deg,
+                source_sha256=calibration.source_sha256,
+                fingerprint=calibration.fingerprint,
+            )
+        self._update_capture_controls()
+
+    def _load_builtin_microphone_calibration(self):
+        orientation=self.mic_orientation_combo.currentData()
+        if orientation not in {0,90}:
+            QMessageBox.information(self,"Калибровка EM-01","Сначала укажите фактическую ориентацию микрофона: 0° или 90°.")
+            return
+        try:
+            calibration=load_builtin_em01_calibration(orientation_deg=orientation)
+            self._set_microphone_calibration(calibration)
+        except Exception as exc:
+            QMessageBox.warning(self,"Калибровка EM-01",f"Не удалось загрузить встроенную кривую: {exc}")
+
+    def _load_microphone_calibration_file(self):
+        orientation=self.mic_orientation_combo.currentData()
+        if orientation not in {0,90}:
+            QMessageBox.information(self,"Калибровка микрофона","Сначала укажите фактическую ориентацию микрофона: 0° или 90°.")
+            return
+        path,_=QFileDialog.getOpenFileName(
+            self,"Выбрать файл калибровки микрофона","","Текстовые файлы (*.txt *.csv);;Все файлы (*)"
+        )
+        if not path:
+            return
+        try:
+            calibration=load_microphone_calibration(path,orientation_deg=orientation)
+            self._set_microphone_calibration(calibration,source_path=path)
+        except Exception as exc:
+            QMessageBox.warning(self,"Файл калибровки не принят",f"{type(exc).__name__}: {exc}")
+
+    def _microphone_calibration_for_session(self,session):
+        expected=session.microphone_calibration_fingerprint
+        loaded=self.microphone_calibration
+        if expected is None:
+            if loaded is not None:
+                raise RuntimeError(
+                    "Выбранная сессия подготовлена без калибровки микрофона. "
+                    "Загруженная кривая не будет применена; подготовьте новую сессию с ней."
+                )
+            return None
+        if loaded is None:
+            raise RuntimeError(
+                "Сессия привязана к калибровке микрофона. Загрузите тот же файл и выберите сохранённую ориентацию."
+            )
+        provenance=session.microphone_calibration_provenance
+        if (loaded.fingerprint!=expected
+                or loaded.orientation_deg!=provenance["orientation_deg"]
+                or loaded.source_sha256!=provenance["source_sha256"]):
+            raise RuntimeError(
+                "Загруженная калибровка не совпадает с fingerprint сессии. "
+                "Выберите исходный файл и правильную ориентацию; захват заблокирован."
+            )
+        return loaded
+
     def _capture_configuration(self, *, prepare=False):
         session=self._selected_session()
         if session is None:
             raise RuntimeError("В проекте нет выбранной измерительной сессии")
+        microphone_calibration=self._microphone_calibration_for_session(session)
         input_device=self._selected_device("input")
         output_device=self._selected_device("output")
         input_format=self.input_format_combo.currentData()
@@ -424,7 +546,7 @@ class MainWindow(QMainWindow):
         else:
             validate_session_protocol(session,output_format)
             protocol=None
-        return session,input_device,output_device,input_format,output_format,protocol,int(input_channel)
+        return session,input_device,output_device,input_format,output_format,protocol,int(input_channel),microphone_calibration
 
     def _update_capture_controls(self):
         if not hasattr(self,"capture_button"):
@@ -445,7 +567,8 @@ class MainWindow(QMainWindow):
         self.capture_active=bool(busy)
         for widget in (self.input_combo,self.output_combo,self.input_format_combo,
                        self.output_format_combo,self.input_channel_combo,
-                       self.input_probe,self.output_probe):
+                       self.input_probe,self.output_probe,
+                       self.mic_orientation_combo,self.mic_builtin_button,self.mic_file_button):
             widget.setEnabled(not busy and widget.count()>0 if isinstance(widget,QComboBox) else not busy)
         self.session_combo.setEnabled(not busy and self.session_combo.count()>0)
         self.repeat_combo.setEnabled(not busy and self.repeat_combo.count()>0)
@@ -463,7 +586,7 @@ class MainWindow(QMainWindow):
         if self.capture_active:
             return
         try:
-            session,input_device,output_device,input_format,output_format,protocol,input_channel=self._capture_configuration(prepare=True)
+            session,input_device,output_device,input_format,output_format,protocol,input_channel,microphone_calibration=self._capture_configuration(prepare=True)
         except Exception as exc:
             QMessageBox.warning(self,"Измерение не готово",str(exc))
             self._update_capture_controls()
@@ -472,6 +595,7 @@ class MainWindow(QMainWindow):
             self.backend,input_device,output_device,input_format,
             output_format,protocol,session,input_channel,
             session_logger=self.session_log_controller.logger,
+            microphone_calibration=microphone_calibration,
         )
         task.signals.done.connect(self._capture_done)
         task.signals.failed.connect(self._capture_failed)
