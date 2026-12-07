@@ -11,6 +11,7 @@ from awave_phasealign.project_autosave import A10DProjectAutosave
 from awave_phasealign.session_preparation import (
     SessionPreparationError, prepare_a10d_emitter_session,
     prepare_and_add_a10d_emitter_session,
+    confirmed_acoustic_crossover_from_workflow,
 )
 from awave_phasealign.summation_context import SummationMeasurementContext
 from awave_phasealign.microphone_calibration import parse_microphone_calibration
@@ -167,3 +168,21 @@ def test_prepare_and_add_session_autosaves_and_restores_guided_binding(tmp_path)
         restored_session.validate_guided_routing()
     finally:
         restored.close()
+
+
+def test_confirmed_acoustic_crossover_is_restored_from_project_baseline():
+    data = _fixtures()
+    crossover = confirmed_acoustic_crossover_from_workflow(data[0], 0)
+    assert crossover.hpf.frequency_hz == 400
+    assert crossover.hpf.filter_type == "Linkwitz-Riley"
+    assert crossover.hpf.slope_db_oct == 24
+    assert crossover.lpf is None
+
+
+def test_confirmed_acoustic_crossover_rejects_unconfirmed_baseline():
+    data = _fixtures()
+    workflow = GuidedWorkflow(build_a10d_measurement_workflow_stages(tuple(
+        AcousticCrossoverConfig() for _ in range(7)
+    )))
+    with pytest.raises(SessionPreparationError, match="confirm the seven-emitter"):
+        confirmed_acoustic_crossover_from_workflow(workflow, 0)

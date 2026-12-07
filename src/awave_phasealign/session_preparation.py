@@ -11,7 +11,7 @@ import hashlib
 import json
 
 from .a10d_dsp_state import A10DDSPState
-from .acoustic_crossover import AcousticCrossoverConfig
+from .acoustic_crossover import AcousticCrossoverConfig, AcousticFilter
 from .audio_backend import AudioDevice, AudioFormat
 from .global_optimizer import A10D_EMITTER_CHANNEL_GROUPS
 from .guided_workflow import GuidedWorkflow
@@ -31,6 +31,55 @@ _EMITTER_IDS = (
 
 class SessionPreparationError(ValueError):
     """Required, current evidence is missing or internally inconsistent."""
+
+
+def confirmed_acoustic_crossover_from_workflow(
+    workflow: GuidedWorkflow, emitter_index: int,
+) -> AcousticCrossoverConfig:
+    """Restore one emitter's acoustic HPF/LPF from the confirmed project baseline."""
+    if not isinstance(workflow, GuidedWorkflow):
+        raise TypeError("workflow must be a GuidedWorkflow")
+    if type(emitter_index) is not int or not 0 <= emitter_index < 7:
+        raise ValueError("emitter_index must be an integer from 0 through 6")
+    try:
+        workflow.require_stage_confirmation("record-acoustic-crossover-baseline")
+    except (RuntimeError, ValueError) as exc:
+        raise SessionPreparationError(
+            "confirm the seven-emitter acoustic crossover baseline before preparing a session"
+        ) from exc
+    stage = next(
+        (item for item in workflow.stages
+         if item.stage_id == "record-acoustic-crossover-baseline"),
+        None,
+    )
+    if stage is None:
+        raise SessionPreparationError("project is missing its acoustic crossover baseline stage")
+    action = next((item for item in stage.actions if item.key == "acoustic_crossover.baseline"), None)
+    if action is None:
+        raise SessionPreparationError("project is missing its acoustic crossover baseline record")
+    try:
+        baseline = json.loads(action.desired_value)
+        row = baseline[emitter_index]
+        if row.get("emitter_index") != emitter_index:
+            raise ValueError("emitter index mismatch")
+        def parse_filter(value):
+            if value == "OFF":
+                return None
+            if not isinstance(value, dict):
+                raise ValueError("filter descriptor must be OFF or an object")
+            return AcousticFilter(
+                float(value["frequency_hz"]),
+                str(value["filter_type"]),
+                float(value["slope_db_oct"]),
+            )
+        return AcousticCrossoverConfig(
+            hpf=parse_filter(row["hpf"]),
+            lpf=parse_filter(row["lpf"]),
+        )
+    except (TypeError, ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
+        raise SessionPreparationError(
+            "confirmed acoustic crossover baseline is malformed; recreate or repair the project baseline"
+        ) from exc
 
 
 def _digest(payload: dict) -> str:

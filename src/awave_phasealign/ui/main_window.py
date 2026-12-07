@@ -9,12 +9,17 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
     QMessageBox, QPushButton, QStackedWidget, QStatusBar, QVBoxLayout,
     QWidget, QStyle, QDialog, QDialogButtonBox, QGridLayout, QLineEdit,
-    QFormLayout, QListWidget, QListWidgetItem,
+    QFormLayout, QListWidget, QListWidgetItem, QCheckBox,
 )
 
 from ..project_autosave import A10DProjectAutosave, ProjectAutosaveError
 from ..wasapi_backend import PortAudioWindowsBackend
 from ..capture_pipeline import execute_protocol_capture
+from ..measurement_context import build_a10d_summation_context
+from ..session_preparation import (
+    prepare_and_add_a10d_emitter_session,
+    confirmed_acoustic_crossover_from_workflow,
+)
 from ..microphone_calibration import (
     MicrophoneCalibration, MicrophoneCalibrationError,
     load_builtin_em01_calibration, load_microphone_calibration,
@@ -23,7 +28,10 @@ from ..session_log_controller import SessionLogController
 from ..rew_exchange import export_rew_frd_file, import_rew_frd
 from ..rew_ir_exchange import export_rew_ir_bundle
 from .capture_setup import prepare_session_capture, validate_session_protocol
-from .project_setup import A10D_EMITTER_LABELS, build_initial_workflow
+from .project_setup import (
+    A10D_EMITTER_LABELS, build_initial_workflow,
+    confirmed_dsp_state_from_workflow,
+)
 from .presentation import EMITTERS, project_summary
 from .audio_formats import format_options, format_label
 from .theme import APP_STYLESHEET
@@ -76,7 +84,7 @@ class _CaptureTask(QRunnable):
 class MainWindow(QMainWindow):
     def __init__(self,backend=None):
         super().__init__(); self.setWindowTitle("Awave PhaseAlign"); self.resize(1440,900); self.setMinimumSize(1160,740)
-        self.backend=backend; self.devices=(); self.project=None; self.tasks=[]; self.pool=QThreadPool.globalInstance(); self.capture_task=None; self.capture_active=False
+        self.backend=backend; self.devices=(); self.project=None; self.selected_emitter_index=0; self.tasks=[]; self.pool=QThreadPool.globalInstance(); self.capture_task=None; self.capture_active=False
         self.session_log_controller=SessionLogController()
         self.microphone_calibration: MicrophoneCalibration | None = None
         self.microphone_calibration_path: Path | None = None
@@ -179,7 +187,7 @@ class MainWindow(QMainWindow):
         self.log_stop_button=QPushButton("Остановить журнал"); self.log_stop_button.setEnabled(False); self.log_stop_button.clicked.connect(self._stop_session_log)
         log_actions=QHBoxLayout(); log_actions.addWidget(self.log_start_button); log_actions.addWidget(self.log_stop_button); log_actions.addStretch(1)
         logging.body.addWidget(self.log_status_label); logging.body.addLayout(log_actions); layout.addWidget(logging)
-        disclaimer=QLabel("Сырая PCM-запись не сохраняется. Принятая деконволюированная IR и её временная provenance сохраняются в проекте; экспорт WAV + JSON доступен в анализе измерений. Полный мастер подготовки сессии ещё не подключён."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
+        disclaimer=QLabel("Сырая PCM-запись не сохраняется. Принятая деконволюированная IR и её временная provenance сохраняются в проекте; экспорт WAV + JSON доступен в анализе измерений. Подготовка сессии требует подтверждённого маршрута, текущего состояния DSP, фиксированного положения микрофона и загруженной калибровки."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
 
 
     def _measurement_page(self):
@@ -216,6 +224,10 @@ class MainWindow(QMainWindow):
         capture=SectionCard("Измерительный захват","Один запуск — один повтор. Маршрут DSP и калибровка должны быть подтверждены заранее.")
         self.capture_readiness=QLabel("Откройте проект и выберите подготовленную сессию."); self.capture_readiness.setObjectName("muted"); self.capture_readiness.setWordWrap(True); capture.body.addWidget(self.capture_readiness)
         capture_actions=QHBoxLayout()
+        self.prepare_session_button=QPushButton("Подготовить сессию")
+        self.prepare_session_button.clicked.connect(self._prepare_selected_session)
+        self.prepare_session_button.setEnabled(False)
+        capture_actions.addWidget(self.prepare_session_button)
         self.capture_button=QPushButton("Записать один повтор"); self.capture_button.setObjectName("primary"); self.capture_button.setEnabled(False); self.capture_button.clicked.connect(self._start_capture)
         self.capture_stop_button=QPushButton("Остановить"); self.capture_stop_button.setEnabled(False); self.capture_stop_button.clicked.connect(self._stop_capture)
         capture_actions.addWidget(self.capture_button); capture_actions.addWidget(self.capture_stop_button); capture_actions.addStretch(1); capture.body.addLayout(capture_actions); layout.addWidget(capture)
@@ -288,6 +300,7 @@ class MainWindow(QMainWindow):
         self.repeat_combo.blockSignals(False)
         self._show_selected_response()
         self._update_capture_controls()
+        self._update_session_preparation_button()
 
     def _show_selected_response(self,*_args):
         if not hasattr(self,"response_plot"): return
@@ -428,7 +441,9 @@ class MainWindow(QMainWindow):
         for i,b in enumerate(self.nav): b.setChecked(i==index)
 
     def _emitter_selected(self,index):
+        self.selected_emitter_index=int(index)
         name,channels=EMITTERS[index]; self.emitter_label.setText(f"{channels} · {name.upper()}")
+        self._update_session_preparation_button()
 
     def refresh_devices(self,show_errors=True):
         if self.capture_active:
@@ -688,6 +703,114 @@ class MainWindow(QMainWindow):
             )
         return loaded
 
+    def _update_session_preparation_button(self):
+        if not hasattr(self,"prepare_session_button"):
+            return
+        existing = set()
+        if self.project is not None:
+            existing = {session.speaker_id for session in self.project.project.sessions}
+        speaker_id = f"a10d_emitter_{self.selected_emitter_index}"
+        enabled = self.project is not None and not self.capture_active and speaker_id not in existing
+        self.prepare_session_button.setEnabled(bool(enabled))
+        self.prepare_session_button.setText(
+            "Сессия уже создана" if speaker_id in existing else "Подготовить сессию"
+        )
+
+    def _prepare_selected_session(self):
+        if self.project is None or self.capture_active:
+            return
+        emitter_index = self.selected_emitter_index
+        speaker_id = f"a10d_emitter_{emitter_index}"
+        if any(item.speaker_id == speaker_id for item in self.project.project.sessions):
+            QMessageBox.information(self,"Подготовка сессии","Для выбранного физического излучателя сессия уже существует.")
+            return
+        try:
+            input_device=self._selected_device("input")
+            output_device=self._selected_device("output")
+            input_format=self.input_format_combo.currentData()
+            output_format=self.output_format_combo.currentData()
+            input_channel=self.input_channel_combo.currentData()
+            calibration=self.microphone_calibration
+            if input_device is None or output_device is None:
+                raise RuntimeError("Выберите отдельные входной микрофон и выход воспроизведения.")
+            if input_format is None or output_format is None or input_channel is None:
+                raise RuntimeError("Сначала проверьте форматы обоих устройств и выберите физический вход микрофона.")
+            if calibration is None:
+                raise RuntimeError("Загрузите калибровку EM-01 с правильной ориентацией 0° или 90°.")
+            workflow=self.project.project.workflow
+            dsp_state=confirmed_dsp_state_from_workflow(workflow)
+            crossover=confirmed_acoustic_crossover_from_workflow(workflow,emitter_index)
+        except Exception as exc:
+            QMessageBox.warning(self,"Сессия не подготовлена",str(exc))
+            return
+
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Подготовка измерительной сессии")
+        dialog.setMinimumWidth(560)
+        layout=QVBoxLayout(dialog)
+        explanation=QLabel(
+            f"{A10D_EMITTER_LABELS[emitter_index]}\n"
+            "Перед подготовкой убедитесь, что соответствующий этап маршрутизации DSP "
+            "подтверждён и фактически выполнен. Для временной привязки микрофон должен "
+            "оставаться неподвижным в одной точке для всех семи излучателей."
+        )
+        explanation.setWordWrap(True)
+        explanation.setObjectName("muted")
+        layout.addWidget(explanation)
+        form=QFormLayout()
+        position=QLineEdit()
+        position.setPlaceholderText("Например: капсюль в точке между подголовником и уровнем уха водителя")
+        form.addRow("Положение микрофона",position)
+        fixed=QCheckBox("Подтверждаю: микрофон жёстко зафиксирован и не перемещается между свипами")
+        layout.addLayout(form)
+        layout.addWidget(fixed)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Создать сессию")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        try:
+            summation_context=build_a10d_summation_context(
+                workflow=workflow,
+                emitter_index=emitter_index,
+                current_dsp_state=dsp_state,
+                microphone_position_description=position.text(),
+                microphone_position_fixed=fixed.isChecked(),
+                input_device=input_device,
+                output_device=output_device,
+                input_format=input_format,
+                output_format=output_format,
+                input_channel=int(input_channel),
+                microphone_calibration=calibration,
+            )
+            session=prepare_and_add_a10d_emitter_session(
+                self.project,
+                emitter_index,
+                current_dsp_state=dsp_state,
+                summation_context=summation_context,
+                acoustic_crossover=crossover,
+                input_device=input_device,
+                output_device=output_device,
+                input_format=input_format,
+                output_format=output_format,
+                input_channel=int(input_channel),
+                microphone_calibration=calibration,
+                session_logger=self.session_log_controller.logger,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self,"Сессия не создана",f"{type(exc).__name__}: {exc}")
+            return
+        self._update_project()
+        for index in range(self.session_combo.count()):
+            if self.session_combo.itemText(index).startswith(session.speaker_id+" ·"):
+                self.session_combo.setCurrentIndex(index)
+                break
+        self.statusBar().showMessage(
+            f"Сессия подготовлена и сохранена · {A10D_EMITTER_LABELS[emitter_index]}"
+        )
+
     def _capture_configuration(self, *, prepare=False):
         session=self._selected_session()
         if session is None:
@@ -739,7 +862,7 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not busy and widget.count()>0 if isinstance(widget,QComboBox) else not busy)
         self.session_combo.setEnabled(not busy and self.session_combo.count()>0)
         self.repeat_combo.setEnabled(not busy and self.repeat_combo.count()>0)
-        for widget in (self.device_refresh_button,self.overview_open_button,self.project_open_button,self.project_create_button):
+        for widget in (self.device_refresh_button,self.overview_open_button,self.project_open_button,self.project_create_button,self.prepare_session_button):
             widget.setEnabled(not busy)
         self.save_btn.setEnabled(not busy and self.project is not None)
         self.log_start_button.setEnabled(not busy and not self.session_log_controller.active)
@@ -929,6 +1052,7 @@ class MainWindow(QMainWindow):
                     pass
             QMessageBox.warning(self,"Журнал измерений",f"Не удалось запустить журнал.\n\n{type(exc).__name__}: {exc}")
         self._refresh_log_controls()
+        self._update_session_preparation_button()
 
     def _stop_session_log(self):
         if self.capture_active or not self.session_log_controller.active:
