@@ -238,19 +238,77 @@ class MainWindow(QMainWindow):
         if self.backend is None:
             try: self.backend=PortAudioWindowsBackend()
             except Exception as exc: self._device_error(str(exc),show_errors); return
+
+        previous = {
+            "input": self._selected_device("input"),
+            "output": self._selected_device("output"),
+        }
         try: devices=self.backend.list_devices()
         except Exception as exc: self._device_error(f"{type(exc).__name__}: {exc}",show_errors); return
+
         self.devices=devices
         self.input_format_combo.clear(); self.input_format_combo.setEnabled(False); self.input_channel_combo.clear(); self.input_channel_combo.setEnabled(False); self.output_format_combo.clear(); self.output_format_combo.setEnabled(False)
+        selection_warnings = []
         for combo,direction in ((self.input_combo,"input"),(self.output_combo,"output")):
+            eligible = [
+                d for d in devices
+                if (d.max_input_channels if direction=="input" else d.max_output_channels) > 0
+            ]
+            base_labels = [
+                f"{d.name} · {d.host_api} · IN {d.max_input_channels}ch / OUT {d.max_output_channels}ch · {d.default_sample_rate:.0f} Hz"
+                for d in eligible
+            ]
+            label_counts = {label: base_labels.count(label) for label in set(base_labels)}
+            label_seen = {}
             combo.blockSignals(True); combo.clear()
-            for d in devices:
-                channels=d.max_input_channels if direction=="input" else d.max_output_channels
-                if channels:
-                    default=d.is_default_input if direction=="input" else d.is_default_output
-                    combo.addItem(("По умолчанию · " if default else "")+f"{d.name} · {d.host_api} · {d.default_sample_rate:.0f} Hz",d.transient_id)
-            combo.blockSignals(False); self._show_device(direction)
-        self.statusBar().showMessage(f"Найдено устройств: {len(devices)} · входов: {self.input_combo.count()} · выходов: {self.output_combo.count()}")
+            for d,label in zip(eligible,base_labels):
+                if label_counts[label] > 1:
+                    label_seen[label] = label_seen.get(label,0) + 1
+                    label += f" · вариант {label_seen[label]}"
+                default=d.is_default_input if direction=="input" else d.is_default_output
+                combo.addItem(("По умолчанию · " if default else "")+label,d.transient_id)
+
+            old = previous[direction]
+            selected_index = -1
+            warning = None
+            if old is not None:
+                stable_matches = [
+                    i for i,d in enumerate(eligible) if d.identity_key == old.identity_key
+                ]
+                if len(stable_matches) == 1:
+                    selected_index = stable_matches[0]
+                elif len(stable_matches) > 1:
+                    same_current_index = [
+                        i for i,d in enumerate(eligible) if d.transient_id == old.transient_id
+                    ]
+                    if len(same_current_index) == 1:
+                        selected_index = same_current_index[0]
+                    else:
+                        warning = "Найдено несколько неразличимых endpoint-записей. Выберите вариант вручную."
+                else:
+                    warning = "Ранее выбранное устройство больше не найдено. Выберите endpoint заново."
+            elif eligible:
+                defaults = [
+                    i for i,d in enumerate(eligible)
+                    if (d.is_default_input if direction=="input" else d.is_default_output)
+                ]
+                selected_index = defaults[0] if defaults else 0
+
+            combo.setCurrentIndex(selected_index)
+            combo.blockSignals(False)
+            if warning:
+                info_label = self.input_info if direction=="input" else self.output_info
+                status_label = self.input_status if direction=="input" else self.output_status
+                info_label.setText(warning)
+                status_label.setText("Микрофон: требуется выбор" if direction=="input" else "Выход: требуется выбор")
+                selection_warnings.append(warning)
+            else:
+                self._show_device(direction)
+
+        summary = f"Найдено endpoint: {len(devices)} · входов: {self.input_combo.count()} · выходов: {self.output_combo.count()}"
+        if selection_warnings:
+            summary += " · требуется ручной выбор"
+        self.statusBar().showMessage(summary)
         if not devices: self._device_error("Windows не вернула аудиоустройства.",False)
         self._update_capture_controls()
 
@@ -277,7 +335,7 @@ class MainWindow(QMainWindow):
         d=self._selected_device(direction)
         if d is None: return
         count=d.max_input_channels if direction=="input" else d.max_output_channels
-        info=f"{d.host_api} · {count} канал(ов) · default {d.default_sample_rate:.0f} Hz\nИндекс обновляется при повторном поиске устройств."
+        info=f"{d.host_api} · вход: {d.max_input_channels} ch · выход: {d.max_output_channels} ch · default {d.default_sample_rate:.0f} Hz\nВыбор сохраняется по профилю endpoint; индексы PortAudio временные."
         (self.input_info if direction=="input" else self.output_info).setText(info)
         (self.input_status if direction=="input" else self.output_status).setText(("Микрофон: " if direction=="input" else "Выход: ")+d.name)
 

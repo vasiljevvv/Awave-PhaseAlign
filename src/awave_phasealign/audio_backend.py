@@ -29,7 +29,23 @@ class AudioDevice:
 
     @property
     def transient_id(self) -> str:
+        """Current PortAudio index pair; valid only for the current enumeration."""
         return f"pa:{self.host_api_index}:{self.device_index}"
+
+    @property
+    def identity_key(self) -> str:
+        """Best-effort endpoint fingerprint independent of enumeration indexes.
+
+        PortAudio does not expose a persistent Windows endpoint ID. Identical
+        descriptors can therefore collide and must not be treated as unique.
+        """
+        return repr((
+            self.host_api.casefold().strip(),
+            self.name.casefold().strip(),
+            self.max_input_channels,
+            self.max_output_channels,
+            round(self.default_sample_rate, 3),
+        ))
 
 
 @dataclass(frozen=True)

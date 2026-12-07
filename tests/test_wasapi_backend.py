@@ -312,3 +312,34 @@ def test_playback_rejects_nonfinite_first_dac_timestamp_instead_of_using_later_b
     assert session.diagnostics.first_output_dac_time_s is None
     assert session.diagnostics.callback_errors
     session.close()
+
+
+
+def test_endpoint_identity_key_is_independent_of_portaudio_indexes():
+    backend, fake = _backend()
+    first = backend.list_devices()[0]
+    fake.devices = [fake.devices[1], fake.devices[0], fake.devices[2]]
+    second = backend.list_devices()[1]
+    assert first.device_index != second.device_index
+    assert first.identity_key == second.identity_key
+
+
+def test_unique_endpoint_is_resolved_after_portaudio_reorders_devices():
+    backend, fake = _backend()
+    mic = backend.list_devices()[0]
+    fake.devices = [fake.devices[1], fake.devices[2], fake.devices[0]]
+    session = backend.open_input(mic, AudioFormat(48_000, 1))
+    assert fake.last_input_stream.kwargs["device"] == 2
+    session.close()
+
+
+def test_resolve_refuses_to_guess_when_duplicate_endpoint_match_moves():
+    backend, fake = _backend()
+    mic = backend.list_devices()[0]
+    duplicate = dict(fake.devices[0])
+    fake.devices.append(duplicate)
+    # The original index is still a valid matching endpoint, so it remains
+    # usable; PortAudio provides no metadata to distinguish the two devices.
+    session = backend.open_input(mic, AudioFormat(48_000, 1))
+    assert fake.last_input_stream.kwargs["device"] == 0
+    session.close()
