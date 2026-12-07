@@ -62,3 +62,59 @@ def test_capture_task_forwards_the_active_session_logger(monkeypatch):
     assert captured["session_logger"] is logger
     assert captured["microphone_calibration"] is microphone_calibration
     assert captured["context_fingerprint"] == "capture-context"
+
+
+
+def test_rew_export_actions_use_selected_repeat_and_preserve_ir_bundle(
+    monkeypatch, tmp_path,
+):
+    pytest.importorskip("PySide6")
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+    from awave_phasealign.ui import main_window
+
+    app = QApplication.instance() or QApplication([])
+    window = main_window.MainWindow(backend=type("EmptyBackend", (), {"list_devices": lambda self: ()})())
+    session = SimpleNamespace(
+        speaker_id="front_left",
+        channel_group=(1,),
+        context_fingerprint="context-v1",
+        responses=(object(),),
+        impulse_responses=(object(),),
+    )
+    window.project = object()
+    window._selected_session = lambda: session
+    window.repeat_combo.addItem("Повтор 1", 0)
+
+    exports = []
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName",
+        lambda *args, **kwargs: (str(tmp_path / "selected-repeat"), ""),
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        main_window, "export_rew_frd_file",
+        lambda path, response, **kwargs: exports.append(("frd", path, response, kwargs)),
+    )
+    monkeypatch.setattr(
+        main_window, "export_rew_ir_bundle",
+        lambda capture, path: (exports.append(("ir", path, capture)) or (path, path.with_suffix(".wav.json"))),
+    )
+
+    try:
+        assert window.export_frd_button.text() == "Экспорт FRD · АЧХ/фаза"
+        assert window.export_ir_button.text() == "Экспорт IR · WAV + JSON"
+        window._export_selected_rew_frd()
+        window._export_selected_rew_ir()
+
+        assert [item[0] for item in exports] == ["frd", "ir"]
+        assert exports[0][1].suffix == ".frd"
+        assert exports[0][2] is session.responses[0]
+        assert exports[1][1].suffix == ".wav"
+        assert exports[1][2] is session.impulse_responses[0]
+    finally:
+        window.project = None
+        window.close()
+        app.processEvents()

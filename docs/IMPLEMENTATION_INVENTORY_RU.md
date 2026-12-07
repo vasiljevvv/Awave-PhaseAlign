@@ -33,7 +33,7 @@
 | Контейнер проекта | .awaveproj с workflow и вложенными сессиями | `project_archive.py` |
 | Автосохранение | UI-независимые атомарные контрольные точки, dirty/error, flush и восстановление | `project_autosave.py` |
 | Логирование | JSONL события сессий и workflow, ошибки и lifecycle контроллера | `session_logging.py`, `session_log_controller.py` |
-| Windows GUI | PySide6 dark UI, навигация, схема салона, устройство/форматы, wizard проекта, workflow-панель, просмотр сохранённых FRF, старт/остановка одиночного измерительного захвата, проектные файлы и автосохранение | `ui/main_window.py`, `ui/project_setup.py`, `ui/capture_setup.py`, `ui/widgets.py` |
+| Windows GUI | PySide6 dark UI, навигация, схема салона, устройство/форматы, wizard проекта, workflow-панель, просмотр сохранённых FRF, экспорт выбранного повтора в REW FRD и временно-привязанной IR в WAV + JSON, старт/остановка одиночного измерительного захвата, проектные файлы и автосохранение | `ui/main_window.py`, `ui/project_setup.py`, `ui/capture_setup.py`, `ui/widgets.py` |
 | Автотесты/CI | Pytest на Python 3.10/3.11/3.12 и Windows UI smoke на windows-latest | `tests/`, `.github/workflows/tests.yml` |
 
 ## Что не следует считать завершённым

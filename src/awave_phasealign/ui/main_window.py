@@ -20,6 +20,8 @@ from ..microphone_calibration import (
     load_builtin_em01_calibration, load_microphone_calibration,
 )
 from ..session_log_controller import SessionLogController
+from ..rew_exchange import export_rew_frd_file
+from ..rew_ir_exchange import export_rew_ir_bundle
 from .capture_setup import prepare_session_capture, validate_session_protocol
 from .project_setup import A10D_EMITTER_LABELS, build_initial_workflow
 from .presentation import EMITTERS, project_summary
@@ -177,7 +179,7 @@ class MainWindow(QMainWindow):
         self.log_stop_button=QPushButton("Остановить журнал"); self.log_stop_button.setEnabled(False); self.log_stop_button.clicked.connect(self._stop_session_log)
         log_actions=QHBoxLayout(); log_actions.addWidget(self.log_start_button); log_actions.addWidget(self.log_stop_button); log_actions.addStretch(1)
         logging.body.addWidget(self.log_status_label); logging.body.addLayout(log_actions); layout.addWidget(logging)
-        disclaimer=QLabel("Исходная PCM/IR-запись и полный мастер подготовки сессии ещё не подключены. Приложение не имитирует измерения и не выдаёт настройки DSP без подтверждённых данных."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
+        disclaimer=QLabel("Сырая PCM-запись не сохраняется. Принятая деконволюированная IR и её временная provenance сохраняются в проекте; экспорт WAV + JSON доступен в анализе измерений. Полный мастер подготовки сессии ещё не подключён."); disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); layout.addWidget(disclaimer); layout.addStretch(1); return page
 
 
     def _measurement_page(self):
@@ -191,8 +193,17 @@ class MainWindow(QMainWindow):
         self.phase_button=QPushButton("Фаза"); self.phase_button.setCheckable(True); self.phase_button.clicked.connect(lambda:self._set_plot_mode("phase"))
         selectors.addWidget(self.magnitude_button); selectors.addWidget(self.phase_button); layout.addLayout(selectors)
         self.response_plot=ResponsePlot(); plot_card=SectionCard("Комплексная частотная характеристика","Только принятые повторы · пропуски недостоверных частот не интерполируются",raised=True); plot_card.body.addWidget(self.response_plot,1); layout.addWidget(plot_card,1)
-        details=SectionCard("Данные выбранной сессии")
-        self.measurement_details=QLabel("Откройте проект, содержащий сохранённые измерения."); self.measurement_details.setObjectName("muted"); self.measurement_details.setWordWrap(True); details.body.addWidget(self.measurement_details); layout.addWidget(details)
+        details=SectionCard("Данные выбранной сессии","Экспорт измерений для REW без изменения исходных данных")
+        self.measurement_details=QLabel("Откройте проект, содержащий сохранённые измерения."); self.measurement_details.setObjectName("muted"); self.measurement_details.setWordWrap(True); details.body.addWidget(self.measurement_details)
+        rew_actions=QHBoxLayout()
+        self.export_frd_button=QPushButton("Экспорт FRD · АЧХ/фаза")
+        self.export_frd_button.setEnabled(False)
+        self.export_frd_button.clicked.connect(self._export_selected_rew_frd)
+        self.export_ir_button=QPushButton("Экспорт IR · WAV + JSON")
+        self.export_ir_button.setEnabled(False)
+        self.export_ir_button.clicked.connect(self._export_selected_rew_ir)
+        rew_actions.addWidget(self.export_frd_button); rew_actions.addWidget(self.export_ir_button); rew_actions.addStretch(1)
+        details.body.addLayout(rew_actions); layout.addWidget(details)
         capture=SectionCard("Измерительный захват","Один запуск — один повтор. Маршрут DSP и калибровка должны быть подтверждены заранее.")
         self.capture_readiness=QLabel("Откройте проект и выберите подготовленную сессию."); self.capture_readiness.setObjectName("muted"); self.capture_readiness.setWordWrap(True); capture.body.addWidget(self.capture_readiness)
         capture_actions=QHBoxLayout()
@@ -226,6 +237,8 @@ class MainWindow(QMainWindow):
 
     def _show_selected_response(self,*_args):
         if not hasattr(self,"response_plot"): return
+        self.export_frd_button.setEnabled(False)
+        self.export_ir_button.setEnabled(False)
         if self.project is None:
             self.response_plot.set_empty("Откройте проект с сохранёнными измерениями")
             self.measurement_details.setText("Нет активного проекта.")
@@ -243,17 +256,113 @@ class MainWindow(QMainWindow):
         else:
             response=session.responses[int(response_index)]
             self.response_plot.set_response(response,"magnitude" if self.magnitude_button.isChecked() else "phase")
+            self.export_frd_button.setEnabled(True)
+            ir_records=session.impulse_responses
+            self.export_ir_button.setEnabled(
+                int(response_index) < len(ir_records) and ir_records[int(response_index)] is not None
+            )
         channels=session.channel_group
         channel_label="CH"+"/CH".join(str(ch) for ch in channels) if channels else "не назначены"
         repeatability=session.repeatability_result
         repeatability_text=("пройдена" if repeatability and repeatability.accepted else "не пройдена" if repeatability else "не оценена")
         arrivals=[value for value in session.arrival_times_ms if value is not None]
         arrival_text=(f"акустическое прибытие: {len(arrivals)} оценок" if arrivals else "акустическое прибытие: нет достоверных оценок")
+        selected_arrival = (
+            session.arrival_times_ms[int(response_index)]
+            if response_index is not None and int(response_index) < len(session.arrival_times_ms)
+            else None
+        )
+        ir_available = (
+            response_index is not None
+            and int(response_index) < len(session.impulse_responses)
+            and session.impulse_responses[int(response_index)] is not None
+        )
+        timing_text = (
+            f"выбранный повтор: прибытие {selected_arrival:.3f} мс; IR сохранена"
+            if selected_arrival is not None and ir_available
+            else "выбранный повтор: временная IR-привязка недоступна"
+        )
         self.measurement_details.setText(
             f"Сессия: {session.speaker_id} · {channel_label}\n"
             f"Состояние: {session.state.value} · принято повторов: {session.completed_repeats} · осталось: {session.remaining_repeats}\n"
             f"Калибровка уровня: {'принята' if session.selected_level_dbfs is not None else 'не выполнена'} · повторяемость: {repeatability_text}\n"
-            f"{arrival_text} · попыток контроля качества: {len(session.capture_quality_history)}"
+            f"{arrival_text} · {timing_text} · попыток контроля качества: {len(session.capture_quality_history)}"
+        )
+
+    def _export_selected_rew_frd(self):
+        if self.project is None:
+            return
+        session=self._selected_session()
+        index=self.repeat_combo.currentData()
+        if session is None or index is None or not 0 <= int(index) < len(session.responses):
+            QMessageBox.information(self,"Экспорт REW","Выберите измерительную сессию и принятый повтор.")
+            return
+        index=int(index)
+        channels=session.channel_group or ()
+        channel_label="CH"+"/CH".join(str(ch) for ch in channels) if channels else "channels_unassigned"
+        suggested=f"{session.speaker_id}_{channel_label}_repeat{index+1}.frd"
+        path,_=QFileDialog.getSaveFileName(
+            self,"Экспорт АЧХ/фазы для REW",suggested,"REW frequency response (*.frd *.txt)"
+        )
+        if not path:
+            return
+        destination=Path(path)
+        if destination.suffix.lower() not in {".frd",".txt"}:
+            destination=destination.with_suffix(".frd")
+        try:
+            export_rew_frd_file(
+                destination,session.responses[index],
+                title=f"{session.speaker_id} · {channel_label} · repeat {index+1}",
+                metadata={
+                    "speaker_id":session.speaker_id,
+                    "channel_group":channel_label,
+                    "repeat":str(index+1),
+                    "context_fingerprint":session.context_fingerprint,
+                },
+                level_kind="relative_transfer_db",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self,"Экспорт FRD не выполнен",f"{type(exc).__name__}: {exc}")
+            return
+        self.statusBar().showMessage(f"FRD экспортирован: {destination}")
+        QMessageBox.information(
+            self,"Экспорт FRD завершён",
+            f"Файл сохранён:\n{destination}\n\nУровень записан как относительная передаточная характеристика, не SPL."
+        )
+
+    def _export_selected_rew_ir(self):
+        if self.project is None:
+            return
+        session=self._selected_session()
+        index=self.repeat_combo.currentData()
+        if session is None or index is None or not 0 <= int(index) < len(session.impulse_responses):
+            QMessageBox.information(self,"Экспорт IR","Выберите повтор с сохранённой временной IR-привязкой.")
+            return
+        index=int(index)
+        capture=session.impulse_responses[index]
+        if capture is None:
+            QMessageBox.information(self,"Экспорт IR","Для этого повтора нет подтверждённой IR с временной привязкой.")
+            return
+        channels=session.channel_group or ()
+        channel_label="CH"+"/".join(str(ch) for ch in channels) if channels else "channels_unassigned"
+        suggested=f"{session.speaker_id}_{channel_label}_repeat{index+1}.wav"
+        path,_=QFileDialog.getSaveFileName(
+            self,"Экспорт IR для REW",suggested,"WAV impulse response (*.wav)"
+        )
+        if not path:
+            return
+        destination=Path(path)
+        if destination.suffix.lower()!=".wav":
+            destination=destination.with_suffix(".wav")
+        try:
+            wav_path,sidecar_path=export_rew_ir_bundle(capture,destination)
+        except Exception as exc:
+            QMessageBox.warning(self,"Экспорт IR не выполнен",f"{type(exc).__name__}: {exc}")
+            return
+        self.statusBar().showMessage(f"IR экспортирована: {wav_path} + JSON")
+        QMessageBox.information(
+            self,"Экспорт IR завершён",
+            f"WAV: {wav_path}\nJSON: {sidecar_path}\n\nВременная привязка сохранена в sidecar. Не отделяйте JSON от WAV."
         )
 
     def select_page(self,index):
