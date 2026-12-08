@@ -78,3 +78,8 @@ __all__ = [
 from .allpass import AllPassAlignmentResult, AllPassSetting, allpass_response, optimize_allpass_alignment
 
 __all__ += ["AllPassAlignmentResult", "AllPassSetting", "allpass_response", "optimize_allpass_alignment"]
+
+
+from .rew_system_optimizer import RewSystemMeasurements, optimize_rew_system
+
+__all__ += ["RewSystemMeasurements", "optimize_rew_system"]

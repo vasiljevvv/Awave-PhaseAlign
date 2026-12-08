@@ -1,0 +1,178 @@
+"""REW-native seven-emitter input and A10D alignment optimization.
+
+REW is the sole measurement source. This module accepts exported FRD/TXT
+responses and routes their measured complex data into the existing system
+optimizer. It performs no audio I/O, signal generation, microphone handling,
+or capture-side calibration.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from .a10d_dsp_state import A10DDSPState
+from .global_optimizer import (
+    SystemAlignmentResult,
+    optimize_system_alignment,
+)
+from .rew_exchange import RewFrequencyResponse, rew_response_to_frf
+
+
+@dataclass(frozen=True)
+class RewSystemMeasurements:
+    """Seven REW measurement series in fixed A10D physical-emitter order.
+
+    Order is CH1 left CDT, CH2 right CDT reference, CH3/4 front midbass,
+    CH5/6 rear speakers, and linked CH7+8 subwoofer. Each series may contain
+    one or more repeated REW FRD exports. All exports must use the same
+    frequency grid, calibrated SPL scale, microphone position, unchanged DSP
+    baseline, and acoustic timing reference.
+
+    timing_reference_confirmed is an explicit user assertion: every REW
+    measurement was made with the same acoustic timing reference derived from
+    the right CDT ES-02A (CH2). FRD phase alone cannot prove this provenance.
+    """
+
+    emitter_series: tuple[tuple[RewFrequencyResponse, ...], ...]
+    common_context_fingerprint: str
+    dsp_state: A10DDSPState
+    timing_reference_confirmed: bool
+    reference_emitter_index: int = 1
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.emitter_series, tuple) or len(self.emitter_series) != 7:
+            raise ValueError("exactly seven REW measurement series are required in A10D physical order")
+        normalized: list[tuple[RewFrequencyResponse, ...]] = []
+        for index, series in enumerate(self.emitter_series):
+            if not isinstance(series, tuple) or not series:
+                raise ValueError(f"emitter {index} must contain at least one REW FRD response")
+            if any(not isinstance(item, RewFrequencyResponse) for item in series):
+                raise TypeError(f"emitter {index} series must contain only RewFrequencyResponse values")
+            if any(item.phase_deg is None for item in series):
+                raise ValueError(f"emitter {index} has an FRD without measured phase")
+            if any(item.level_kind != "spl_db" for item in series):
+                raise ValueError(
+                    f"emitter {index} must use calibrated REW SPL values; "
+                    "relative-transfer dB cannot safely weight different emitters"
+                )
+            normalized.append(tuple(series))
+        if (not isinstance(self.common_context_fingerprint, str)
+                or not self.common_context_fingerprint.strip()):
+            raise ValueError("common_context_fingerprint must identify the shared REW measurement context")
+        if not isinstance(self.timing_reference_confirmed, bool):
+            raise TypeError("timing_reference_confirmed must be boolean")
+        if not self.timing_reference_confirmed:
+            raise ValueError(
+                "optimization requires explicit confirmation that all REW measurements "
+                "share the right CDT ES-02A acoustic timing reference"
+            )
+        if type(self.reference_emitter_index) is not int or self.reference_emitter_index != 1:
+            raise ValueError("the fixed acoustic reference must be the right CDT ES-02A at physical index 1")
+        if not isinstance(self.dsp_state, A10DDSPState):
+            raise TypeError("dsp_state must be an A10DDSPState")
+        self.dsp_state.require_confirmed_complete()
+
+        reference_grid = normalized[0][0].frequencies_hz
+        for emitter_index, series in enumerate(normalized):
+            for repeat_index, response in enumerate(series):
+                grid = response.frequencies_hz
+                if (grid.shape != reference_grid.shape
+                        or not np.allclose(grid, reference_grid, rtol=0.0, atol=1e-9)):
+                    raise ValueError(
+                        f"emitter {emitter_index} repeat {repeat_index} has a different REW frequency grid; "
+                        "re-export all measurements with identical REW export settings"
+                    )
+        object.__setattr__(self, "emitter_series", tuple(normalized))
+
+    @property
+    def repeat_counts(self) -> tuple[int, ...]:
+        """Number of REW repeats imported for each physical emitter."""
+        return tuple(len(series) for series in self.emitter_series)
+
+    @property
+    def frequency_hz(self) -> np.ndarray:
+        """Shared immutable frequency grid."""
+        return self.emitter_series[0][0].frequencies_hz
+
+
+def _prepare_optimizer_arrays(
+    measurements: RewSystemMeasurements,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+    """Average REW repeats without interpolation or extrapolation."""
+    frequency = np.asarray(measurements.frequency_hz, dtype=np.float64)
+    responses = np.zeros((7, len(frequency)), dtype=np.complex128)
+    masks = np.zeros((7, len(frequency)), dtype=np.bool_)
+    repeatability = np.zeros((7, len(frequency)), dtype=np.float64)
+    has_repeats = any(count > 1 for count in measurements.repeat_counts)
+
+    for emitter_index, series in enumerate(measurements.emitter_series):
+        converted = [rew_response_to_frf(item) for item in series]
+        common_valid = np.logical_and.reduce([item.valid_bins for item in converted])
+        if np.count_nonzero(common_valid) < 3:
+            raise ValueError(f"emitter {emitter_index} has fewer than three bins valid in every REW repeat")
+        stack = np.stack([np.asarray(item.transfer, dtype=np.complex128) for item in converted])
+        selected = stack[:, common_valid]
+        if not np.all(np.isfinite(selected)):
+            raise ValueError(f"emitter {emitter_index} contains non-finite complex REW data")
+        scale = float(np.max(np.abs(selected)))
+        if not np.isfinite(scale) or scale <= 0.0:
+            raise ValueError(f"emitter {emitter_index} has no non-zero measured response")
+        mean_transfer = np.mean(selected / scale, axis=0) * scale
+        responses[emitter_index, common_valid] = mean_transfer
+        masks[emitter_index] = common_valid
+
+        if len(converted) > 1:
+            phase_vectors = np.stack([
+                item.transfer[common_valid] / np.maximum(
+                    np.abs(item.transfer[common_valid]), np.finfo(np.float64).tiny
+                )
+                for item in converted
+            ])
+            consistency = np.abs(np.mean(phase_vectors, axis=0))
+            repeatability[emitter_index, common_valid] = np.clip(consistency, 0.0, 1.0)
+        else:
+            repeatability[emitter_index, common_valid] = 1.0
+
+    return frequency, responses, masks, repeatability if has_repeats else None
+
+
+def optimize_rew_system(
+    measurements: RewSystemMeasurements,
+    *,
+    delay_candidates_ms: np.ndarray,
+    allow_polarity_inversion: bool = True,
+    max_iterations: int = 20,
+    alignment_scope: str = "front_stage",
+) -> SystemAlignmentResult:
+    """Optimize eligible A10D emitters directly from REW FRD exports.
+
+    Delay candidates are explicit; no undocumented A10D delay increment is
+    assumed. The common delay offset converts relative corrections into legal
+    non-negative A10D settings. The DSP baseline must be user-confirmed and is
+    fingerprinted into the result for later manual recommendation composition.
+
+    At least one REW FRD per emitter is accepted. When repeated exports exist,
+    complex responses are averaged and circular phase consistency is supplied
+    as a soft reliability weight. A single export is not represented as a
+    repeatability measurement. REW per-bin coherence is not inferred.
+    """
+    if not isinstance(measurements, RewSystemMeasurements):
+        raise TypeError("measurements must be a RewSystemMeasurements instance")
+    if alignment_scope not in {"front_stage", "all_emitters"}:
+        raise ValueError("alignment_scope must be front_stage or all_emitters")
+    frequency, responses, masks, repeatability = _prepare_optimizer_arrays(measurements)
+    result = optimize_system_alignment(
+        frequency,
+        responses,
+        active_masks=masks,
+        delay_candidates_ms=np.asarray(delay_candidates_ms),
+        phase_repeatability=repeatability,
+        allow_polarity_inversion=allow_polarity_inversion,
+        max_iterations=max_iterations,
+        alignment_scope=alignment_scope,
+    )
+    return replace(
+        result,
+        source_dsp_state_fingerprint=measurements.dsp_state.fingerprint(),
+    )

@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from awave_phasealign.a10d_dsp_state import A10DDSPState, A10DEmitterDSPState
+from awave_phasealign.rew_exchange import RewFrequencyResponse
+from awave_phasealign.rew_system_optimizer import (
+    RewSystemMeasurements,
+    optimize_rew_system,
+)
+
+
+def _baseline(*, confirmed=True):
+    return A10DDSPState(
+        tuple(
+            (index, A10DEmitterDSPState(0.0, 0, 0))
+            for index in range(7)
+        ),
+        user_confirmed=confirmed,
+    )
+
+
+def _response(frequency, phase_deg, *, magnitude_db=72.0, title="REW export", level_kind="spl_db"):
+    return RewFrequencyResponse(
+        frequencies_hz=np.asarray(frequency, dtype=np.float64),
+        magnitude_db=np.full(len(frequency), magnitude_db, dtype=np.float64),
+        phase_deg=np.asarray(phase_deg, dtype=np.float64),
+        level_kind=level_kind,
+        title=title,
+        metadata={},
+    )
+
+
+def _system(*, repeats=2, timing_confirmed=True, level_kind="spl_db", grid=None):
+    frequency = np.geomspace(80.0, 800.0, 160) if grid is None else np.asarray(grid, dtype=np.float64)
+    series = []
+    for emitter_index in range(7):
+        emitter_repeats = []
+        for repeat_index in range(repeats):
+            delay_ms = 0.35 if emitter_index == 0 else 0.0
+            phase = -360.0 * frequency * (delay_ms / 1000.0)
+            phase += (repeat_index - (repeats - 1) / 2.0) * 0.5
+            emitter_repeats.append(_response(
+                frequency, phase, title=f"CH{emitter_index + 1} repeat {repeat_index + 1}",
+                level_kind=level_kind,
+            ))
+        series.append(tuple(emitter_repeats))
+    return RewSystemMeasurements(
+        emitter_series=tuple(series),
+        common_context_fingerprint="rew-session-fixed-seat-right-cdt-baseline-v1",
+        dsp_state=_baseline(),
+        timing_reference_confirmed=timing_confirmed,
+    )
+
+
+def test_rew_system_import_requires_seven_emitters_and_shared_timing_reference():
+    valid = _system()
+    assert valid.repeat_counts == (2, 2, 2, 2, 2, 2, 2)
+    assert valid.frequency_hz.shape == (160,)
+
+    with pytest.raises(ValueError, match="exactly seven"):
+        RewSystemMeasurements(
+            emitter_series=valid.emitter_series[:-1],
+            common_context_fingerprint="context",
+            dsp_state=_baseline(),
+            timing_reference_confirmed=True,
+        )
+    with pytest.raises(ValueError, match="right CDT"):
+        _system(timing_confirmed=False)
+
+
+def test_rew_system_import_rejects_missing_phase_and_uncalibrated_relative_levels():
+    valid = _system()
+    no_phase = RewFrequencyResponse(
+        frequencies_hz=valid.frequency_hz,
+        magnitude_db=np.full(len(valid.frequency_hz), 72.0),
+        phase_deg=None,
+        level_kind="spl_db",
+        title="phase missing",
+        metadata={},
+    )
+    bad_series = list(valid.emitter_series)
+    bad_series[0] = (no_phase,)
+    with pytest.raises(ValueError, match="without measured phase"):
+        RewSystemMeasurements(
+            tuple(bad_series), "context", _baseline(), True,
+        )
+
+    with pytest.raises(ValueError, match="relative-transfer"):
+        _system(level_kind="relative_transfer_db")
+
+
+def test_rew_system_import_requires_complete_confirmed_dsp_baseline():
+    with pytest.raises(RuntimeError, match="not explicitly user-confirmed"):
+        RewSystemMeasurements(
+            _system().emitter_series, "context", _baseline(confirmed=False), True,
+        )
+
+
+def test_rew_system_import_rejects_mismatched_frequency_grids_without_resampling():
+    valid = _system()
+    changed = valid.frequency_hz.copy()
+    changed[-1] *= 1.001
+    series = list(valid.emitter_series)
+    series[6] = (_response(changed, np.zeros(len(changed))),)
+    with pytest.raises(ValueError, match="different REW frequency grid"):
+        RewSystemMeasurements(tuple(series), "context", _baseline(), True)
+
+
+def test_optimizer_uses_rew_phase_to_find_relative_delay_and_preserves_dsp_provenance():
+    measurements = _system(repeats=3)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="all_emitters",
+    )
+
+    assert len(result.emitters) == 7
+    assert result.reference_channel_group == (2,)
+    assert result.emitters[1].is_reference
+    assert result.emitters[0].relative_delay_ms == pytest.approx(-0.35, abs=0.051)
+    assert result.emitters[0].delay_ms == pytest.approx(0.0, abs=0.051)
+    assert result.common_delay_offset_ms == pytest.approx(0.35, abs=0.051)
+    assert result.source_dsp_state_fingerprint == measurements.dsp_state.fingerprint()
+    assert result.phase_repeatability_was_supplied is True
+    assert result.coherence_was_supplied is False
+    assert result.phase_model_verified is False
+
+
+def test_optimizer_accepts_single_rew_export_without_claiming_repeatability():
+    measurements = _system(repeats=1)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.array([0.0]),
+        alignment_scope="front_stage",
+    )
+    assert result.phase_repeatability_was_supplied is False
