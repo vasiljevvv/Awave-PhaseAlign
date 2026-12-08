@@ -186,6 +186,26 @@ def test_rew_optimizer_composes_phase_correction_with_absolute_dsp_baseline():
     assert result.source_measurement_context_fingerprint == measurements.common_context_fingerprint
 
 
+def test_rew_optimizer_preserves_baseline_polarity_when_changes_are_disabled():
+    baseline = _baseline(
+        delay_ms=3.0, polarity_deg=180, phase_rotation_deg=30,
+    )
+    measurements = _system(
+        repeats=3,
+        dsp_state=baseline,
+        baseline_phase_deg=210.0,
+        emitter0_phase_offset_deg=-60.0,
+    )
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="all_emitters",
+        allow_polarity_inversion=False,
+    )
+    assert result.emitters[0].polarity_inverted is True
+    assert result.emitters[0].phase_rotation_deg == 90
+
+
 def test_optimizer_accepts_single_rew_export_without_claiming_repeatability():
     measurements = _system(repeats=1)
     result = optimize_rew_system(
