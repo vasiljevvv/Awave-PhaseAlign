@@ -11,10 +11,10 @@ from awave_phasealign.rew_system_optimizer import (
 )
 
 
-def _baseline(*, confirmed=True, delay_ms=0.0):
+def _baseline(*, confirmed=True, delay_ms=0.0, polarity_deg=0, phase_rotation_deg=0):
     return A10DDSPState(
         tuple(
-            (index, A10DEmitterDSPState(delay_ms, 0, 0))
+            (index, A10DEmitterDSPState(delay_ms, polarity_deg, phase_rotation_deg))
             for index in range(7)
         ),
         user_confirmed=confirmed,
@@ -32,7 +32,10 @@ def _response(frequency, phase_deg, *, magnitude_db=72.0, title="REW export", le
     )
 
 
-def _system(*, repeats=2, timing_confirmed=True, level_kind="spl_db", grid=None, dsp_state=None):
+def _system(
+    *, repeats=2, timing_confirmed=True, level_kind="spl_db", grid=None,
+    dsp_state=None, baseline_phase_deg=0.0, emitter0_phase_offset_deg=0.0,
+):
     frequency = np.geomspace(80.0, 800.0, 160) if grid is None else np.asarray(grid, dtype=np.float64)
     series = []
     for emitter_index in range(7):
@@ -40,6 +43,9 @@ def _system(*, repeats=2, timing_confirmed=True, level_kind="spl_db", grid=None,
         for repeat_index in range(repeats):
             delay_ms = 0.35 if emitter_index == 0 else 0.0
             phase = -360.0 * frequency * (delay_ms / 1000.0)
+            phase += baseline_phase_deg
+            if emitter_index == 0:
+                phase += emitter0_phase_offset_deg
             phase += (repeat_index - (repeats - 1) / 2.0) * 0.5
             emitter_repeats.append(_response(
                 frequency, phase, title=f"CH{emitter_index + 1} repeat {repeat_index + 1}",
@@ -148,6 +154,36 @@ def test_rew_optimizer_uses_confirmed_current_delay_values_as_absolute_baseline(
     assert result.emitters[1].delay_ms == pytest.approx(3.0, abs=0.051)
     assert result.common_delay_offset_ms == pytest.approx(0.0)
     assert result.source_dsp_state_fingerprint == baseline.fingerprint()
+
+
+def test_rew_optimizer_composes_phase_correction_with_absolute_dsp_baseline():
+    baseline = _baseline(
+        delay_ms=3.0, polarity_deg=180, phase_rotation_deg=30,
+    )
+    measurements = _system(
+        repeats=3,
+        dsp_state=baseline,
+        baseline_phase_deg=210.0,
+        emitter0_phase_offset_deg=-60.0,
+    )
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="all_emitters",
+    )
+
+    # CH1 needs +60 degrees of additional net phase. Its absolute baseline
+    # is 180-degree polarity + 30-degree rotation, so the target is 180 + 90.
+    assert result.emitters[0].relative_delay_ms == pytest.approx(-0.35, abs=0.051)
+    assert result.emitters[0].delay_ms == pytest.approx(2.65, abs=0.051)
+    assert result.emitters[0].polarity_inverted is True
+    assert result.emitters[0].phase_rotation_deg == 90
+
+    # The fixed reference and every other emitter retain their confirmed
+    # absolute phase controls when the optimizer recommends zero correction.
+    assert result.emitters[1].polarity_inverted is True
+    assert result.emitters[1].phase_rotation_deg == 30
+    assert result.source_measurement_context_fingerprint == measurements.common_context_fingerprint
 
 
 def test_optimizer_accepts_single_rew_export_without_claiming_repeatability():
