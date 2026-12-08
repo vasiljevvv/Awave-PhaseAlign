@@ -20,7 +20,7 @@
 |---|---|---|
 | A10D emitter map | Модель семи физических излучателей и восьми выходов | a10d_dsp_state.py, global_optimizer.py |
 | REW FRD/TXT exchange | Парсер и конвертация complex response существуют | rew_exchange.py; проверить варианты экспорта |
-| REW seven-emitter adapter | Core adapter существует; требует phase, общую сетку, подтверждение общего timing reference, scale и DSP baseline | rew_system_optimizer.py |
+| REW seven-emitter adapter | Core adapter существует; требует phase, общую сетку, подтверждение общего timing reference, scale и DSP baseline. Передаёт текущие Delay в solver, композирует фазовые поправки с абсолютными Polarity/Phase Rotation и сохраняет DSP/context fingerprints в результате | rew_system_optimizer.py |
 | Global optimizer | Системный математический solver существует; физическая и численная корректность подлежат отдельному аудиту | global_optimizer.py |
 | Session-based optimizer | Старый путь через MeasurementSession и summation context; зависит от legacy capture domain | system_session_optimizer.py |
 | DSP baseline | Типизированное состояние A10D и fingerprint; confirmation — пользовательское, не аппаратный read-back | a10d_dsp_state.py |
@@ -58,6 +58,6 @@
 ## Проверки и ограничения
 
 - CI workflow настроен только на Windows runners, Python 3.10/3.11/3.12.
-- Последний известный run 48188556739: Windows UI smoke прошёл; pytest jobs были ещё в процессе на момент инвентаризации. Итоговый статус требуется перепроверить.
+- После последних изменений выполняются/перезапускаются Windows CI runs на последовательных PR commits; промежуточные runs отменялись из-за последующих push. Итоговый полный прогон по финальному HEAD пакета 2 ещё не завершён.
 - Аппаратная проверка в автомобиле и фактическая передаточная функция Phase Rotation A10D не подтверждены.
 - Installer/EXE не создавался в рамках текущего пакета.
