@@ -191,7 +191,41 @@ def optimize_rew_system(
         max_iterations=max_iterations,
         alignment_scope=alignment_scope,
     )
+    # The low-level solver returns net phase corrections. A10D controls
+    # are absolute settings, so compose each correction with the confirmed
+    # baseline before exposing the REW result to the application.
+    absolute_emitters = []
+    for index, recommendation in enumerate(result.emitters):
+        baseline = baseline_emitters[index]
+        correction_net_phase = (
+            recommendation.phase_rotation_deg
+            + (180 if recommendation.polarity_inverted else 0)
+        ) % 360
+        if allow_polarity_inversion:
+            baseline_net_phase = (
+                baseline.phase_rotation_deg + baseline.polarity_deg
+            ) % 360
+            target_net_phase = (baseline_net_phase + correction_net_phase) % 360
+            target_polarity = target_net_phase >= 180
+            target_rotation = int(
+                (target_net_phase - 180) if target_polarity else target_net_phase
+            )
+        else:
+            # When polarity changes are prohibited, preserve the baseline
+            # switch position and realize the complete correction by rotation.
+            target_polarity = baseline.polarity_deg == 180
+            target_rotation = int(
+                (baseline.phase_rotation_deg + correction_net_phase) % 360
+            )
+        absolute_emitters.append(replace(
+            recommendation,
+            phase_rotation_deg=target_rotation,
+            polarity_inverted=target_polarity,
+        ))
+
     return replace(
         result,
+        emitters=tuple(absolute_emitters),
         source_dsp_state_fingerprint=measurements.dsp_state.fingerprint(),
+        source_measurement_context_fingerprint=measurements.common_context_fingerprint,
     )
