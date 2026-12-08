@@ -11,10 +11,10 @@ from awave_phasealign.rew_system_optimizer import (
 )
 
 
-def _baseline(*, confirmed=True):
+def _baseline(*, confirmed=True, delay_ms=0.0):
     return A10DDSPState(
         tuple(
-            (index, A10DEmitterDSPState(0.0, 0, 0))
+            (index, A10DEmitterDSPState(delay_ms, 0, 0))
             for index in range(7)
         ),
         user_confirmed=confirmed,
@@ -32,7 +32,7 @@ def _response(frequency, phase_deg, *, magnitude_db=72.0, title="REW export", le
     )
 
 
-def _system(*, repeats=2, timing_confirmed=True, level_kind="spl_db", grid=None):
+def _system(*, repeats=2, timing_confirmed=True, level_kind="spl_db", grid=None, dsp_state=None):
     frequency = np.geomspace(80.0, 800.0, 160) if grid is None else np.asarray(grid, dtype=np.float64)
     series = []
     for emitter_index in range(7):
@@ -49,7 +49,7 @@ def _system(*, repeats=2, timing_confirmed=True, level_kind="spl_db", grid=None)
     return RewSystemMeasurements(
         emitter_series=tuple(series),
         common_context_fingerprint="rew-session-fixed-seat-right-cdt-baseline-v1",
-        dsp_state=_baseline(),
+        dsp_state=_baseline() if dsp_state is None else dsp_state,
         timing_reference_confirmed=timing_confirmed,
         level_scale_confirmed=True,
     )
@@ -133,6 +133,21 @@ def test_optimizer_uses_rew_phase_to_find_relative_delay_and_preserves_dsp_prove
     assert result.phase_repeatability_was_supplied is True
     assert result.coherence_was_supplied is False
     assert result.phase_model_verified is False
+
+
+def test_rew_optimizer_uses_confirmed_current_delay_values_as_absolute_baseline():
+    baseline = _baseline(delay_ms=3.0)
+    measurements = _system(repeats=3, dsp_state=baseline)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="all_emitters",
+    )
+    assert result.emitters[0].relative_delay_ms == pytest.approx(-0.35, abs=0.051)
+    assert result.emitters[0].delay_ms == pytest.approx(2.65, abs=0.051)
+    assert result.emitters[1].delay_ms == pytest.approx(3.0, abs=0.051)
+    assert result.common_delay_offset_ms == pytest.approx(0.0)
+    assert result.source_dsp_state_fingerprint == baseline.fingerprint()
 
 
 def test_optimizer_accepts_single_rew_export_without_claiming_repeatability():
