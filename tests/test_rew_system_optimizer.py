@@ -51,6 +51,7 @@ def _system(*, repeats=2, timing_confirmed=True, level_kind="spl_db", grid=None)
         common_context_fingerprint="rew-session-fixed-seat-right-cdt-baseline-v1",
         dsp_state=_baseline(),
         timing_reference_confirmed=timing_confirmed,
+        level_scale_confirmed=True,
     )
 
 
@@ -65,6 +66,7 @@ def test_rew_system_import_requires_seven_emitters_and_shared_timing_reference()
             common_context_fingerprint="context",
             dsp_state=_baseline(),
             timing_reference_confirmed=True,
+            level_scale_confirmed=True,
         )
     with pytest.raises(ValueError, match="right CDT"):
         _system(timing_confirmed=False)
@@ -84,17 +86,22 @@ def test_rew_system_import_rejects_missing_phase_and_uncalibrated_relative_level
     bad_series[0] = (no_phase,)
     with pytest.raises(ValueError, match="without measured phase"):
         RewSystemMeasurements(
-            tuple(bad_series), "context", _baseline(), True,
+            tuple(bad_series), "context", _baseline(), True, True,
         )
 
     with pytest.raises(ValueError, match="relative-transfer"):
         _system(level_kind="relative_transfer_db")
+    with pytest.raises(ValueError, match="fixed level scale"):
+        valid = _system()
+        RewSystemMeasurements(
+            valid.emitter_series, "context", _baseline(), True, False,
+        )
 
 
 def test_rew_system_import_requires_complete_confirmed_dsp_baseline():
     with pytest.raises(RuntimeError, match="not explicitly user-confirmed"):
         RewSystemMeasurements(
-            _system().emitter_series, "context", _baseline(confirmed=False), True,
+            _system().emitter_series, "context", _baseline(confirmed=False), True, True,
         )
 
 
@@ -105,7 +112,7 @@ def test_rew_system_import_rejects_mismatched_frequency_grids_without_resampling
     series = list(valid.emitter_series)
     series[6] = (_response(changed, np.zeros(len(changed))),)
     with pytest.raises(ValueError, match="different REW frequency grid"):
-        RewSystemMeasurements(tuple(series), "context", _baseline(), True)
+        RewSystemMeasurements(tuple(series), "context", _baseline(), True, True)
 
 
 def test_optimizer_uses_rew_phase_to_find_relative_delay_and_preserves_dsp_provenance():

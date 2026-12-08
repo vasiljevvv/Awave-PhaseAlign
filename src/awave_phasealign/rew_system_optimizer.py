@@ -26,8 +26,12 @@ class RewSystemMeasurements:
     Order is CH1 left CDT, CH2 right CDT reference, CH3/4 front midbass,
     CH5/6 rear speakers, and linked CH7+8 subwoofer. Each series may contain
     one or more repeated REW FRD exports. All exports must use the same
-    frequency grid, calibrated SPL scale, microphone position, unchanged DSP
-    baseline, and acoustic timing reference.
+    frequency grid, common SPL-relative level scale, microphone position, unchanged DSP
+    baseline, and acoustic timing reference. This does not claim absolute SPL calibration.
+
+    level_scale_confirmed is an explicit user assertion that REW did not apply
+    per-measurement normalization and that playback level, microphone gain, and
+    input gain stayed fixed. The SPL column alone does not prove absolute SPL calibration.
 
     timing_reference_confirmed is an explicit user assertion: every REW
     measurement was made with the same acoustic timing reference derived from
@@ -38,6 +42,7 @@ class RewSystemMeasurements:
     common_context_fingerprint: str
     dsp_state: A10DDSPState
     timing_reference_confirmed: bool
+    level_scale_confirmed: bool
     reference_emitter_index: int = 1
 
     def __post_init__(self) -> None:
@@ -53,7 +58,7 @@ class RewSystemMeasurements:
                 raise ValueError(f"emitter {index} has an FRD without measured phase")
             if any(item.level_kind != "spl_db" for item in series):
                 raise ValueError(
-                    f"emitter {index} must use calibrated REW SPL values; "
+                    f"emitter {index} must use REW SPL-column exports; "
                     "relative-transfer dB cannot safely weight different emitters"
                 )
             normalized.append(tuple(series))
@@ -62,6 +67,13 @@ class RewSystemMeasurements:
             raise ValueError("common_context_fingerprint must identify the shared REW measurement context")
         if not isinstance(self.timing_reference_confirmed, bool):
             raise TypeError("timing_reference_confirmed must be boolean")
+        if not isinstance(self.level_scale_confirmed, bool):
+            raise TypeError("level_scale_confirmed must be boolean")
+        if not self.level_scale_confirmed:
+            raise ValueError(
+                "optimization requires confirmation that REW measurements share one fixed level scale "
+                "with no per-measurement normalization or gain changes"
+            )
         if not self.timing_reference_confirmed:
             raise ValueError(
                 "optimization requires explicit confirmation that all REW measurements "
