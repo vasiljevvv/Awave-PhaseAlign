@@ -222,6 +222,61 @@ def test_optimizer_converts_relative_delays_to_legal_nonnegative_a10d_values():
     assert np.ptp(delays) <= 15.0
 
 
+def test_optimizer_applies_relative_corrections_to_nonzero_confirmed_delay_baseline():
+    frequencies, responses, active, expected_corrections, _ = _synthetic_system()
+    baseline = np.array([4.0, 3.0, 2.0, 1.0, 0.0, 5.0, 6.0])
+    result = optimize_system_alignment(
+        frequencies,
+        responses,
+        active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        current_delay_ms=baseline,
+    )
+    actual = np.array([item.delay_ms for item in result.emitters])
+    np.testing.assert_allclose(
+        actual, baseline + expected_corrections, atol=1e-10,
+    )
+    assert result.common_delay_offset_ms == pytest.approx(0.0)
+
+
+def test_optimizer_shifts_all_absolute_delays_only_when_needed_for_legal_range():
+    frequencies, responses, active, expected_corrections, _ = _synthetic_system()
+    baseline = np.full(7, 0.1, dtype=np.float64)
+    result = optimize_system_alignment(
+        frequencies,
+        responses,
+        active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        current_delay_ms=baseline,
+    )
+    expected_offset = 0.9
+    actual = np.array([item.delay_ms for item in result.emitters])
+    np.testing.assert_allclose(
+        actual, baseline + expected_corrections + expected_offset, atol=1e-10,
+    )
+    assert result.common_delay_offset_ms == pytest.approx(expected_offset)
+    assert np.min(actual) >= 0.0
+    assert np.max(actual) <= 15.0
+
+
+def test_optimizer_rejects_invalid_current_delay_baseline():
+    frequencies, responses, active, _, _ = _synthetic_system()
+    for baseline in (
+        np.zeros(6),
+        np.full(7, np.nan),
+        np.full(7, -0.1),
+        np.full(7, 15.1),
+    ):
+        with pytest.raises(ValueError, match="current_delay_ms"):
+            optimize_system_alignment(
+                frequencies,
+                responses,
+                active_masks=active,
+                delay_candidates_ms=np.array([0.0]),
+                current_delay_ms=baseline,
+            )
+
+
 def test_polarity_can_be_prohibited_without_restricting_phase_rotation_range():
     frequencies = np.linspace(100.0, 1_000.0, 30)
     phases = np.array([240, 0, 0, 0, 0, 0, 0])
