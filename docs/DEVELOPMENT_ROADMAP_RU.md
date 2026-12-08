@@ -127,4 +127,4 @@
 
 ## Текущий статус
 
-Пакет 1/6 выполняется: документация переводится на актуальную границу REW-only, legacy measurement code сохраняется. Пакеты 2–6 ещё не закрыты. Наличие rew_system_optimizer.py — core adapter, а не завершённый пользовательский workflow.
+Пакет 1/6 завершён по содержанию: README, roadmap, inventory, GUI и REW exchange documentation согласованы с REW-only архитектурой; legacy measurement code сохранён. Пакет 2/6 выполняется: найдено и исправляется критическое смешение относительных поправок с абсолютным DSP baseline (Delay, Polarity, Phase Rotation). Пакеты 3–6 ещё не закрыты. Наличие rew_system_optimizer.py — core adapter, а не завершённый пользовательский workflow.
