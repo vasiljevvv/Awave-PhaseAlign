@@ -159,10 +159,11 @@ def optimize_rew_system(
 ) -> SystemAlignmentResult:
     """Optimize eligible A10D emitters directly from REW FRD exports.
 
-    Delay candidates are explicit; no undocumented A10D delay increment is
-    assumed. The common delay offset converts relative corrections into legal
-    non-negative A10D settings. The DSP baseline must be user-confirmed and is
-    fingerprinted into the result for later manual recommendation composition.
+    Delay candidates are explicit corrections to the measured current DSP
+    state; no undocumented A10D delay increment is assumed. The confirmed
+    baseline delays are passed into the optimizer, which applies each relative
+    correction and then a common offset only if needed to fit the legal
+    0..15 ms range. The baseline fingerprint is retained for provenance.
 
     At least one REW FRD per emitter is accepted. When repeated exports exist,
     complex responses are averaged and circular phase consistency is supplied
@@ -174,11 +175,17 @@ def optimize_rew_system(
     if alignment_scope not in {"front_stage", "all_emitters"}:
         raise ValueError("alignment_scope must be front_stage or all_emitters")
     frequency, responses, masks, repeatability = _prepare_optimizer_arrays(measurements)
+    baseline_emitters = measurements.dsp_state.as_emitter_dict()
+    baseline_delays = np.asarray(
+        [baseline_emitters[index].delay_ms for index in range(7)],
+        dtype=np.float64,
+    )
     result = optimize_system_alignment(
         frequency,
         responses,
         active_masks=masks,
         delay_candidates_ms=np.asarray(delay_candidates_ms),
+        current_delay_ms=baseline_delays,
         phase_repeatability=repeatability,
         allow_polarity_inversion=allow_polarity_inversion,
         max_iterations=max_iterations,
