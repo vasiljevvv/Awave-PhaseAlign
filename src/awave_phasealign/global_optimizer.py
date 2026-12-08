@@ -98,6 +98,7 @@ def optimize_system_alignment(
     *,
     active_masks: np.ndarray,
     delay_candidates_ms: np.ndarray,
+    current_delay_ms: np.ndarray | None = None,
     coherence: np.ndarray | None = None,
     phase_repeatability: np.ndarray | None = None,
     allow_polarity_inversion: bool = True,
@@ -113,10 +114,13 @@ def optimize_system_alignment(
     interpreted as crossover/passband definitions. REW crossover/EQ settings
     remain fixed outside this optimizer.
 
-    Delay candidates are relative to the right CDT ES-02A reference (output 2).
-    The caller supplies the search grid; no undocumented A10D delay increment
-    is assumed. The common offset then converts relative delays to legal
-    non-negative A10D values in [0, 15] ms.
+    Delay candidates are relative corrections to the measured current DSP
+    state, relative to the right CDT ES-02A reference (output 2). The optional
+    current_delay_ms is the seven-emitter absolute DSP baseline in physical
+    order; omitted values mean a zero-delay baseline for legacy callers. The
+    optimizer applies corrections to that baseline, then applies the smallest
+    common offset (positive or negative) needed to fit all absolute settings
+    into [0, 15] ms. A common offset preserves every inter-emitter delay.
 
     Each emitter also receives a continuous reference_overlap_strength: the
     strongest bottleneck path of pairwise spectral-overlap strengths to the
@@ -177,6 +181,19 @@ def optimize_system_alignment(
         raise ValueError("relative delay candidates must lie within [-15, 15] ms")
     if not np.any(np.isclose(delays, 0.0, atol=1e-12, rtol=0.0)):
         raise ValueError("delay_candidates_ms must include 0 ms")
+
+    if current_delay_ms is None:
+        baseline_delays = np.zeros(7, dtype=np.float64)
+    else:
+        raw_baseline = np.asarray(current_delay_ms)
+        if raw_baseline.dtype.kind not in "iuf":
+            raise ValueError("current_delay_ms must contain real numeric values")
+        baseline_delays = np.asarray(raw_baseline, dtype=np.float64)
+        if (baseline_delays.shape != (7,)
+                or not np.all(np.isfinite(baseline_delays))
+                or np.any(baseline_delays < 0.0)
+                or np.any(baseline_delays > A10D_MAX_DELAY_MS)):
+            raise ValueError("current_delay_ms must contain seven finite A10D values in [0, 15] ms")
 
     if coherence is None:
         coh_input = np.ones(h_input.shape, dtype=np.float64)
@@ -434,12 +451,11 @@ def optimize_system_alignment(
                 best_phase = int(net_phases[emitter_index])
                 best_contribution = contributions[emitter_index]
 
-                other_delays = np.delete(relative_delays, emitter_index)
                 for candidate_delay in delay_values:
-                    proposed = np.append(other_delays, candidate_delay)
-                    proposed_min = min(0.0, float(np.min(proposed)))
-                    proposed_max = max(0.0, float(np.max(proposed)))
-                    if proposed_max - proposed_min > A10D_MAX_DELAY_MS + 1e-12:
+                    proposed = relative_delays.copy()
+                    proposed[emitter_index] = float(candidate_delay)
+                    proposed_absolute = baseline_delays + proposed
+                    if float(np.ptp(proposed_absolute)) > A10D_MAX_DELAY_MS + 1e-12:
                         continue
 
                     delayed = h[emitter_index] * np.exp(
@@ -501,8 +517,17 @@ def optimize_system_alignment(
     iterations = best_run["iterations"]
     evaluated = forward["evaluated"] + reverse["evaluated"]
 
-    common_offset = -min(0.0, float(np.min(relative_delays)))
-    actual_delays = relative_delays + common_offset
+    unshifted_delays = baseline_delays + relative_delays
+    # A common offset is acoustically neutral: it preserves every relative
+    # delay while placing the absolute DSP values inside the legal interval.
+    # Choose the feasible offset closest to zero to avoid needless baseline
+    # changes. The interval exists exactly when the delay spread is <= 15 ms.
+    lower_offset = -float(np.min(unshifted_delays))
+    upper_offset = A10D_MAX_DELAY_MS - float(np.max(unshifted_delays))
+    if lower_offset > upper_offset + 1e-10:
+        raise ArithmeticError("optimized delay spread cannot be represented by A10D 0–15 ms controls")
+    common_offset = min(max(0.0, lower_offset), upper_offset)
+    actual_delays = unshifted_delays + common_offset
     if (np.min(actual_delays) < -1e-10
             or np.max(actual_delays) > A10D_MAX_DELAY_MS + 1e-10):
         raise ArithmeticError("optimized delay set cannot be represented by A10D 0–15 ms controls")
