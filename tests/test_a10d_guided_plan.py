@@ -993,7 +993,7 @@ def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_his
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context-123",
-        common_delay_offset_ms=0.0,
+        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
         phase_model_verified=False,
         converged=True,
     )
@@ -1031,7 +1031,7 @@ def test_rew_dsp_adjustment_stage_rejects_stale_baseline_and_wrong_reference():
         emitters=emitters,
         source_dsp_state_fingerprint="stale-baseline",
         source_measurement_context_fingerprint="rew-context",
-        common_delay_offset_ms=0.0,
+        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
     )
     with pytest.raises(RuntimeError, match="do not match"):
         build_rew_dsp_adjustment_stage(stale, baseline)
@@ -1045,7 +1045,7 @@ def test_rew_dsp_adjustment_stage_rejects_stale_baseline_and_wrong_reference():
         emitters=tuple(wrong_reference),
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context",
-        common_delay_offset_ms=0.0,
+        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
     )
     with pytest.raises(ValueError, match="only CH2"):
         build_rew_dsp_adjustment_stage(invalid, baseline)
@@ -1068,7 +1068,7 @@ def test_rew_dsp_adjustment_stage_rejects_missing_context_and_invalid_a10d_value
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="",
-        common_delay_offset_ms=0.0,
+        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
     )
     with pytest.raises(ValueError, match="measurement-context"):
         build_rew_dsp_adjustment_stage(missing_context, baseline)
@@ -1082,7 +1082,7 @@ def test_rew_dsp_adjustment_stage_rejects_missing_context_and_invalid_a10d_value
         emitters=tuple(invalid_emitters),
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context",
-        common_delay_offset_ms=0.0,
+        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
     )
     with pytest.raises(ValueError, match="Phase Rotation"):
         build_rew_dsp_adjustment_stage(invalid, baseline)
@@ -1108,7 +1108,7 @@ def test_rew_dsp_adjustment_stage_rejects_changes_to_unoptimized_emitters():
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context",
-        common_delay_offset_ms=0.0,
+        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
     )
     with pytest.raises(ValueError, match="unoptimized emitter 5"):
         build_rew_dsp_adjustment_stage(recommendations, baseline)
@@ -1132,7 +1132,7 @@ def test_rew_dsp_adjustment_stage_allows_only_common_offset_for_unoptimized_dela
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context",
-        common_delay_offset_ms=0.5,
+        alignment_scope="all_emitters", common_delay_offset_ms=0.5,
     )
     stage = build_rew_dsp_adjustment_stage(recommendations, baseline)
     actions = [a for a in stage.actions if a.category == "dsp_recommendation"]
@@ -1160,7 +1160,7 @@ def test_rew_dsp_adjustment_stage_allows_optimized_reference_channel_changes():
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context-reference-adjustable",
-        common_delay_offset_ms=0.0,
+        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
     )
     stage = build_rew_dsp_adjustment_stage(recommendations, baseline)
     actions = {action.key: action for action in stage.actions}

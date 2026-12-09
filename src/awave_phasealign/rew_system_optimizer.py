@@ -128,8 +128,13 @@ def _prepare_optimizer_arrays(
         if not np.all(np.isfinite(selected)):
             raise ValueError(f"emitter {emitter_index} contains non-finite complex REW data")
         scale = float(np.max(np.abs(selected)))
-        if not np.isfinite(scale) or scale <= 0.0:
-            raise ValueError(f"emitter {emitter_index} has no non-zero measured response")
+        if not np.isfinite(scale) or scale < 0.0:
+            raise ValueError(f"emitter {emitter_index} has invalid measured response scale")
+        if scale == 0.0:
+            # A silent member of a rigid DSP group can still receive the
+            # group's common correction. It contributes no optimizer evidence,
+            # so leave its bins inactive rather than rejecting the entire set.
+            continue
         mean_transfer = np.mean(selected / scale, axis=0) * scale
         responses[emitter_index, common_valid] = mean_transfer
         masks[emitter_index] = common_valid
