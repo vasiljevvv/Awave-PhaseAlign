@@ -1253,10 +1253,6 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
             "Оптимизатор не подтвердил сходимость. Значения предварительные; проверьте результат повторными измерениями REW.",
             "non_converged_recommendation_reviewed",
         ))
-    actions.append(WorkflowAction(
-        "rew-source-context", "alignment.rew_measurement_context_fingerprint", "provenance",
-        "Идентификатор исходного контекста измерений REW.", context_fingerprint,
-    ))
     title = {
         "front_midbass": "Ручные настройки DSP: CDT + передние R6",
         "front_stage": "Ручные настройки DSP: передняя сцена + сабвуфер",

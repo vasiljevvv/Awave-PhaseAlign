@@ -117,12 +117,13 @@ def optimize_system_alignment(
     remain fixed outside this optimizer.
 
     Delay candidates are relative corrections to the measured current DSP
-    state. The right CDT ES-02A remains the REW timing-reference identity, but its DSP controls are optimized like any other included emitter. The optional
+    state. The right CDT ES-02A remains the REW timing-reference identity, but
+    its DSP controls are optimized like any other included emitter. The optional
     current_delay_ms is the seven-emitter absolute DSP baseline in physical
     order; omitted values mean a zero-delay baseline for legacy callers. The
-    optimizer applies corrections to that baseline, then applies the smallest
-    common offset (positive or negative) needed to fit all absolute settings
-    into [0, 15] ms. A common offset preserves every inter-emitter delay.
+    optimizer applies corrections to included emitters and applies the smallest
+    common offset needed to fit that selected stage into [0, 15] ms. Excluded
+    emitters retain their confirmed absolute values unchanged.
 
     Each emitter also receives a continuous reference_overlap_strength: the
     strongest bottleneck path of pairwise spectral-overlap strengths to the

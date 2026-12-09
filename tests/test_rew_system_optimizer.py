@@ -324,39 +324,68 @@ def test_front_stage_optimizer_does_not_shift_excluded_rear_delay_baseline():
 
 
 def test_front_stage_rew_dsp_plan_includes_ch2_and_rigid_front_delay_targets():
+    from dataclasses import replace
     from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
 
     baseline = _baseline(delay_ms=5.0)
-    measurements = _system(repeats=3, dsp_state=baseline)
     result = optimize_rew_system(
-        measurements,
+        _system(repeats=3, dsp_state=baseline),
         delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
         alignment_scope="front_stage",
     )
+    # A deterministic candidate: move the complete front by +0.2 ms and
+    # the subwoofer by +0.1 ms. The reference CH2 follows the front group.
+    updated = []
+    for index, item in enumerate(result.emitters):
+        shift = 0.2 if index < 4 else (0.1 if index == 6 else 0.0)
+        updated.append(replace(
+            item,
+            relative_delay_ms=shift,
+            delay_ms=baseline.as_emitter_dict()[index].delay_ms + shift,
+        ))
+    result = replace(result, emitters=tuple(updated), common_delay_offset_ms=0.0)
     stage = build_rew_dsp_adjustment_stage(result, baseline)
     actions = {action.key: action for action in stage.actions}
-    assert "dsp.output_2.delay_ms" in actions
-    assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(result.emitters[0].delay_ms)
-    assert actions["dsp.output_2.delay_ms"].desired_value == pytest.approx(result.emitters[1].delay_ms)
-    assert actions["dsp.output_3.delay_ms"].desired_value == pytest.approx(result.emitters[2].delay_ms)
-    assert actions["dsp.output_4.delay_ms"].desired_value == pytest.approx(result.emitters[3].delay_ms)
-    assert actions["dsp.output_7.delay_ms"].desired_value == pytest.approx(result.emitters[6].delay_ms)
-    assert actions["dsp.output_8.delay_ms"].desired_value == pytest.approx(result.emitters[6].delay_ms)
+    for channel in (1, 2, 3, 4):
+        assert actions[f"dsp.output_{channel}.delay_ms"].desired_value == pytest.approx(5.2)
+    assert actions["dsp.output_7.delay_ms"].desired_value == pytest.approx(5.1)
+    assert actions["dsp.output_8.delay_ms"].desired_value == pytest.approx(5.1)
     assert not any(key.startswith("dsp.output_5.") or key.startswith("dsp.output_6.") for key in actions)
-    assert len({actions[f"dsp.output_{channel}.delay_ms"].desired_value for channel in (1, 2, 3, 4)}) == 1
 
 
 def test_front_midbass_rew_dsp_plan_allows_independent_ch2_target():
+    from dataclasses import replace
     from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
 
     baseline = _baseline(delay_ms=5.0)
-    measurements = _system(repeats=3, dsp_state=baseline)
     result = optimize_rew_system(
-        measurements,
+        _system(repeats=3, dsp_state=baseline),
         delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
         alignment_scope="front_midbass",
     )
+    updated = list(result.emitters)
+    updated[1] = replace(
+        updated[1], relative_delay_ms=0.25, delay_ms=5.25,
+    )
+    result = replace(result, emitters=tuple(updated), common_delay_offset_ms=0.0)
     stage = build_rew_dsp_adjustment_stage(result, baseline)
     actions = {action.key: action for action in stage.actions}
-    assert "dsp.output_2.delay_ms" in actions
+    assert actions["dsp.output_2.delay_ms"].desired_value == pytest.approx(5.25)
     assert not any(key.startswith("dsp.output_5.") or key.startswith("dsp.output_6.") or key.startswith("dsp.output_7.") for key in actions)
+
+
+def test_rew_dsp_plan_rejects_front_group_member_with_independent_delay():
+    from dataclasses import replace
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline(delay_ms=5.0)
+    result = optimize_rew_system(
+        _system(repeats=3, dsp_state=baseline),
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="front_stage",
+    )
+    updated = list(result.emitters)
+    updated[1] = replace(updated[1], relative_delay_ms=0.1, delay_ms=5.1)
+    result = replace(result, emitters=tuple(updated), common_delay_offset_ms=0.0)
+    with pytest.raises(ValueError, match="one common delay change"):
+        build_rew_dsp_adjustment_stage(result, baseline)
