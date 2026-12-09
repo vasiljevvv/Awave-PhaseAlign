@@ -981,7 +981,7 @@ def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_his
             is_reference=(index == 1),
             # CH2 remains the REW timing-reference identity, but its DSP
             # settings are adjustable whenever it participates in this stage.
-            optimized=(index not in (4, 5)),
+            optimized=(index not in (4, 5, 6)),
             relative_delay_ms=(0.25 if index == 0 else 0.10 if index == 1 else 0.0),
             delay_ms=(1.25 if index == 0 else 1.10 if index == 1 else 1.0),
             phase_rotation_deg=(6 if index == 0 else 12 if index == 1 else 0),
