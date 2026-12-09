@@ -408,3 +408,20 @@ def test_rew_dsp_plan_lists_unchanged_parameters_and_excluded_channels_without_m
     assert "reference_overlap_strength" not in summary.instruction
     assert "objective" not in summary.instruction
     assert "complex" not in summary.instruction
+
+
+
+def test_rew_dsp_plan_warns_that_a10d_delay_step_is_not_verified():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline()
+    result = optimize_rew_system(
+        _system(repeats=3, dsp_state=baseline),
+        delay_candidates_ms=np.array([0.0]),
+        alignment_scope="front_stage",
+    )
+    stage = build_rew_dsp_adjustment_stage(result, baseline)
+    warning = next(action for action in stage.actions if action.key == "dsp.delay_resolution_acknowledgement")
+    assert warning.category == "warning"
+    assert "шаг регулировки Delay" in warning.instruction
+    assert "Не округляйте" in warning.instruction

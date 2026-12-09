@@ -1260,6 +1260,13 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
             "На этом этапе изменения DSP не требуются. Оставьте текущие значения и выполните контрольное измерение.",
             "no_change",
         ))
+    actions.append(WorkflowAction(
+        "rew-delay-resolution-warning",
+        "dsp.delay_resolution_acknowledgement",
+        "warning",
+        "Шаг регулировки Delay на Awave A10D пока не подтверждён. Перед вводом убедитесь, что DSP принимает рекомендованную точность. Не округляйте значение автоматически; если такую точность установить нельзя, уточните допустимый шаг и пересчитайте рекомендации.",
+        "delay_resolution_reviewed",
+    ))
     if not bool(getattr(recommendations, "phase_model_verified", False)):
         actions.append(WorkflowAction(
             "rew-phase-model-warning", "dsp.phase_model_acknowledgement", "warning",
