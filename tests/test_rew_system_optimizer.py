@@ -389,3 +389,22 @@ def test_rew_dsp_plan_rejects_front_group_member_with_independent_delay():
     result = replace(result, emitters=tuple(updated), common_delay_offset_ms=0.0)
     with pytest.raises(ValueError, match="one common delay change"):
         build_rew_dsp_adjustment_stage(result, baseline)
+
+
+
+def test_rew_dsp_plan_lists_unchanged_parameters_and_excluded_channels_without_math():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline()
+    result = optimize_rew_system(
+        _system(repeats=3, dsp_state=baseline),
+        delay_candidates_ms=np.array([0.0]),
+        alignment_scope="front_stage",
+    )
+    stage = build_rew_dsp_adjustment_stage(result, baseline)
+    summary = next(action for action in stage.actions if action.key == "dsp.unchanged_settings_summary")
+    assert "CH5–CH6 (тыловые Tonemix): настройки не менять" in summary.instruction
+    assert "CH1 Delay: оставить 0 ms" in summary.instruction
+    assert "reference_overlap_strength" not in summary.instruction
+    assert "objective" not in summary.instruction
+    assert "complex" not in summary.instruction

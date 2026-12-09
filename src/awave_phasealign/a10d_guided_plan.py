@@ -1209,6 +1209,7 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
             raise ValueError("front-stage recommendations must apply one common phase change to CH1–CH4")
 
     actions = []
+    unchanged_lines = []
     field_names = {
         "delay": ("delay_ms", "Delay", "ms"),
         "polarity": ("polarity_deg", "Polarity", "°"),
@@ -1224,9 +1225,12 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
                 ("phase-rotation", rotation, baseline.phase_rotation_deg),
             )
             for field, desired, previous in values:
-                if math.isclose(float(desired), float(previous), rel_tol=0.0, abs_tol=1e-8):
-                    continue
                 field_key, label, unit = field_names[field]
+                if math.isclose(float(desired), float(previous), rel_tol=0.0, abs_tol=1e-8):
+                    unchanged_lines.append(
+                        f"CH{channel} {label}: оставить {previous:g} {unit}"
+                    )
+                    continue
                 actions.append(WorkflowAction(
                     f"rew-dsp-output-{channel}-{field}",
                     f"dsp.output_{channel}.{field_key}",
@@ -1235,6 +1239,21 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
                     desired,
                 ))
 
+    excluded_descriptions = {
+        "front_midbass": "CH5–CH6 (тыловые Tonemix) и CH7+CH8 (сабвуфер)",
+        "front_stage": "CH5–CH6 (тыловые Tonemix)",
+        "all_emitters": "",
+    }
+    if excluded_descriptions[scope]:
+        unchanged_lines.append(f"{excluded_descriptions[scope]}: настройки не менять на этом этапе")
+    if unchanged_lines:
+        actions.append(WorkflowAction(
+            "rew-dsp-unchanged-summary",
+            "dsp.unchanged_settings_summary",
+            "dsp_summary",
+            "Без изменений:\n" + "\n".join(unchanged_lines),
+            "unchanged_settings_reviewed",
+        ))
     if not actions:
         actions.append(WorkflowAction(
             "rew-dsp-no-change", "dsp.recommendation_review", "verification",
