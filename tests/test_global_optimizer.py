@@ -904,7 +904,6 @@ def test_front_midbass_scope_excludes_subwoofer_and_rear_emitters_from_objective
         frequencies, responses, active_masks=active,
         delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
         alignment_scope="front_midbass",
-        allow_reference_optimization=True,
     )
     changed_excluded = responses.copy()
     changed_excluded[4] *= np.exp(1j * np.deg2rad(137.0)) * 4.0
@@ -914,7 +913,6 @@ def test_front_midbass_scope_excludes_subwoofer_and_rear_emitters_from_objective
         frequencies, changed_excluded, active_masks=active,
         delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
         alignment_scope="front_midbass",
-        allow_reference_optimization=True,
     )
     assert first.alignment_scope == "front_midbass"
     assert first.score == pytest.approx(second.score, abs=1e-14)

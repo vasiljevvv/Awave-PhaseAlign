@@ -256,7 +256,6 @@ def test_rew_optimizer_supports_both_approved_ch2_optimization_stages():
             measurements,
             delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
             alignment_scope=scope,
-            allow_reference_optimization=True,
         )
         assert result.alignment_scope == scope
         assert result.emitters[1].is_reference is True
