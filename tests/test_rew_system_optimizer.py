@@ -234,3 +234,16 @@ def test_rew_optimizer_preserves_explicit_360_degree_baseline_when_no_phase_corr
     for index in (2, 3, 4, 5, 6):
         assert result.emitters[index].phase_rotation_deg == 360
         assert result.emitters[index].polarity_inverted is False
+
+
+
+def test_rew_optimizer_can_enable_dsp_optimization_of_right_cdt_reference():
+    measurements = _system(repeats=3)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="front_stage",
+        allow_reference_optimization=True,
+    )
+    assert result.emitters[1].is_reference is True
+    assert result.emitters[1].optimized is True

@@ -1132,6 +1132,35 @@ def test_rew_dsp_adjustment_stage_allows_only_common_offset_for_unoptimized_dela
         common_delay_offset_ms=0.5,
     )
     stage = build_rew_dsp_adjustment_stage(recommendations, baseline)
-    actions = [a for a in stage.actions if a.category == "dsp"]
+    actions = [a for a in stage.actions if a.category == "dsp_recommendation"]
     assert len(actions) == 8
     assert {a.desired_value for a in actions} == {0.5}
+
+
+
+def test_rew_dsp_adjustment_stage_allows_optimized_reference_channel_changes():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+    baseline = _baseline()
+    channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    emitters = tuple(
+        SimpleNamespace(
+            channel_group=group, is_reference=(index == 1),
+            optimized=(index in (0, 1, 2, 3)),
+            relative_delay_ms=(0.25 if index == 1 else 0.0),
+            delay_ms=(0.25 if index == 1 else 0.0),
+            phase_rotation_deg=(6 if index == 1 else 0),
+            polarity_inverted=(index == 1),
+        )
+        for index, group in enumerate(channels)
+    )
+    recommendations = SimpleNamespace(
+        emitters=emitters,
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        source_measurement_context_fingerprint="rew-context-reference-adjustable",
+        common_delay_offset_ms=0.0,
+    )
+    stage = build_rew_dsp_adjustment_stage(recommendations, baseline)
+    actions = {action.key: action for action in stage.actions}
+    assert actions["dsp.output_2.delay_ms"].desired_value == pytest.approx(0.25)
+    assert actions["dsp.output_2.phase_rotation_deg"].desired_value == 6
+    assert actions["dsp.output_2.polarity_deg"].desired_value == 180

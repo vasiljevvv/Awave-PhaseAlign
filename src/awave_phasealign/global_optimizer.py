@@ -106,6 +106,7 @@ def optimize_system_alignment(
     max_iterations: int = 20,
     convergence_tolerance: float = 1e-10,
     alignment_scope: str = "all_emitters",
+    allow_reference_optimization: bool = False,
 ) -> SystemAlignmentResult:
     """Optimize the selected emitter scope; default low-level scope includes all emitters.
 
@@ -165,6 +166,8 @@ def optimize_system_alignment(
         raise ValueError("allow_polarity_inversion must be bool")
     if alignment_scope not in {"all_emitters", "front_stage"}:
         raise ValueError("alignment_scope must be all_emitters or front_stage")
+    if not isinstance(allow_reference_optimization, bool):
+        raise TypeError("allow_reference_optimization must be a bool")
     if (isinstance(convergence_tolerance, bool)
             or not isinstance(convergence_tolerance, (int, float))
             or not math.isfinite(float(convergence_tolerance))
@@ -441,7 +444,8 @@ def optimize_system_alignment(
         for iteration in range(1, max_iterations + 1):
             changed = False
             for emitter_index in emitter_order:
-                if emitter_index == A10D_REFERENCE_EMITTER_INDEX:
+                if (emitter_index == A10D_REFERENCE_EMITTER_INDEX
+                        and not allow_reference_optimization):
                     continue
                 if emitter_overlap_counts[emitter_index] == 0:
                     continue
@@ -552,7 +556,8 @@ def optimize_system_alignment(
             direct_reference_overlap_span_octaves=direct_reference_ranges[index][2],
             is_reference=(index == A10D_REFERENCE_EMITTER_INDEX),
             optimized=(
-                index != A10D_REFERENCE_EMITTER_INDEX and overlap_count >= 3
+                overlap_count >= 3
+                and (index != A10D_REFERENCE_EMITTER_INDEX or allow_reference_optimization)
             ),
             relative_delay_ms=float(relative_delays[index]),
             delay_ms=float(actual_delays[index]),

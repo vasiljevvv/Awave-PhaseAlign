@@ -875,3 +875,24 @@ def test_optimizer_rejects_invalid_phase_repeatability_weights(bad_repeatability
             delay_candidates_ms=np.array([0.0]),
             phase_repeatability=bad_repeatability,
         )
+
+
+
+def test_optimizer_can_adjust_right_cdt_dsp_while_preserving_its_measurement_reference_role():
+    frequencies = np.linspace(100.0, 1_000.0, 24)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = -1.0
+    responses[2] = 1.0
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[1, 2], :] = True
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+        allow_reference_optimization=True,
+    )
+    reference = result.emitters[1]
+    assert reference.is_reference is True
+    assert reference.optimized is True
+    assert reference.polarity_inverted is True
+    assert reference.phase_rotation_deg == 0
+    assert result.emitters[2].is_reference is False

@@ -1169,9 +1169,6 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
         optimized = getattr(result, "optimized", False)
         if not isinstance(optimized, bool):
             raise ValueError(f"invalid optimized flag for physical emitter {index}")
-        if is_reference and optimized:
-            raise ValueError("the fixed right-CDT reference cannot be optimized")
-
         delay = getattr(result, "delay_ms", None)
         relative_delay = getattr(result, "relative_delay_ms", None)
         rotation = getattr(result, "phase_rotation_deg", None)
@@ -1192,7 +1189,7 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
         if not isinstance(polarity, bool):
             raise ValueError(f"invalid absolute polarity recommendation for emitter {index}")
         desired_polarity = 180 if polarity else 0
-        if (is_reference or not optimized):
+        if not optimized:
             if (not math.isclose(float(relative_delay), 0.0, rel_tol=0.0, abs_tol=1e-10)
                     or rotation != current[index].phase_rotation_deg
                     or desired_polarity != current[index].polarity_deg):

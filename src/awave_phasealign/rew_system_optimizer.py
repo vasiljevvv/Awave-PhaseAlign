@@ -80,7 +80,7 @@ class RewSystemMeasurements:
                 "share the right CDT ES-02A acoustic timing reference"
             )
         if type(self.reference_emitter_index) is not int or self.reference_emitter_index != 1:
-            raise ValueError("the fixed acoustic reference must be the right CDT ES-02A at physical index 1")
+            raise ValueError("the REW measurement timing reference must be the right CDT ES-02A at physical index 1")
         if not isinstance(self.dsp_state, A10DDSPState):
             raise TypeError("dsp_state must be an A10DDSPState")
         self.dsp_state.require_confirmed_complete()
@@ -156,6 +156,7 @@ def optimize_rew_system(
     allow_polarity_inversion: bool = True,
     max_iterations: int = 20,
     alignment_scope: str = "front_stage",
+    allow_reference_optimization: bool = False,
 ) -> SystemAlignmentResult:
     """Optimize eligible A10D emitters directly from REW FRD exports.
 
@@ -174,6 +175,8 @@ def optimize_rew_system(
         raise TypeError("measurements must be a RewSystemMeasurements instance")
     if alignment_scope not in {"front_stage", "all_emitters"}:
         raise ValueError("alignment_scope must be front_stage or all_emitters")
+    if not isinstance(allow_reference_optimization, bool):
+        raise TypeError("allow_reference_optimization must be a bool")
     frequency, responses, masks, repeatability = _prepare_optimizer_arrays(measurements)
     baseline_emitters = measurements.dsp_state.as_emitter_dict()
     baseline_delays = np.asarray(
@@ -190,6 +193,7 @@ def optimize_rew_system(
         allow_polarity_inversion=allow_polarity_inversion,
         max_iterations=max_iterations,
         alignment_scope=alignment_scope,
+        allow_reference_optimization=allow_reference_optimization,
     )
     # The low-level solver returns net phase corrections. A10D controls
     # are absolute settings, so compose each correction with the confirmed
