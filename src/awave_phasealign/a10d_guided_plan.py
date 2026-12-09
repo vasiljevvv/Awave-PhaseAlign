@@ -1121,3 +1121,128 @@ def build_post_physical_delay_measurement_stage(
             ),
         ),
     )
+
+
+
+def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState) -> WorkflowStage:
+    """Build manual A10D actions from REW optimizer absolute recommendations.
+
+    Unlike the retained legacy physical-arrival workflow, this REW-only path
+    does not require microphone-arrival stages or MeasurementSession history.
+    The optimizer result must be bound to the exact user-confirmed DSP baseline
+    used when the REW FRDs were measured.
+    """
+    if not isinstance(current_state, A10DDSPState):
+        raise TypeError("current_state must be an A10DDSPState")
+    current_state.require_confirmed_complete()
+    fingerprint = getattr(recommendations, "source_dsp_state_fingerprint", None)
+    if not isinstance(fingerprint, str) or fingerprint != current_state.fingerprint():
+        raise RuntimeError(
+            "REW recommendations do not match the currently confirmed A10D DSP baseline"
+        )
+    context_fingerprint = getattr(
+        recommendations, "source_measurement_context_fingerprint", None
+    )
+    if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
+        raise ValueError("REW recommendations must retain their measurement-context fingerprint")
+    emitters = getattr(recommendations, "emitters", None)
+    if not isinstance(emitters, tuple) or len(emitters) != 7:
+        raise ValueError("REW recommendations must contain seven ordered physical emitters")
+
+    current = current_state.as_emitter_dict()
+    actions = []
+    seen_channels: set[int] = set()
+
+    for index, result in enumerate(emitters):
+        expected_channels = A10D_EMITTER_CHANNEL_GROUPS[index]
+        if tuple(getattr(result, "channel_group", ())) != expected_channels:
+            raise ValueError("REW recommendation order does not match A10D physical outputs")
+        is_reference = index == A10D_REFERENCE_EMITTER_INDEX
+        if bool(getattr(result, "is_reference", False)) != is_reference:
+            raise ValueError("only CH2 right CDT ES-02A may be the fixed acoustic reference")
+
+        optimized = getattr(result, "optimized", False)
+        if not isinstance(optimized, bool):
+            raise ValueError(f"invalid optimized flag for physical emitter {index}")
+        if not is_reference and not optimized:
+            # Front-stage scope intentionally leaves rear emitters untouched.
+            # Their absolute delay may still include the common legal offset.
+            pass
+
+        delay = getattr(result, "delay_ms", None)
+        rotation = getattr(result, "phase_rotation_deg", None)
+        polarity = getattr(result, "polarity_inverted", None)
+        if (isinstance(delay, bool) or not isinstance(delay, (int, float))
+                or not math.isfinite(delay) or not 0.0 <= delay <= 15.0):
+            raise ValueError(f"invalid absolute A10D delay recommendation for emitter {index}")
+        if (type(rotation) is not int or not 0 <= rotation <= 360
+                or rotation % 6):
+            raise ValueError(f"invalid A10D Phase Rotation recommendation for emitter {index}")
+        if not isinstance(polarity, bool):
+            raise ValueError(f"invalid absolute polarity recommendation for emitter {index}")
+        if is_reference and (
+            rotation != current[index].phase_rotation_deg
+            or polarity != (current[index].polarity_deg == 180)
+        ):
+            raise ValueError("the right-CDT reference polarity and Phase Rotation must remain unchanged")
+
+        desired_polarity = 180 if polarity else 0
+        for channel in expected_channels:
+            if channel in seen_channels:
+                raise ValueError("duplicate DSP output channel in REW recommendations")
+            seen_channels.add(channel)
+            baseline = current[index]
+            if not math.isclose(float(delay), baseline.delay_ms, rel_tol=0.0, abs_tol=1e-9):
+                actions.append(WorkflowAction(
+                    f"rew-dsp-output-{channel}-delay",
+                    f"dsp.output_{channel}.delay_ms",
+                    "dsp_recommendation",
+                    f"Вручную установите абсолютную задержку выхода DSP {channel}: {float(delay):.3f} мс. Это рекомендация REW-оптимизатора; проверьте значение непосредственно в DSP.",
+                    float(delay),
+                ))
+            if desired_polarity != baseline.polarity_deg:
+                actions.append(WorkflowAction(
+                    f"rew-dsp-output-{channel}-polarity",
+                    f"dsp.output_{channel}.polarity_deg",
+                    "dsp_recommendation",
+                    f"Вручную установите полярность выхода DSP {channel}: {desired_polarity}°.",
+                    desired_polarity,
+                ))
+            if rotation != baseline.phase_rotation_deg:
+                actions.append(WorkflowAction(
+                    f"rew-dsp-output-{channel}-phase-rotation",
+                    f"dsp.output_{channel}.phase_rotation_deg",
+                    "dsp_recommendation",
+                    f"Вручную установите Phase Rotation выхода DSP {channel}: {rotation}°. Шаг рекомендации — 6°.",
+                    rotation,
+                ))
+
+    if not bool(getattr(recommendations, "phase_model_verified", False)):
+        actions.append(WorkflowAction(
+            "rew-phase-model-warning",
+            "dsp.phase_model_acknowledgement",
+            "warning",
+            "Модель Phase Rotation пока является идеальным частотно-независимым приближением и не подтверждена измерениями Awave A10D. Перед применением учитывайте это ограничение.",
+            "provisional_phase_rotation_model_reviewed",
+        ))
+    if not bool(getattr(recommendations, "converged", True)):
+        actions.append(WorkflowAction(
+            "rew-optimizer-convergence-warning",
+            "dsp.optimizer_convergence_acknowledgement",
+            "warning",
+            "Оптимизатор не подтвердил сходимость. Рассматривайте результат как предварительный и проверьте его повторными измерениями REW.",
+            "non_converged_recommendation_reviewed",
+        ))
+    actions.append(WorkflowAction(
+        "rew-source-context",
+        "alignment.rew_measurement_context_fingerprint",
+        "provenance",
+        "Идентификатор контекста REW, на котором основаны рекомендации. Это запись происхождения данных, а не команда DSP.",
+        context_fingerprint,
+    ))
+    return WorkflowStage(
+        "apply-rew-alignment-recommendations",
+        "Рекомендации согласования по измерениям REW",
+        tuple(actions),
+        auto_confirm_if_unchanged=False,
+    )

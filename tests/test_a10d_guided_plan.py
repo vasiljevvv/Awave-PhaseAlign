@@ -964,3 +964,116 @@ def test_post_physical_delay_stage_rejects_mismatched_summation_contexts():
     )
     with pytest.raises(RuntimeError, match="identical summation measurement conditions"):
         build_post_physical_delay_measurement_stage(state, workflow=workflow, sessions=sessions)
+
+
+
+def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_history():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline_items = tuple(
+        (index, A10DEmitterDSPState(1.0, 0, 0)) for index in range(7)
+    )
+    baseline = A10DDSPState(baseline_items, user_confirmed=True)
+    channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    emitters = tuple(
+        SimpleNamespace(
+            channel_group=group,
+            is_reference=(index == 1),
+            optimized=(index != 1 and index not in (4, 5)),
+            delay_ms=(1.0 if index == 1 else 1.25 if index == 0 else 1.0),
+            phase_rotation_deg=(0 if index == 1 else 6 if index == 0 else 0),
+            polarity_inverted=False,
+        )
+        for index, group in enumerate(channels)
+    )
+    recommendations = SimpleNamespace(
+        emitters=emitters,
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        source_measurement_context_fingerprint="rew-context-123",
+        phase_model_verified=False,
+        converged=True,
+    )
+
+    # No GuidedWorkflow or physical-arrival measurement object is required.
+    stage = build_rew_dsp_adjustment_stage(recommendations, baseline)
+    actions = {action.key: action for action in stage.actions}
+    assert stage.stage_id == "apply-rew-alignment-recommendations"
+    assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(1.25)
+    assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 6
+    assert actions["alignment.rew_measurement_context_fingerprint"].desired_value == "rew-context-123"
+    assert actions["dsp.phase_model_acknowledgement"].category == "warning"
+    assert "dsp.output_2.delay_ms" not in actions
+    assert "dsp.output_2.phase_rotation_deg" not in actions
+    # The linked subwoofer remains one physical emitter and updates both outputs.
+    assert "dsp.output_7.delay_ms" not in actions
+    assert "dsp.output_8.delay_ms" not in actions
+
+
+def test_rew_dsp_adjustment_stage_rejects_stale_baseline_and_wrong_reference():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline()
+    channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    emitters = tuple(
+        SimpleNamespace(
+            channel_group=group, is_reference=(index == 1),
+            optimized=(index != 1), delay_ms=0.0,
+            phase_rotation_deg=0, polarity_inverted=False,
+        )
+        for index, group in enumerate(channels)
+    )
+    stale = SimpleNamespace(
+        emitters=emitters,
+        source_dsp_state_fingerprint="stale-baseline",
+        source_measurement_context_fingerprint="rew-context",
+    )
+    with pytest.raises(RuntimeError, match="do not match"):
+        build_rew_dsp_adjustment_stage(stale, baseline)
+
+    wrong_reference = list(emitters)
+    wrong_reference[0] = SimpleNamespace(
+        channel_group=(1,), is_reference=True, optimized=True,
+        delay_ms=0.0, phase_rotation_deg=0, polarity_inverted=False,
+    )
+    invalid = SimpleNamespace(
+        emitters=tuple(wrong_reference),
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        source_measurement_context_fingerprint="rew-context",
+    )
+    with pytest.raises(ValueError, match="only CH2"):
+        build_rew_dsp_adjustment_stage(invalid, baseline)
+
+
+def test_rew_dsp_adjustment_stage_rejects_missing_context_and_invalid_a10d_values():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline()
+    channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    emitters = tuple(
+        SimpleNamespace(
+            channel_group=group, is_reference=(index == 1),
+            optimized=(index != 1), delay_ms=0.0,
+            phase_rotation_deg=0, polarity_inverted=False,
+        )
+        for index, group in enumerate(channels)
+    )
+    missing_context = SimpleNamespace(
+        emitters=emitters,
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        source_measurement_context_fingerprint="",
+    )
+    with pytest.raises(ValueError, match="measurement-context"):
+        build_rew_dsp_adjustment_stage(missing_context, baseline)
+
+    invalid_emitters = list(emitters)
+    invalid_emitters[0] = SimpleNamespace(
+        channel_group=(1,), is_reference=False, optimized=True,
+        delay_ms=0.0, phase_rotation_deg=7, polarity_inverted=False,
+    )
+    invalid = SimpleNamespace(
+        emitters=tuple(invalid_emitters),
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        source_measurement_context_fingerprint="rew-context",
+    )
+    with pytest.raises(ValueError, match="Phase Rotation"):
+        build_rew_dsp_adjustment_stage(invalid, baseline)
