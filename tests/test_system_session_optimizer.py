@@ -174,7 +174,7 @@ def test_system_optimizer_consumes_only_repeatability_accepted_sessions():
     assert result.emitters[1].is_reference
     assert result.reference_channel_group == (2,)
     assert [item.optimized for item in result.emitters] == [
-        True, False, True, True, False, False, True,
+        True, True, True, True, False, False, True,
     ]
     assert result.emitters[4].optimized is False  # rear left, output 5
     assert result.emitters[5].optimized is False  # rear right, output 6

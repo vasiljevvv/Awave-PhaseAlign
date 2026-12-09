@@ -1193,7 +1193,17 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
                     or desired_polarity != current[index].polarity_deg):
                 raise ValueError(f"emitter {index} is excluded from {scope} and must remain unchanged")
         elif not optimized:
-            raise ValueError(f"included emitter {index} has no valid REW optimization result")
+            # An emitter without usable overlap data may still receive the
+            # same common delay offset as every included emitter: this does
+            # not alter its relative timing. It must not receive an
+            # emitter-specific delay, polarity, or phase recommendation.
+            if (not math.isclose(float(relative_delay), 0.0, rel_tol=0.0, abs_tol=1e-10)
+                    or rotation != current[index].phase_rotation_deg
+                    or desired_polarity != current[index].polarity_deg):
+                raise ValueError(
+                    f"unoptimized emitter {index} may receive only the common delay offset; "
+                    "its relative delay, polarity, and Phase Rotation must remain unchanged"
+                )
         parsed[index] = (float(delay), rotation, desired_polarity)
 
     if scope == "front_stage":
