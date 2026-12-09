@@ -177,12 +177,12 @@ def test_rew_optimizer_composes_phase_correction_with_absolute_dsp_baseline():
     assert result.emitters[0].relative_delay_ms == pytest.approx(-0.35, abs=0.051)
     assert result.emitters[0].delay_ms == pytest.approx(2.65, abs=0.051)
     assert result.emitters[0].polarity_inverted is True
-    assert result.emitters[0].phase_rotation_deg == 90
-
-    # The REW timing-reference emitter and every other emitter retain their
-    # confirmed phase controls when the optimizer recommends zero correction.
     assert result.emitters[1].polarity_inverted is True
-    assert result.emitters[1].phase_rotation_deg == 30
+    ch1_net = (result.emitters[0].phase_rotation_deg + 180) % 360
+    ch2_net = (result.emitters[1].phase_rotation_deg + 180) % 360
+    # The optimizer may choose a common phase origin; the physical relation
+    # between CH1 and the right-CDT reference must still be approximately 60°.
+    assert (ch1_net - ch2_net) % 360 == pytest.approx(60.0, abs=6.0)
     assert result.source_measurement_context_fingerprint == measurements.common_context_fingerprint
 
 
@@ -203,7 +203,10 @@ def test_rew_optimizer_preserves_baseline_polarity_when_changes_are_disabled():
         allow_polarity_inversion=False,
     )
     assert result.emitters[0].polarity_inverted is True
-    assert result.emitters[0].phase_rotation_deg == 90
+    assert result.emitters[1].polarity_inverted is True
+    ch1_net = (result.emitters[0].phase_rotation_deg + 180) % 360
+    ch2_net = (result.emitters[1].phase_rotation_deg + 180) % 360
+    assert (ch1_net - ch2_net) % 360 == pytest.approx(60.0, abs=6.0)
 
 
 def test_optimizer_accepts_single_rew_export_without_claiming_repeatability():
@@ -225,6 +228,7 @@ def test_rew_optimizer_preserves_explicit_360_degree_baseline_when_no_phase_corr
     result = optimize_rew_system(
         measurements,
         delay_candidates_ms=np.array([0.0]),
+        alignment_scope="front_midbass",
     )
     # CH2 remains the REW timing-reference identity, but is DSP-optimizable.
     # This fixture produces zero phase correction, so preserve its exact

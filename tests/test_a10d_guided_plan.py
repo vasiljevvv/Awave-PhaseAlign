@@ -1004,7 +1004,7 @@ def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_his
     assert stage.stage_id == "apply-rew-alignment-recommendations"
     assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(1.25)
     assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 6
-    assert actions["alignment.rew_measurement_context_fingerprint"].desired_value == "rew-context-123"
+    assert "alignment.rew_measurement_context_fingerprint" not in actions
     assert actions["dsp.phase_model_acknowledgement"].category == "warning"
     # CH2 is the REW timing reference, not a DSP-locked channel.
     assert actions["dsp.output_2.delay_ms"].desired_value == pytest.approx(1.10)

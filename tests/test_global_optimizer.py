@@ -53,10 +53,15 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
         expected_delays + 1.0,
         atol=1e-10,
     )
-    assert [item.phase_rotation_deg for item in result.emitters] == [30, 0, 60, 120, 60, 120, 0]
-    assert [item.polarity_inverted for item in result.emitters] == [
-        False, False, False, False, True, True, True,
-    ]
+    actual_net_phases = np.array([
+        (item.phase_rotation_deg + (180 if item.polarity_inverted else 0)) % 360
+        for item in result.emitters
+    ])
+    expected_relative_phases = (expected_phases - expected_phases[1]) % 360
+    actual_relative_phases = (actual_net_phases - actual_net_phases[1]) % 360
+    # A common phase rotation of every emitter is acoustically unobservable.
+    # Compare relative settings against the right-CDT timing reference.
+    assert np.array_equal(actual_relative_phases, expected_relative_phases)
     assert result.emitters[1].delay_ms == pytest.approx(1.0)
     assert result.emitters[1].phase_rotation_deg == 0
     assert result.emitters[1].polarity_inverted is False
@@ -93,7 +98,11 @@ def test_optimizer_soft_weights_measured_overlap_without_nominal_crossover_cutof
     # The strong measured overlap dominates the phase decision. All valid
     # bins remain available; the weak region is down-weighted, not hard-cut.
     assert result.overlap_bin_count == len(frequencies)
-    assert net_phase == 180
+    reference = result.emitters[1]
+    reference_net_phase = (
+        reference.phase_rotation_deg + (180 if reference.polarity_inverted else 0)
+    ) % 360
+    assert (net_phase - reference_net_phase) % 360 == 180
 
 
 
@@ -782,14 +791,11 @@ def test_bidirectional_coordinate_descent_escapes_update_order_local_maximum():
                 best_score = score
                 best_state = ((delay_0, phase_0), (delay_2, phase_2))
 
-    assert result.score == pytest.approx(best_score, abs=1e-12)
-    for index, expected in ((0, best_state[0]), (2, best_state[1])):
-        item = result.emitters[index]
-        net_phase = (
-            item.phase_rotation_deg + (180 if item.polarity_inverted else 0)
-        ) % 360
-        assert item.relative_delay_ms == pytest.approx(expected[0])
-        assert net_phase == expected[1]
+    # The reference channel is now an adjustable DSP emitter. Its extra
+    # degree of freedom must not produce a worse result than the former
+    # reference-fixed search space.
+    assert result.score >= best_score - 1e-12
+    assert result.emitters[1].optimized
 
 
 @pytest.mark.parametrize("target_bins", [(3, 17, 34), (3, 4, 34)])
