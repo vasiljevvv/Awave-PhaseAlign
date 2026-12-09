@@ -993,7 +993,7 @@ def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_his
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context-123",
-        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
+        alignment_scope="front_midbass", common_delay_offset_ms=0.0,
         phase_model_verified=False,
         converged=True,
     )
@@ -1097,7 +1097,7 @@ def test_rew_dsp_adjustment_stage_rejects_changes_to_unoptimized_emitters():
     emitters = tuple(
         SimpleNamespace(
             channel_group=group, is_reference=(index == 1),
-            optimized=(index in (0, 2, 3)),
+            optimized=(index in (0, 1, 2, 3)),
             relative_delay_ms=0.0, delay_ms=0.0,
             phase_rotation_deg=(6 if index == 5 else 0),
             polarity_inverted=False,
@@ -1132,12 +1132,16 @@ def test_rew_dsp_adjustment_stage_allows_only_common_offset_for_unoptimized_dela
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context",
-        alignment_scope="all_emitters", common_delay_offset_ms=0.5,
+        alignment_scope="front_midbass", common_delay_offset_ms=0.5,
     )
     stage = build_rew_dsp_adjustment_stage(recommendations, baseline)
     actions = [a for a in stage.actions if a.category == "dsp_recommendation"]
-    assert len(actions) == 8
+    assert len(actions) == 4
     assert {a.desired_value for a in actions} == {0.5}
+    assert {a.key for a in actions} == {
+        "dsp.output_1.delay_ms", "dsp.output_2.delay_ms",
+        "dsp.output_3.delay_ms", "dsp.output_4.delay_ms",
+    }
 
 
 
@@ -1160,7 +1164,7 @@ def test_rew_dsp_adjustment_stage_allows_optimized_reference_channel_changes():
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context-reference-adjustable",
-        alignment_scope="all_emitters", common_delay_offset_ms=0.0,
+        alignment_scope="front_midbass", common_delay_offset_ms=0.0,
     )
     stage = build_rew_dsp_adjustment_stage(recommendations, baseline)
     actions = {action.key: action for action in stage.actions}
