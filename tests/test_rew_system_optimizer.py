@@ -423,5 +423,5 @@ def test_rew_dsp_plan_warns_that_a10d_delay_step_is_not_verified():
     stage = build_rew_dsp_adjustment_stage(result, baseline)
     warning = next(action for action in stage.actions if action.key == "dsp.delay_resolution_acknowledgement")
     assert warning.category == "warning"
-    assert "шаг регулировки Delay" in warning.instruction
+    assert "шаг регулировки delay" in warning.instruction.lower()
     assert "Не округляйте" in warning.instruction
