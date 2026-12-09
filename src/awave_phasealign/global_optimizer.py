@@ -478,7 +478,7 @@ def optimize_system_alignment(
                 for candidate_delay in delay_values:
                     proposed = relative_delays.copy()
                     proposed[group_indices] = float(candidate_delay)
-                    proposed_absolute = baseline_delays + proposed
+                    proposed_absolute = baseline_delays[included_emitters] + proposed[included_emitters]
                     if float(np.ptp(proposed_absolute)) > A10D_MAX_DELAY_MS + 1e-12:
                         continue
                     delayed_components = h[group_indices] * np.exp(
@@ -540,19 +540,19 @@ def optimize_system_alignment(
     iterations = best_run["iterations"]
     evaluated = forward["evaluated"] + reverse["evaluated"]
 
+    # Compute the common offset only across emitters included in this stage.
+    # Excluded channels retain their confirmed absolute settings unchanged.
     unshifted_delays = baseline_delays + relative_delays
-    # A common offset is acoustically neutral: it preserves every relative
-    # delay while placing the absolute DSP values inside the legal interval.
-    # Choose the feasible offset closest to zero to avoid needless baseline
-    # changes. The interval exists exactly when the delay spread is <= 15 ms.
-    lower_offset = -float(np.min(unshifted_delays))
-    upper_offset = A10D_MAX_DELAY_MS - float(np.max(unshifted_delays))
+    selected_delays = unshifted_delays[included_emitters]
+    lower_offset = -float(np.min(selected_delays))
+    upper_offset = A10D_MAX_DELAY_MS - float(np.max(selected_delays))
     if lower_offset > upper_offset + 1e-10:
         raise ArithmeticError("optimized delay spread cannot be represented by A10D 0–15 ms controls")
     common_offset = min(max(0.0, lower_offset), upper_offset)
-    actual_delays = unshifted_delays + common_offset
-    if (np.min(actual_delays) < -1e-10
-            or np.max(actual_delays) > A10D_MAX_DELAY_MS + 1e-10):
+    actual_delays = baseline_delays.copy()
+    actual_delays[included_emitters] = selected_delays + common_offset
+    if (np.min(actual_delays[included_emitters]) < -1e-10
+            or np.max(actual_delays[included_emitters]) > A10D_MAX_DELAY_MS + 1e-10):
         raise ArithmeticError("optimized delay set cannot be represented by A10D 0–15 ms controls")
 
     group_optimized = np.zeros(7, dtype=np.bool_)

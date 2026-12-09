@@ -304,3 +304,59 @@ def test_rew_optimizer_supports_both_approved_ch2_optimization_stages():
         assert result.alignment_scope == scope
         assert result.emitters[1].is_reference is True
         assert result.emitters[1].optimized is True
+
+
+def test_front_stage_optimizer_does_not_shift_excluded_rear_delay_baseline():
+    baseline_items = list(_baseline().emitters)
+    baseline_items[4] = (4, A10DEmitterDSPState(15.0, 0, 0))
+    baseline_items[5] = (5, A10DEmitterDSPState(14.5, 0, 0))
+    baseline = A10DDSPState(tuple(baseline_items), user_confirmed=True)
+    measurements = _system(repeats=3, dsp_state=baseline)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="front_stage",
+    )
+    assert result.emitters[4].delay_ms == 15.0
+    assert result.emitters[5].delay_ms == 14.5
+    assert result.emitters[4].relative_delay_ms == 0.0
+    assert result.emitters[5].relative_delay_ms == 0.0
+
+
+def test_front_stage_rew_dsp_plan_includes_ch2_and_rigid_front_delay_targets():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline(delay_ms=5.0)
+    measurements = _system(repeats=3, dsp_state=baseline)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="front_stage",
+    )
+    stage = build_rew_dsp_adjustment_stage(result, baseline)
+    actions = {action.key: action for action in stage.actions}
+    assert "dsp.output_2.delay_ms" in actions
+    assert actions["dsp.output_1.delay_ms"].desired_value == pytest.approx(result.emitters[0].delay_ms)
+    assert actions["dsp.output_2.delay_ms"].desired_value == pytest.approx(result.emitters[1].delay_ms)
+    assert actions["dsp.output_3.delay_ms"].desired_value == pytest.approx(result.emitters[2].delay_ms)
+    assert actions["dsp.output_4.delay_ms"].desired_value == pytest.approx(result.emitters[3].delay_ms)
+    assert actions["dsp.output_7.delay_ms"].desired_value == pytest.approx(result.emitters[6].delay_ms)
+    assert actions["dsp.output_8.delay_ms"].desired_value == pytest.approx(result.emitters[6].delay_ms)
+    assert not any(key.startswith("dsp.output_5.") or key.startswith("dsp.output_6.") for key in actions)
+    assert len({actions[f"dsp.output_{channel}.delay_ms"].desired_value for channel in (1, 2, 3, 4)}) == 1
+
+
+def test_front_midbass_rew_dsp_plan_allows_independent_ch2_target():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline(delay_ms=5.0)
+    measurements = _system(repeats=3, dsp_state=baseline)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="front_midbass",
+    )
+    stage = build_rew_dsp_adjustment_stage(result, baseline)
+    actions = {action.key: action for action in stage.actions}
+    assert "dsp.output_2.delay_ms" in actions
+    assert not any(key.startswith("dsp.output_5.") or key.startswith("dsp.output_6.") or key.startswith("dsp.output_7.") for key in actions)
