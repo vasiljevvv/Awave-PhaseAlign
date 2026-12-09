@@ -140,12 +140,14 @@ def import_rew_frd(content: str | bytes, *, title: str | None = None) -> RewFreq
             continue
         fields = re.split(r"[,;\t ]+", line)
         fields = [part for part in fields if part]
+        if len(fields) not in {2, 3}:
+            raise ValueError(
+                f"line {line_no} must contain exactly frequency, level and optional phase"
+            )
         try:
-            values = [float(part) for part in fields[:3]]
+            values = [float(part) for part in fields]
         except ValueError as exc:
             raise ValueError(f"invalid numeric data at line {line_no}") from exc
-        if len(values) not in {2, 3}:
-            raise ValueError(f"line {line_no} must contain frequency, level and optional phase")
         rows.append((values[0], values[1], values[2] if len(values) == 3 else None))
     if len(rows) < 5:
         raise ValueError("REW frequency response requires at least five data rows")
