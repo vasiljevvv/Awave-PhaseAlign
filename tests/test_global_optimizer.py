@@ -896,3 +896,39 @@ def test_optimizer_can_adjust_right_cdt_dsp_while_preserving_its_measurement_ref
     assert reference.polarity_inverted is True
     assert reference.phase_rotation_deg == 0
     assert result.emitters[2].is_reference is False
+
+
+
+def test_front_midbass_scope_excludes_subwoofer_and_rear_emitters_from_objective():
+    frequencies, responses, active, _, _ = _synthetic_system()
+    first = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        alignment_scope="front_midbass",
+        allow_reference_optimization=True,
+    )
+    changed_excluded = responses.copy()
+    changed_excluded[4] *= np.exp(1j * np.deg2rad(137.0)) * 4.0
+    changed_excluded[5] *= np.exp(-1j * np.deg2rad(91.0)) * 0.25
+    changed_excluded[6] *= np.exp(1j * np.deg2rad(73.0)) * 2.0
+    second = optimize_system_alignment(
+        frequencies, changed_excluded, active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        alignment_scope="front_midbass",
+        allow_reference_optimization=True,
+    )
+    assert first.alignment_scope == "front_midbass"
+    assert first.score == pytest.approx(second.score, abs=1e-14)
+    assert all(first.emitters[index] == second.emitters[index] for index in (0, 1, 2, 3))
+    assert all(first.emitters[index].optimized is False for index in (4, 5, 6))
+
+
+def test_reference_optimization_is_rejected_outside_approved_front_scopes():
+    frequencies, responses, active, _, _ = _synthetic_system()
+    with pytest.raises(ValueError, match="only for front_midbass or front_stage"):
+        optimize_system_alignment(
+            frequencies, responses, active_masks=active,
+            delay_candidates_ms=np.array([0.0]),
+            alignment_scope="all_emitters",
+            allow_reference_optimization=True,
+        )

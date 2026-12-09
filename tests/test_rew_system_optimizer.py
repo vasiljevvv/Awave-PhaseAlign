@@ -247,3 +247,27 @@ def test_rew_optimizer_can_enable_dsp_optimization_of_right_cdt_reference():
     )
     assert result.emitters[1].is_reference is True
     assert result.emitters[1].optimized is True
+
+
+
+def test_rew_optimizer_supports_both_approved_ch2_optimization_stages():
+    measurements = _system(repeats=3)
+    for scope in ("front_midbass", "front_stage"):
+        result = optimize_rew_system(
+            measurements,
+            delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+            alignment_scope=scope,
+            allow_reference_optimization=True,
+        )
+        assert result.alignment_scope == scope
+        assert result.emitters[1].is_reference is True
+        assert result.emitters[1].optimized is True
+
+
+def test_rew_optimizer_rejects_ch2_optimization_outside_approved_front_scopes():
+    measurements = _system(repeats=1)
+    with pytest.raises(ValueError, match="only for front_midbass or front_stage"):
+        optimize_rew_system(
+            measurements, delay_candidates_ms=np.array([0.0]),
+            alignment_scope="all_emitters", allow_reference_optimization=True,
+        )

@@ -164,8 +164,10 @@ def optimize_system_alignment(
         raise ValueError("max_iterations must be a positive integer")
     if not isinstance(allow_polarity_inversion, bool):
         raise ValueError("allow_polarity_inversion must be bool")
-    if alignment_scope not in {"all_emitters", "front_stage"}:
-        raise ValueError("alignment_scope must be all_emitters or front_stage")
+    if alignment_scope not in {"all_emitters", "front_stage", "front_midbass"}:
+        raise ValueError("alignment_scope must be all_emitters, front_stage or front_midbass")
+    if allow_reference_optimization and alignment_scope not in {"front_stage", "front_midbass"}:
+        raise ValueError("CH2 DSP optimization is allowed only for front_midbass or front_stage alignment scopes")
     if not isinstance(allow_reference_optimization, bool):
         raise TypeError("allow_reference_optimization must be a bool")
     if (isinstance(convergence_tolerance, bool)
@@ -232,6 +234,8 @@ def optimize_system_alignment(
     included_emitters = np.ones(7, dtype=bool)
     if alignment_scope == "front_stage":
         included_emitters[[4, 5]] = False
+    elif alignment_scope == "front_midbass":
+        included_emitters[[4, 5, 6]] = False
     objective_masks = masks_input & included_emitters[:, None]
     # Coherence is a relative reliability weight. Multiplying every supplied
     # coherence value by the same positive constant must not change the

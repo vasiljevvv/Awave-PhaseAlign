@@ -173,8 +173,10 @@ def optimize_rew_system(
     """
     if not isinstance(measurements, RewSystemMeasurements):
         raise TypeError("measurements must be a RewSystemMeasurements instance")
-    if alignment_scope not in {"front_stage", "all_emitters"}:
-        raise ValueError("alignment_scope must be front_stage or all_emitters")
+    if alignment_scope not in {"front_stage", "all_emitters", "front_midbass"}:
+        raise ValueError("alignment_scope must be front_stage, front_midbass or all_emitters")
+    if allow_reference_optimization and alignment_scope not in {"front_stage", "front_midbass"}:
+        raise ValueError("CH2 DSP optimization is allowed only for front_midbass or front_stage alignment scopes")
     if not isinstance(allow_reference_optimization, bool):
         raise TypeError("allow_reference_optimization must be a bool")
     frequency, responses, masks, repeatability = _prepare_optimizer_arrays(measurements)
