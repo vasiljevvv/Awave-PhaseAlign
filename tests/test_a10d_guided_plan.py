@@ -979,10 +979,12 @@ def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_his
         SimpleNamespace(
             channel_group=group,
             is_reference=(index == 1),
-            optimized=(index != 1 and index not in (4, 5)),
-            relative_delay_ms=(0.25 if index == 0 else 0.0),
-            delay_ms=(1.25 if index == 0 else 1.0),
-            phase_rotation_deg=(0 if index == 1 else 6 if index == 0 else 0),
+            # CH2 remains the REW timing-reference identity, but its DSP
+            # settings are adjustable whenever it participates in this stage.
+            optimized=(index not in (4, 5)),
+            relative_delay_ms=(0.25 if index == 0 else 0.10 if index == 1 else 0.0),
+            delay_ms=(1.25 if index == 0 else 1.10 if index == 1 else 1.0),
+            phase_rotation_deg=(6 if index == 0 else 12 if index == 1 else 0),
             polarity_inverted=False,
         )
         for index, group in enumerate(channels)
@@ -1004,8 +1006,9 @@ def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_his
     assert actions["dsp.output_1.phase_rotation_deg"].desired_value == 6
     assert actions["alignment.rew_measurement_context_fingerprint"].desired_value == "rew-context-123"
     assert actions["dsp.phase_model_acknowledgement"].category == "warning"
-    assert "dsp.output_2.delay_ms" not in actions
-    assert "dsp.output_2.phase_rotation_deg" not in actions
+    # CH2 is the REW timing reference, not a DSP-locked channel.
+    assert actions["dsp.output_2.delay_ms"].desired_value == pytest.approx(1.10)
+    assert actions["dsp.output_2.phase_rotation_deg"].desired_value == 12
     # The linked subwoofer remains one physical emitter and updates both outputs.
     assert "dsp.output_7.delay_ms" not in actions
     assert "dsp.output_8.delay_ms" not in actions
