@@ -918,3 +918,49 @@ def test_front_midbass_scope_excludes_subwoofer_and_rear_emitters_from_objective
     assert first.score == pytest.approx(second.score, abs=1e-14)
     assert all(first.emitters[index] == second.emitters[index] for index in (0, 1, 2, 3))
     assert all(first.emitters[index].optimized is False for index in (4, 5, 6))
+
+
+def test_front_stage_adjustable_groups_apply_one_rigid_front_correction():
+    frequencies, responses, active, _, _ = _synthetic_system()
+    result = optimize_system_alignment(
+        frequencies,
+        responses,
+        active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        alignment_scope="front_stage",
+        adjustable_groups=((0, 1, 2, 3), (6,)),
+    )
+
+    front = result.emitters[:4]
+    front_net_phases = [
+        (item.phase_rotation_deg + (180 if item.polarity_inverted else 0)) % 360
+        for item in front
+    ]
+    assert len({round(item.relative_delay_ms, 12) for item in front}) == 1
+    assert len(set(front_net_phases)) == 1
+    assert all(item.optimized for item in front)
+    assert result.emitters[6].optimized is True
+    assert all(not result.emitters[index].optimized for index in (4, 5))
+    assert all(result.emitters[index].relative_delay_ms == 0.0 for index in (4, 5))
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        ((0, 1, 2), (3,), (6,)),
+        ((0, 1, 2, 3), (6,), (2,)),
+        ((0, 1, 2, 3),),
+        ((0, 1, 2, 3), (4, 6)),
+    ],
+)
+def test_front_stage_adjustable_groups_must_partition_only_included_emitters(groups):
+    frequencies, responses, active, _, _ = _synthetic_system()
+    with pytest.raises(ValueError, match="adjustable groups"):
+        optimize_system_alignment(
+            frequencies,
+            responses,
+            active_masks=active,
+            delay_candidates_ms=np.array([0.0]),
+            alignment_scope="front_stage",
+            adjustable_groups=groups,
+        )
