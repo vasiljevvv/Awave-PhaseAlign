@@ -33,7 +33,7 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
     assert tuple(item.channel_group for item in result.emitters) == A10D_EMITTER_CHANNEL_GROUPS
     assert all(item.optimized for index, item in enumerate(result.emitters) if index != 1)
     assert result.emitters[1].is_reference
-    assert not result.emitters[1].optimized
+    assert result.emitters[1].optimized  # REW reference identity does not lock DSP controls.
     assert all(not item.is_reference for index, item in enumerate(result.emitters) if index != 1)
     assert all(item.overlap_bin_count == 100 for item in result.emitters)
     # The reference amplitude is 10x each other emitter, so the normalized
@@ -53,13 +53,22 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
         expected_delays + 1.0,
         atol=1e-10,
     )
-    assert [item.phase_rotation_deg for item in result.emitters] == [30, 0, 60, 120, 60, 120, 0]
-    assert [item.polarity_inverted for item in result.emitters] == [
-        False, False, False, False, True, True, True,
-    ]
+    actual_net_phases = np.array([
+        (item.phase_rotation_deg + (180 if item.polarity_inverted else 0)) % 360
+        for item in result.emitters
+    ])
+    expected_relative_phases = (expected_phases - expected_phases[1]) % 360
+    actual_relative_phases = (actual_net_phases - actual_net_phases[1]) % 360
+    # A common phase rotation of every emitter is acoustically unobservable.
+    # Compare relative settings against the right-CDT timing reference.
+    assert np.array_equal(actual_relative_phases, expected_relative_phases)
     assert result.emitters[1].delay_ms == pytest.approx(1.0)
-    assert result.emitters[1].phase_rotation_deg == 0
-    assert result.emitters[1].polarity_inverted is False
+    # The optimizer has no physically privileged absolute phase origin:
+    # the reference emitter is eligible for a common phase/polarity choice.
+    assert result.emitters[1].optimized
+    assert 0 <= result.emitters[1].phase_rotation_deg <= 360
+    assert result.emitters[1].phase_rotation_deg % 6 == 0
+    assert isinstance(result.emitters[1].polarity_inverted, bool)
     assert result.common_delay_offset_ms == pytest.approx(1.0)
     assert result.score > 0.999999
     assert result.converged
@@ -72,7 +81,7 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
 def test_optimizer_soft_weights_measured_overlap_without_nominal_crossover_cutoffs():
     frequencies = np.linspace(100.0, 1_000.0, 40)
     responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
-    responses[1] = 1.0  # fixed right-CDT reference
+    responses[1] = 1.0  # right-CDT REW timing-reference measurement
     target = np.ones(len(frequencies), dtype=np.complex128)
     target[:20] *= 1e-3  # weak measured contribution in the lower half
     target[20:] *= -1.0  # strong contribution is 180 degrees out of phase
@@ -93,7 +102,11 @@ def test_optimizer_soft_weights_measured_overlap_without_nominal_crossover_cutof
     # The strong measured overlap dominates the phase decision. All valid
     # bins remain available; the weak region is down-weighted, not hard-cut.
     assert result.overlap_bin_count == len(frequencies)
-    assert net_phase == 180
+    reference = result.emitters[1]
+    reference_net_phase = (
+        reference.phase_rotation_deg + (180 if reference.polarity_inverted else 0)
+    ) % 360
+    assert (net_phase - reference_net_phase) % 360 == 180
 
 
 
@@ -187,7 +200,7 @@ def test_optimizer_uses_only_bins_with_two_or_more_active_emitters():
     assert result.score == pytest.approx(1.0)
     assert result.emitters[0].optimized
     assert result.emitters[1].is_reference
-    assert not result.emitters[1].optimized
+    assert result.emitters[1].optimized  # REW reference identity does not lock DSP controls.
     assert result.emitters[2].optimized
     assert all(not result.emitters[index].optimized for index in (3, 4, 5, 6))
 
@@ -220,6 +233,61 @@ def test_optimizer_converts_relative_delays_to_legal_nonnegative_a10d_values():
     assert np.min(delays) >= 0.0
     assert np.max(delays) <= 15.0
     assert np.ptp(delays) <= 15.0
+
+
+def test_optimizer_applies_relative_corrections_to_nonzero_confirmed_delay_baseline():
+    frequencies, responses, active, expected_corrections, _ = _synthetic_system()
+    baseline = np.array([4.0, 3.0, 2.0, 1.0, 0.0, 5.0, 6.0])
+    result = optimize_system_alignment(
+        frequencies,
+        responses,
+        active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        current_delay_ms=baseline,
+    )
+    actual = np.array([item.delay_ms for item in result.emitters])
+    np.testing.assert_allclose(
+        actual, baseline + expected_corrections, atol=1e-10,
+    )
+    assert result.common_delay_offset_ms == pytest.approx(0.0)
+
+
+def test_optimizer_shifts_all_absolute_delays_only_when_needed_for_legal_range():
+    frequencies, responses, active, expected_corrections, _ = _synthetic_system()
+    baseline = np.full(7, 0.1, dtype=np.float64)
+    result = optimize_system_alignment(
+        frequencies,
+        responses,
+        active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        current_delay_ms=baseline,
+    )
+    expected_offset = 0.9
+    actual = np.array([item.delay_ms for item in result.emitters])
+    np.testing.assert_allclose(
+        actual, baseline + expected_corrections + expected_offset, atol=1e-10,
+    )
+    assert result.common_delay_offset_ms == pytest.approx(expected_offset)
+    assert np.min(actual) >= 0.0
+    assert np.max(actual) <= 15.0
+
+
+def test_optimizer_rejects_invalid_current_delay_baseline():
+    frequencies, responses, active, _, _ = _synthetic_system()
+    for baseline in (
+        np.zeros(6),
+        np.full(7, np.nan),
+        np.full(7, -0.1),
+        np.full(7, 15.1),
+    ):
+        with pytest.raises(ValueError, match="current_delay_ms"):
+            optimize_system_alignment(
+                frequencies,
+                responses,
+                active_masks=active,
+                delay_candidates_ms=np.array([0.0]),
+                current_delay_ms=baseline,
+            )
 
 
 def test_polarity_can_be_prohibited_without_restricting_phase_rotation_range():
@@ -727,14 +795,11 @@ def test_bidirectional_coordinate_descent_escapes_update_order_local_maximum():
                 best_score = score
                 best_state = ((delay_0, phase_0), (delay_2, phase_2))
 
-    assert result.score == pytest.approx(best_score, abs=1e-12)
-    for index, expected in ((0, best_state[0]), (2, best_state[1])):
-        item = result.emitters[index]
-        net_phase = (
-            item.phase_rotation_deg + (180 if item.polarity_inverted else 0)
-        ) % 360
-        assert item.relative_delay_ms == pytest.approx(expected[0])
-        assert net_phase == expected[1]
+    # The reference channel is now an adjustable DSP emitter. Its extra
+    # degree of freedom must not produce a worse result than the former
+    # reference-fixed search space.
+    assert result.score >= best_score - 1e-12
+    assert result.emitters[1].optimized
 
 
 @pytest.mark.parametrize("target_bins", [(3, 17, 34), (3, 4, 34)])
@@ -742,7 +807,7 @@ def test_optimizer_rejects_overlap_without_three_contiguous_weighted_bins(target
     frequencies = np.geomspace(100.0, 10_000.0, 40)
     responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
     active = np.zeros(responses.shape, dtype=bool)
-    active[1, :] = True  # fixed right-CDT reference
+    active[1, :] = True  # right-CDT REW timing-reference measurement
     active[2, :] = True  # a broad emitter keeps the objective grid continuous
     active[0, list(target_bins)] = True  # no three-bin continuous overlap run
     responses[0] = 1.0
@@ -819,4 +884,110 @@ def test_optimizer_rejects_invalid_phase_repeatability_weights(bad_repeatability
             frequencies, responses, active_masks=active,
             delay_candidates_ms=np.array([0.0]),
             phase_repeatability=bad_repeatability,
+        )
+
+
+
+def test_optimizer_can_adjust_right_cdt_dsp_while_preserving_its_measurement_reference_role():
+    frequencies = np.linspace(100.0, 1_000.0, 24)
+    responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
+    responses[1] = -1.0
+    responses[2] = 1.0
+    active = np.zeros(responses.shape, dtype=bool)
+    active[[1, 2], :] = True
+    result = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.array([0.0]),
+    )
+    reference = result.emitters[1]
+    assert reference.is_reference is True
+    assert reference.optimized is True
+    assert reference.polarity_inverted is True
+    assert reference.phase_rotation_deg == 0
+    assert result.emitters[2].is_reference is False
+
+
+
+def test_front_midbass_scope_excludes_subwoofer_and_rear_emitters_from_objective():
+    frequencies, responses, active, _, _ = _synthetic_system()
+    first = optimize_system_alignment(
+        frequencies, responses, active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        alignment_scope="front_midbass",
+    )
+    changed_excluded = responses.copy()
+    changed_excluded[4] *= np.exp(1j * np.deg2rad(137.0)) * 4.0
+    changed_excluded[5] *= np.exp(-1j * np.deg2rad(91.0)) * 0.25
+    changed_excluded[6] *= np.exp(1j * np.deg2rad(73.0)) * 2.0
+    second = optimize_system_alignment(
+        frequencies, changed_excluded, active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        alignment_scope="front_midbass",
+    )
+    assert first.alignment_scope == "front_midbass"
+    assert first.score == pytest.approx(second.score, abs=1e-14)
+    assert all(first.emitters[index] == second.emitters[index] for index in (0, 1, 2, 3))
+    assert all(first.emitters[index].optimized is False for index in (4, 5, 6))
+
+
+def test_front_stage_adjustable_groups_apply_one_rigid_front_correction():
+    frequencies, responses, active, _, _ = _synthetic_system()
+    result = optimize_system_alignment(
+        frequencies,
+        responses,
+        active_masks=active,
+        delay_candidates_ms=np.arange(-1.0, 2.01, 0.5),
+        alignment_scope="front_stage",
+        adjustable_groups=((0, 1, 2, 3), (6,)),
+    )
+
+    front = result.emitters[:4]
+    front_net_phases = [
+        (item.phase_rotation_deg + (180 if item.polarity_inverted else 0)) % 360
+        for item in front
+    ]
+    assert len({round(item.relative_delay_ms, 12) for item in front}) == 1
+    assert len(set(front_net_phases)) == 1
+    assert all(item.optimized for item in front)
+    assert result.emitters[6].optimized is True
+    assert all(not result.emitters[index].optimized for index in (4, 5))
+    assert all(result.emitters[index].relative_delay_ms == 0.0 for index in (4, 5))
+    included = np.array([0, 1, 2, 3, 6])
+    from awave_phasealign.global_optimizer import _log_frequency_quadrature_weights
+    frequency_weights = _log_frequency_quadrature_weights(
+        frequencies, np.ones(len(frequencies), dtype=bool),
+    )
+    baseline_components = responses[included]
+    baseline_score = float(
+        np.sum(
+            frequency_weights
+            * np.square(np.abs(np.sum(baseline_components, axis=0)))
+        )
+        / np.sum(
+            frequency_weights
+            * np.square(np.sum(np.abs(baseline_components), axis=0))
+        )
+    )
+    assert result.score >= baseline_score - 1e-12
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        ((0, 1, 2), (6,)),
+        ((0, 1, 2, 3), (6,), (2,)),
+        ((0, 1, 2, 3),),
+        ((0, 1, 2, 3), (4, 6)),
+    ],
+)
+def test_front_stage_adjustable_groups_must_partition_only_included_emitters(groups):
+    frequencies, responses, active, _, _ = _synthetic_system()
+    with pytest.raises(ValueError, match="adjustable groups"):
+        optimize_system_alignment(
+            frequencies,
+            responses,
+            active_masks=active,
+            delay_candidates_ms=np.array([0.0]),
+            alignment_scope="front_stage",
+            adjustable_groups=groups,
         )

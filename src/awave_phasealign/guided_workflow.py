@@ -79,8 +79,11 @@ class WorkflowStage:
     stage_id: str
     title: str
     actions: tuple[WorkflowAction, ...]
+    auto_confirm_if_unchanged: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.auto_confirm_if_unchanged, bool):
+            raise TypeError("auto_confirm_if_unchanged must be boolean")
         if not isinstance(self.stage_id, str) or not self.stage_id.strip():
             raise ValueError("stage_id must be a non-empty string")
         if not isinstance(self.title, str) or not self.title.strip():
@@ -142,6 +145,7 @@ class GuidedWorkflow:
         if session_logger is not None and not callable(getattr(session_logger, 'event', None)):
             raise TypeError('session_logger must provide an event() method')
         self._session_logger = session_logger
+        self._change_listeners = []
         if self._session_logger is not None:
             self._session_logger.event(
                 'guided_workflow_created', stage_ids=stage_ids, stage_count=len(stages),
@@ -157,6 +161,41 @@ class GuidedWorkflow:
                     } for action in stage.actions],
                 } for stage in stages],
             )
+
+    def set_session_logger(self, session_logger) -> None:
+        """Attach or detach the structured logger used for subsequent workflow events."""
+        if session_logger is not None and not callable(getattr(session_logger, "event", None)):
+            raise TypeError("session_logger must provide an event() method")
+        if session_logger is self._session_logger:
+            return
+        self._session_logger = session_logger
+        if session_logger is not None:
+            session_logger.event(
+                "guided_workflow_logger_attached",
+                current_stage=self.current_stage.stage_id,
+                journal_entries=len(self._journal),
+            )
+
+    def add_change_listener(self, listener) -> None:
+        """Register a lightweight callback for durable workflow state changes."""
+        if not callable(listener):
+            raise TypeError("listener must be callable")
+        if listener not in self._change_listeners:
+            self._change_listeners.append(listener)
+
+    def remove_change_listener(self, listener) -> None:
+        """Remove a previously registered workflow change callback."""
+        if listener in self._change_listeners:
+            self._change_listeners.remove(listener)
+
+    def _notify_change(self, event: str) -> None:
+        for listener in tuple(self._change_listeners):
+            listener(self, event)
+
+    @property
+    def stages(self) -> tuple[WorkflowStage, ...]:
+        """Immutable definitions for restoring controllers around saved stages."""
+        return self._stages
 
     @property
     def current_stage(self) -> WorkflowStage:
@@ -186,10 +225,18 @@ class GuidedWorkflow:
 
     @property
     def current_stage_confirmed(self) -> bool:
+        if self.is_complete:
+            return True
+        if self._journal and self._journal[-1].stage_id == self.current_stage.stage_id:
+            return True
+        # A stage may be skipped only when every required value is already
+        # present in the last user-confirmed snapshot. Empty stages and stages
+        # that require capture/listening/manual work never auto-complete.
         return bool(
-            self._journal
-            and self._journal[-1].stage_id == self.current_stage.stage_id
-        ) if not self.is_complete else True
+            self.current_stage.auto_confirm_if_unchanged
+            and self.current_stage.actions
+            and not self.pending_actions
+        )
 
     def confirm_current_stage(self, acknowledged_action_ids: tuple[str, ...]) -> None:
         """Record explicit user acknowledgement of every currently required change."""
@@ -229,6 +276,7 @@ class GuidedWorkflow:
                 acknowledged_action_ids=tuple(sorted(supplied)), changed_keys=changed_keys,
                 confirmed_values={key: confirmed_values[key] for key in updates},
             )
+        self._notify_change("stage_confirmed")
 
     def advance(self) -> None:
         if self.is_complete:
@@ -236,11 +284,26 @@ class GuidedWorkflow:
         if not self.current_stage_confirmed:
             raise RuntimeError("current stage must be explicitly confirmed before advancing")
         previous = self.current_stage.stage_id
+        if not (self._journal and self._journal[-1].stage_id == previous):
+            # Persist an auditable system acknowledgement without claiming the
+            # user performed an operation that was unnecessary.
+            self._journal.append(WorkflowJournalEntry(
+                stage_id=previous,
+                acknowledged_action_ids=(),
+                changed_keys=(),
+                acknowledgement="already_confirmed",
+            ))
+            if self._session_logger is not None:
+                self._session_logger.event(
+                    "workflow_stage_already_confirmed", stage_id=previous,
+                    reason="confirmed_snapshot_matches_all_stage_values",
+                )
         self._stage_index += 1
         if self._session_logger is not None:
             self._session_logger.event('workflow_stage_advanced', previous_stage_id=previous,
                                        next_stage_id=None if self.is_complete else self.current_stage.stage_id,
                                        is_complete=self.is_complete)
+        self._notify_change("stage_advanced")
 
     def append_stages(self, stages: tuple[WorkflowStage, ...]) -> None:
         """Append newly generated stages after the current workflow is complete.
@@ -294,14 +357,22 @@ class GuidedWorkflow:
                     for stage in stages
                 ],
             )
+        self._notify_change("stages_appended")
 
     def require_stage_confirmation(self, stage_id: str) -> None:
         """Gate an operation on a previously user-confirmed stage."""
         if not isinstance(stage_id, str) or not stage_id.strip():
             raise ValueError("stage_id must be a non-empty string")
-        if not any(entry.stage_id == stage_id for entry in self._journal):
+        entry = next((item for item in self._journal if item.stage_id == stage_id), None)
+        if entry is None:
             raise RuntimeError(f"required stage has not been user-confirmed: {stage_id}")
         stage = next(stage for stage in self._stages if stage.stage_id == stage_id)
+        if entry.acknowledgement == "already_confirmed" and (
+            not stage.auto_confirm_if_unchanged
+            or entry.acknowledged_action_ids
+            or entry.changed_keys
+        ):
+            raise RuntimeError(f"invalid automatic confirmation for stage: {stage_id}")
         current_values = self._snapshot.as_dict()
         if any(
             current_values.get(action.key, object()) != action.desired_value
@@ -310,6 +381,35 @@ class GuidedWorkflow:
             raise RuntimeError(
                 f"confirmed stage configuration has since changed: {stage_id}"
             )
+
+    def require_stage_acknowledgement(self, stage_id: str) -> WorkflowJournalEntry:
+        """Require historical acknowledgement without requiring its values to remain current.
+
+        Use this only for evidence that a prerequisite was completed. Call
+        require_stage_confirmation() when the stage's configuration must still
+        match the current snapshot (for example, an active routing setup).
+        """
+        if not isinstance(stage_id, str) or not stage_id.strip():
+            raise ValueError("stage_id must be a non-empty string")
+        stage = next((item for item in self._stages if item.stage_id == stage_id), None)
+        if stage is None:
+            raise ValueError(f"unknown workflow stage: {stage_id}")
+        entry = next((item for item in self._journal if item.stage_id == stage_id), None)
+        if entry is None:
+            raise RuntimeError(f"required stage has not been acknowledged: {stage_id}")
+        if entry.acknowledgement == "already_confirmed":
+            if (not stage.auto_confirm_if_unchanged
+                    or entry.acknowledged_action_ids or entry.changed_keys):
+                raise RuntimeError(f"invalid automatic acknowledgement for stage: {stage_id}")
+        elif entry.acknowledgement == "user_confirmed":
+            action_ids = {action.action_id for action in stage.actions}
+            stage_keys = {action.key for action in stage.actions}
+            if (not set(entry.acknowledged_action_ids).issubset(action_ids)
+                    or not set(entry.changed_keys).issubset(stage_keys)):
+                raise RuntimeError(f"invalid acknowledgement record for stage: {stage_id}")
+        else:
+            raise RuntimeError(f"unsupported acknowledgement type for stage: {stage_id}")
+        return entry
 
     def to_dict(self) -> dict:
         return {
@@ -370,13 +470,21 @@ class GuidedWorkflow:
             expected_acknowledged = {
                 action.action_id for action in stage.actions if action.key in set(changed)
             }
+            acknowledgement = raw.get("acknowledgement")
+            automatic_entry_valid = (
+                acknowledgement == "already_confirmed"
+                and stage.auto_confirm_if_unchanged
+                and not acknowledged
+                and not changed
+            )
+            user_entry_valid = acknowledgement == "user_confirmed"
             if (any(item not in valid_ids for item in acknowledged)
                     or any(item not in valid_keys for item in changed)
                     or set(acknowledged) != expected_acknowledged
-                    or raw.get("acknowledgement") != "user_confirmed"):
+                    or not (user_entry_valid or automatic_entry_valid)):
                 raise ValueError("saved journal entry does not match workflow definition")
             journal.append(WorkflowJournalEntry(
-                stage_id, tuple(acknowledged), tuple(changed), "user_confirmed"
+                stage_id, tuple(acknowledged), tuple(changed), acknowledgement
             ))
         # The journal may include the current stage when the user has
         # acknowledged it but has not yet advanced. This state must survive

@@ -217,6 +217,42 @@ def test_pipeline_rejects_output_underflow_before_signal_analysis():
     assert session.state is MeasurementState.RETRY
 
 
+def test_pipeline_requires_matching_microphone_calibration_before_opening_devices():
+    from awave_phasealign.microphone_calibration import parse_microphone_calibration
+
+    protocol = make_protocol()
+    backend = FakeBackend(capture_rate=16_000)
+    backend.protocol = protocol
+    session = make_ready_session()
+    calibration = parse_microphone_calibration(
+        "20,0\n100,0\n1000,0\n20000,0",
+        source_name="mic.txt", orientation_deg=0,
+    )
+    session._microphone_calibration_identity = {
+        "fingerprint": calibration.fingerprint,
+        "orientation_deg": calibration.orientation_deg,
+        "source_sha256": calibration.source_sha256,
+        "source_name": calibration.source_name,
+    }
+    args = dict(
+        input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+        output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+        input_format=AudioFormat(16_000, 1),
+        output_format=AudioFormat(16_000, 2),
+        protocol=protocol, session=session, context_fingerprint="ctx",
+    )
+    with pytest.raises(RuntimeError, match="requires its selected microphone calibration"):
+        execute_protocol_capture(backend, **args)
+    assert backend.events == []
+    wrong = parse_microphone_calibration(
+        "20,0.1\n100,0.1\n1000,0.1\n20000,0.1",
+        source_name="other.txt", orientation_deg=0,
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        execute_protocol_capture(backend, microphone_calibration=wrong, **args)
+    assert backend.events == []
+
+
 def test_pipeline_moves_session_to_retry_when_input_stream_cannot_open():
     protocol = make_protocol()
     backend = FakeBackend(capture_rate=16_000)

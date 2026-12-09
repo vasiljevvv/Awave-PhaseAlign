@@ -14,6 +14,7 @@ from awave_phasealign.level_calibration import LevelCalibrationResult, LevelProb
 from awave_phasealign.session import SessionLinearityValidation
 from awave_phasealign.quality import assess_repeatability
 from awave_phasealign.signal_protocol import ComplexFrequencyResponse, ProtocolConfig, build_protocol
+from awave_phasealign.microphone_calibration import load_builtin_em01_calibration
 from awave_phasealign.summation_context import SummationMeasurementContext, frequency_grid_fingerprint
 
 
@@ -111,7 +112,7 @@ def _response(f, value):
     )
 
 
-def _group_session(context):
+def _group_session(context, microphone_calibration=None):
     f = np.geomspace(30.0, 7000.0, 64)
     evidence = {}
     for index, value in ((0, 0.8 + 0j), (1, 0.6 + 0j)):
@@ -139,6 +140,15 @@ def _group_session(context):
             repeatability_report=assess_repeatability((response, response)),
             routing_confirmed=True,
             excitation_route=EmitterExcitationRoute(index, "right" if index == 1 else "left", f"emitter-{index}-route"),
+            microphone_calibration_fingerprint=(
+                microphone_calibration.fingerprint if microphone_calibration else None
+            ),
+            microphone_calibration_orientation_deg=(
+                microphone_calibration.orientation_deg if microphone_calibration else None
+            ),
+            microphone_calibration_source_sha256=(
+                microphone_calibration.source_sha256 if microphone_calibration else None
+            ),
         )
     return GroupMeasurementSession(
         "cdt_stereo", individual_evidence=evidence,
@@ -220,6 +230,47 @@ def test_group_capture_pipeline_commits_only_group_evidence(monkeypatch):
     assert len(report.level_calibrations) == 2
     assert all(item.context_fingerprint == "group-capture-context" for item in report.level_calibrations)
 
+
+
+
+def test_group_capture_requires_same_microphone_calibration_as_individual_frfs():
+    context = _context()
+    calibration = load_builtin_em01_calibration(orientation_deg=0)
+    wrong_orientation = load_builtin_em01_calibration(orientation_deg=90)
+    group = _group_session(context, microphone_calibration=calibration)
+    protocol = build_protocol(ProtocolConfig(
+        sample_rate=16_000,
+        pre_roll_s=0.05,
+        marker_duration_s=0.025,
+        marker_gap_s=0.05,
+        marker_post_gap_s=0.75,
+        sweep_duration_s=0.20,
+        sweep_start_hz=100.0,
+        sweep_end_hz=7_000.0,
+        marker_start_hz=3_000.0,
+        marker_end_hz=3_500.0,
+        marker_level=10 ** (-36.0 / 20.0),
+        sweep_level=10 ** (-36.0 / 20.0),
+    ), sweep_channel="both")
+    args = dict(
+        input_device=AudioDevice(0, 0, "mic", "WASAPI", 1, 0, 16_000, True, False),
+        output_device=AudioDevice(1, 0, "out", "WASAPI", 0, 2, 16_000, False, True),
+        input_format=AudioFormat(16_000, 1),
+        output_format=AudioFormat(16_000, 2),
+        protocol=protocol,
+        group_session=group,
+        calibration=_calibration(),
+        context_fingerprint="group-capture-context",
+    )
+    backend = _Backend(protocol)
+    with pytest.raises(RuntimeError, match="requires the microphone calibration"):
+        execute_group_protocol_capture(backend, **args)
+    assert not backend.opened
+    with pytest.raises(ValueError, match="differs from individual"):
+        execute_group_protocol_capture(
+            backend, microphone_calibration=wrong_orientation, **args
+        )
+    assert not backend.opened
 
 
 def test_group_capture_rejects_unvalidated_level_before_opening_audio_devices(monkeypatch):

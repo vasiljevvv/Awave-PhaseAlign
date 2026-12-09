@@ -266,24 +266,64 @@ class PortAudioWindowsBackend:
         return tuple(result)
 
     def _resolve(self, device: AudioDevice) -> dict[str, Any]:
+        """Resolve a descriptor against the latest PortAudio enumeration.
+
+        A unique metadata match survives index changes. If multiple identical
+        endpoints exist, retain the original index only while it still matches;
+        otherwise fail closed rather than opening an arbitrary microphone.
+        """
         try:
-            info = self._sd.query_devices(device.device_index)
-            host = self._sd.query_hostapis(int(info["hostapi"]))
+            raw_devices = self._sd.query_devices()
+            host_apis = self._sd.query_hostapis()
         except Exception as exc:
             raise AudioBackendError("audio endpoint disappeared; refresh device list") from exc
-        if (str(info["name"]) != device.name
-                or str(host["name"]) != device.host_api
-                or int(info["hostapi"]) != device.host_api_index
-                or int(info["max_input_channels"]) != device.max_input_channels
-                or int(info["max_output_channels"]) != device.max_output_channels
-                or not math.isclose(
-                    float(info["default_samplerate"]),
-                    device.default_sample_rate,
-                    rel_tol=0.0,
-                    abs_tol=0.1,
-                )):
-            raise AudioBackendError("audio endpoint enumeration changed; refresh device list")
-        return info
+
+        matches: list[tuple[int, dict[str, Any]]] = []
+        for index, candidate in enumerate(raw_devices):
+            try:
+                host_index = int(candidate["hostapi"])
+                host = host_apis[host_index]
+                same_endpoint = (
+                    str(candidate["name"]) == device.name
+                    and str(host["name"]) == device.host_api
+                    and int(candidate["max_input_channels"]) == device.max_input_channels
+                    and int(candidate["max_output_channels"]) == device.max_output_channels
+                    and math.isclose(
+                        float(candidate["default_samplerate"]),
+                        device.default_sample_rate,
+                        rel_tol=0.0,
+                        abs_tol=0.1,
+                    )
+                )
+            except (IndexError, KeyError, TypeError, ValueError):
+                same_endpoint = False
+            if same_endpoint:
+                matches.append((index, candidate))
+
+        if not matches:
+            raise AudioBackendError(
+                "audio endpoint is no longer available; refresh the device list and select it again"
+            )
+        if len(matches) == 1:
+            resolved_index, info = matches[0]
+        else:
+            original = next(
+                ((index, info) for index, info in matches if index == device.device_index),
+                None,
+            )
+            if original is None:
+                raise AudioBackendError(
+                    "multiple indistinguishable endpoints were found; refresh and select the endpoint again"
+                )
+            resolved_index, info = original
+
+        resolved = dict(info)
+        resolved["_awave_resolved_index"] = resolved_index
+        return resolved
+
+    @staticmethod
+    def _resolved_index(info: dict[str, Any]) -> int:
+        return int(info["_awave_resolved_index"])
 
     def _extra_settings(self, device: AudioDevice, exclusive: bool) -> Any:
         if _is_wasapi(device.host_api):
@@ -321,7 +361,7 @@ class PortAudioWindowsBackend:
                     for dtype in dtypes:
                         try:
                             check(
-                                device=device.device_index,
+                                device=self._resolved_index(info),
                                 channels=channels,
                                 dtype=dtype,
                                 samplerate=rate,
@@ -356,7 +396,7 @@ class PortAudioWindowsBackend:
         extra = self._extra_settings(device, audio_format.exclusive)
         try:
             self._sd.check_input_settings(
-                device=device.device_index, channels=audio_format.channels,
+                device=self._resolved_index(info), channels=audio_format.channels,
                 dtype=audio_format.dtype, samplerate=audio_format.sample_rate,
                 extra_settings=extra,
             )
@@ -364,7 +404,7 @@ class PortAudioWindowsBackend:
             def callback(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
                 holder["session"].callback(indata, frames, time_info, status)
             stream = self._sd.InputStream(
-                device=device.device_index, channels=audio_format.channels,
+                device=self._resolved_index(info), channels=audio_format.channels,
                 samplerate=audio_format.sample_rate, dtype=audio_format.dtype,
                 blocksize=0, latency="high", extra_settings=extra, callback=callback,
             )
@@ -391,7 +431,7 @@ class PortAudioWindowsBackend:
         extra = self._extra_settings(device, audio_format.exclusive)
         try:
             self._sd.check_output_settings(
-                device=device.device_index, channels=audio_format.channels,
+                device=self._resolved_index(info), channels=audio_format.channels,
                 dtype=audio_format.dtype, samplerate=audio_format.sample_rate,
                 extra_settings=extra,
             )
@@ -399,7 +439,7 @@ class PortAudioWindowsBackend:
             def callback(outdata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
                 holder["session"].callback(outdata, frames, time_info, status)
             stream = self._sd.OutputStream(
-                device=device.device_index, channels=audio_format.channels,
+                device=self._resolved_index(info), channels=audio_format.channels,
                 samplerate=audio_format.sample_rate, dtype=audio_format.dtype,
                 blocksize=0, latency="high", extra_settings=extra, callback=callback,
             )

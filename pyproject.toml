@@ -13,6 +13,10 @@ dependencies = ["numpy>=1.24"]
 [project.optional-dependencies]
 test = ["pytest>=7.4"]
 audio = ["sounddevice>=0.5.2; platform_system == \"Windows\""]
+gui = ["PySide6>=6.7"]
+
+[project.scripts]
+awave-phasealign = "awave_phasealign.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -20,3 +24,6 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+awave_phasealign = ["resources/microphone_calibration/*.txt"]

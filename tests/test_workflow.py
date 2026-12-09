@@ -175,3 +175,45 @@ def _workflow_in_verification():
     workflow.recommendation_presented()
     workflow.confirm_manual_dsp_edit()
     return workflow
+
+
+
+def test_capture_retry_resumes_without_invalidating_confirmed_route_or_level():
+    workflow = _ready_for_capture()
+    workflow.capture_finished()
+    workflow.quality_result(True)
+    workflow.analysis_finished(True)
+    assert workflow.completed_repeats == 1
+    workflow.start_repeat_measurement()
+    workflow.capture_finished()
+    workflow.quality_result(False)
+
+    workflow.resume_capture_after_retry()
+
+    assert workflow.state is MeasurementState.PLAYBACK_CAPTURE
+    assert workflow.completed_repeats == 1
+    assert workflow.routing_confirmed
+    assert workflow.level_calibration_confirmed
+
+
+def test_capture_retry_cannot_resume_after_repeatability_failure_or_without_calibration():
+    workflow = _ready_for_capture()
+    workflow.capture_finished()
+    workflow.quality_result(False)
+    workflow.resume_capture_after_retry()
+    assert workflow.state is MeasurementState.PLAYBACK_CAPTURE
+
+    workflow.capture_finished()
+    workflow.quality_result(True)
+    workflow.analysis_finished(True)
+    workflow.start_repeat_measurement()
+    workflow.capture_finished()
+    workflow.quality_result(True)
+    workflow.analysis_finished(True)
+    workflow.start_repeat_measurement()
+    workflow.capture_finished()
+    workflow.quality_result(True)
+    workflow.analysis_finished(True)
+    workflow.repeatability_result(False)
+    with pytest.raises(RuntimeError, match="completed series"):
+        workflow.resume_capture_after_retry()

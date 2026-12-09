@@ -5,7 +5,7 @@ before analysis and commits only a fully analyzed capture to the session.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import queue
 import threading
@@ -20,6 +20,8 @@ from .signal_protocol import ProtocolSignal, CaptureAnalysis, analyze_capture
 from .stream_monitor import CaptureStreamMonitor, StreamIntegrityReport, StreamMonitorConfig
 from .workflow import MeasurementState
 from .session_logging import logged_operation
+from .quality_gate import evaluate_capture_quality
+from .microphone_calibration import MicrophoneCalibration
 
 
 class CapturePipelineError(RuntimeError):
@@ -61,6 +63,7 @@ def execute_protocol_capture(
     cancel_event: threading.Event | None = None,
     commit_to_session: bool = True,
     session_logger=None,
+    microphone_calibration: MicrophoneCalibration | None = None,
 ) -> CapturePipelineResult:
     """Capture one exact protocol playback and commit it to an active session.
 
@@ -80,6 +83,17 @@ def execute_protocol_capture(
         raise ValueError("capture context does not match the measurement session")
     if session.selected_level_dbfs is None:
         raise RuntimeError("a successful fixed-level calibration is required")
+    if session.microphone_calibration_fingerprint is not None:
+        if not isinstance(microphone_calibration, MicrophoneCalibration):
+            raise RuntimeError("the session requires its selected microphone calibration file")
+        if microphone_calibration.fingerprint != session.microphone_calibration_fingerprint:
+            raise ValueError("loaded microphone calibration does not match the session fingerprint")
+        provenance = session.microphone_calibration_provenance
+        if (microphone_calibration.orientation_deg != provenance["orientation_deg"]
+                or microphone_calibration.source_sha256 != provenance["source_sha256"]):
+            raise ValueError("microphone calibration provenance differs from the prepared session")
+    elif microphone_calibration is not None:
+        raise ValueError("microphone calibration was supplied but this session was not prepared with it")
     input_format.validate(max_channels=input_device.max_input_channels)
     output_format.validate(max_channels=output_device.max_output_channels, allow_integer=False)
     if protocol.sweep_channel not in {"left", "right", "both"}:
@@ -305,6 +319,10 @@ def execute_protocol_capture(
         analysis = analyze_capture(
             recording, protocol, capture_sample_rate=input_format.sample_rate,
         )
+        # Correct only the complex FRF. Raw PCM/deconvolution/IR remain intact
+        # for acoustic arrival timing and independent forensic review.
+        if microphone_calibration is not None and analysis.frf is not None:
+            analysis = replace(analysis, frf=microphone_calibration.correct_response(analysis.frf))
         if session_logger is not None:
             session_logger.event(
                 "capture_analysis_completed",
@@ -320,6 +338,7 @@ def execute_protocol_capture(
         if commit_to_session:
             accepted = session.record_capture(
                 analysis, context_fingerprint=context_fingerprint,
+                protocol=protocol,
             )
         else:
             # Group captures bypass the individual session commit, not the
@@ -327,8 +346,15 @@ def execute_protocol_capture(
             # coverage must still pass before evidence reaches GroupSession.
             accepted = analysis.capture_quality_ready
         if not accepted:
+            gate_report = evaluate_capture_quality(analysis)
+            details = []
+            if gate_report.blockers:
+                details.append("blockers: " + "; ".join(gate_report.blockers))
+            if gate_report.warnings:
+                details.append("warnings: " + "; ".join(gate_report.warnings))
+            detail_text = " (" + " | ".join(details) + ")" if details else ""
             raise CapturePipelineError(
-                "signal analysis did not pass the single-capture quality gates",
+                "signal analysis did not pass the single-capture quality gates" + detail_text,
                 integrity=integrity,
             )
         return CapturePipelineResult(
@@ -386,6 +412,7 @@ def execute_group_protocol_capture(
     capture_tail_s: float = 0.150,
     cancel_event: threading.Event | None = None,
     session_logger=None,
+    microphone_calibration: MicrophoneCalibration | None = None,
 ) -> CapturePipelineResult:
     """Acquire one group sweep and commit its evidence to a GroupMeasurementSession.
 
@@ -414,11 +441,32 @@ def execute_group_protocol_capture(
     if not isinstance(context_fingerprint, str) or not context_fingerprint.strip():
         raise ValueError("context_fingerprint must be a non-empty group-capture identity")
     group_session.validate_capture_level(calibration.calibration.selected_level_dbfs)
+    mic_identity = group_session.microphone_calibration_identity
+    if mic_identity is None:
+        if microphone_calibration is not None:
+            raise ValueError("microphone calibration was supplied but individual group evidence has no calibration provenance")
+        carrier_calibration_fields = {}
+    else:
+        if not isinstance(microphone_calibration, MicrophoneCalibration):
+            raise RuntimeError("group measurement requires the microphone calibration used for its individual FRFs")
+        if (
+            microphone_calibration.fingerprint != mic_identity[0]
+            or microphone_calibration.orientation_deg != mic_identity[1]
+            or microphone_calibration.source_sha256 != mic_identity[2]
+        ):
+            raise ValueError("group microphone calibration differs from individual measurement provenance")
+        carrier_calibration_fields = {
+            "microphone_calibration_fingerprint": microphone_calibration.fingerprint,
+            "microphone_calibration_orientation_deg": microphone_calibration.orientation_deg,
+            "microphone_calibration_source_sha256": microphone_calibration.source_sha256,
+            "microphone_calibration_source_name": microphone_calibration.source_name,
+        }
     carrier = MeasurementSession(
         f"group:{group_session.group_name}",
         context_fingerprint=context_fingerprint,
         required_repeats=group_session.required_group_repeats,
         summation_context=group_session.summation_context,
+        **carrier_calibration_fields,
     )
     carrier.routing_prepared()
     carrier.confirm_routing()
@@ -439,6 +487,7 @@ def execute_group_protocol_capture(
         cancel_event=cancel_event,
         commit_to_session=False,
         session_logger=session_logger,
+        microphone_calibration=microphone_calibration,
     )
     if result.analysis.frf is None:
         raise CapturePipelineError("group capture produced no valid complex FRF", integrity=result.integrity)

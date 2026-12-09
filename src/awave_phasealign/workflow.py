@@ -73,6 +73,16 @@ class MeasurementWorkflow:
             raise ValueError("accepted must be boolean")
         self.state = MeasurementState.ANALYSIS if accepted else MeasurementState.RETRY
 
+    def resume_capture_after_retry(self) -> None:
+        """Resume one uncommitted repeat without discarding earlier accepted captures."""
+        if self.state is not MeasurementState.RETRY:
+            raise RuntimeError("capture retry can resume only after a rejected capture")
+        if self.completed_repeats >= self.required_repeats:
+            raise RuntimeError("a completed series cannot resume capture after repeatability rejection")
+        if not self.routing_confirmed or not self.level_calibration_confirmed:
+            raise RuntimeError("capture retry requires the original confirmed route and fixed playback level")
+        self.state = MeasurementState.PLAYBACK_CAPTURE
+
     def restart_after_retry(self) -> None:
         if self.state is not MeasurementState.RETRY:
             raise RuntimeError("workflow can restart only after a retry result")

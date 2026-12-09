@@ -89,6 +89,9 @@ class IndividualEmitterEvidence:
     repeatability_report: RepeatabilityReport
     routing_confirmed: bool
     excitation_route: EmitterExcitationRoute
+    microphone_calibration_fingerprint: str | None = None
+    microphone_calibration_orientation_deg: int | None = None
+    microphone_calibration_source_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.emitter_index) is not int or not 0 <= self.emitter_index < 7:
@@ -134,6 +137,20 @@ class IndividualEmitterEvidence:
                 or self.repeatability_report.valid_bins.shape != reference_grid.shape
                 or self.repeatability_report.valid_bins.dtype != np.bool_):
             raise ValueError("individual repeatability report arrays use an incompatible frequency grid")
+        calibration_identity = (
+            self.microphone_calibration_fingerprint,
+            self.microphone_calibration_orientation_deg,
+            self.microphone_calibration_source_sha256,
+        )
+        if any(value is not None for value in calibration_identity):
+            import re
+            if (not isinstance(calibration_identity[0], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", calibration_identity[0])
+                    or type(calibration_identity[1]) is not int
+                    or calibration_identity[1] not in {0, 90}
+                    or not isinstance(calibration_identity[2], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", calibration_identity[2])):
+                raise ValueError("individual microphone calibration provenance must be complete and valid")
         object.__setattr__(self, "responses", snapshots)
 
     @classmethod
@@ -177,6 +194,15 @@ class IndividualEmitterEvidence:
             routing_confirmed=True,
             excitation_route=EmitterExcitationRoute(
                 emitter_index, session.sweep_channel, session.routing_fingerprint,
+            ),
+            microphone_calibration_fingerprint=session.microphone_calibration_fingerprint,
+            microphone_calibration_orientation_deg=(
+                session.microphone_calibration_provenance["orientation_deg"]
+                if session.microphone_calibration_provenance is not None else None
+            ),
+            microphone_calibration_source_sha256=(
+                session.microphone_calibration_provenance["source_sha256"]
+                if session.microphone_calibration_provenance is not None else None
             ),
         )
 
@@ -379,6 +405,19 @@ class GroupMeasurementSession:
             if self._individual and evidence.responses[0].time_origin_samples != next(iter(self._individual.values())).responses[0].time_origin_samples:
                 raise ValueError("individual emitters must share the same acoustic reference time origin")
             self._individual[index] = evidence
+        calibration_identities = {
+            (
+                item.microphone_calibration_fingerprint,
+                item.microphone_calibration_orientation_deg,
+                item.microphone_calibration_source_sha256,
+            )
+            for item in self._individual.values()
+        }
+        if len(calibration_identities) != 1:
+            raise ValueError("individual emitters must use one identical microphone calibration provenance")
+        self.microphone_calibration_identity = next(iter(calibration_identities))
+        if self.microphone_calibration_identity[0] is None:
+            self.microphone_calibration_identity = None
         self.routing_fingerprint = routing_fingerprint
         self.routing_confirmed = routing_confirmed
         self.guided_workflow = guided_workflow
@@ -633,6 +672,9 @@ def _same_individual_evidence(
         or first.summation_context_fingerprint != second.summation_context_fingerprint
         or first.reference_path_fingerprint != second.reference_path_fingerprint
         or first.playback_level_dbfs != second.playback_level_dbfs
+        or first.microphone_calibration_fingerprint != second.microphone_calibration_fingerprint
+        or first.microphone_calibration_orientation_deg != second.microphone_calibration_orientation_deg
+        or first.microphone_calibration_source_sha256 != second.microphone_calibration_source_sha256
         or len(first.responses) != len(second.responses)
     ):
         return False
