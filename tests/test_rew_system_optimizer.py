@@ -214,3 +214,23 @@ def test_optimizer_accepts_single_rew_export_without_claiming_repeatability():
         alignment_scope="front_stage",
     )
     assert result.phase_repeatability_was_supplied is False
+
+
+
+def test_rew_optimizer_preserves_explicit_360_degree_baseline_when_no_phase_correction():
+    baseline = _baseline(
+        delay_ms=3.0, polarity_deg=0, phase_rotation_deg=360,
+    )
+    measurements = _system(repeats=3, dsp_state=baseline)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.array([0.0]),
+    )
+    # CH2 is the fixed acoustic reference. The other emitters have no
+    # phase correction in this test, so preserve the user's exact control
+    # positions rather than canonicalizing 360 degrees to 0 degrees.
+    assert result.emitters[1].phase_rotation_deg == 360
+    assert result.emitters[1].polarity_inverted is False
+    for index in (2, 3, 4, 5, 6):
+        assert result.emitters[index].phase_rotation_deg == 360
+        assert result.emitters[index].polarity_inverted is False
