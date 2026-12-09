@@ -249,6 +249,19 @@ def test_rew_optimizer_can_enable_dsp_optimization_of_right_cdt_reference():
 
 
 
+def test_front_subwoofer_stage_moves_front_as_one_rigid_group():
+    measurements = _system(repeats=3)
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="front_stage",
+    )
+    front = result.emitters[:4]
+    assert len({round(item.relative_delay_ms, 10) for item in front}) == 1
+    assert len({item.phase_rotation_deg for item in front}) == 1
+    assert len({item.polarity_inverted for item in front}) == 1
+
+
 def test_rew_optimizer_supports_both_approved_ch2_optimization_stages():
     measurements = _system(repeats=3)
     for scope in ("front_midbass", "front_stage"):

@@ -106,6 +106,7 @@ def optimize_system_alignment(
     max_iterations: int = 20,
     convergence_tolerance: float = 1e-10,
     alignment_scope: str = "all_emitters",
+    adjustable_groups: tuple[tuple[int, ...], ...] | None = None,
 ) -> SystemAlignmentResult:
     """Optimize the selected emitter scope; default low-level scope includes all emitters.
 
@@ -232,6 +233,26 @@ def optimize_system_alignment(
     elif alignment_scope == "front_midbass":
         included_emitters[[4, 5, 6]] = False
     objective_masks = masks_input & included_emitters[:, None]
+    if adjustable_groups is None:
+        optimization_groups = tuple((index,) for index in range(7) if included_emitters[index])
+    else:
+        if not isinstance(adjustable_groups, tuple) or not adjustable_groups:
+            raise ValueError("adjustable_groups must be a non-empty tuple of emitter-index groups")
+        flattened_groups = []
+        for group in adjustable_groups:
+            if not isinstance(group, tuple) or not group:
+                raise ValueError("each adjustable group must be a non-empty tuple")
+            if any(type(index) is not int or not 0 <= index < 7 for index in group):
+                raise ValueError("adjustable group indices must be integers from 0 through 6")
+            if len(set(group)) != len(group):
+                raise ValueError("emitter indices within an adjustable group must be unique")
+            if any(not included_emitters[index] for index in group):
+                raise ValueError("adjustable groups cannot include emitters excluded by alignment_scope")
+            flattened_groups.extend(group)
+        expected = [index for index in range(7) if included_emitters[index]]
+        if sorted(flattened_groups) != expected:
+            raise ValueError("adjustable groups must partition every included emitter exactly once")
+        optimization_groups = adjustable_groups
     # Coherence is a relative reliability weight. Multiplying every supplied
     # coherence value by the same positive constant must not change the
     # objective, so normalize before weighted sums to preserve subnormal
@@ -430,7 +451,7 @@ def optimize_system_alignment(
         )
         return min(1.0, max(0.0, score))
 
-    def run_coordinate_descent(emitter_order):
+    def run_coordinate_descent(group_order):
         relative_delays = np.zeros(7, dtype=np.float64)
         net_phases = np.zeros(7, dtype=np.int16)
         contributions = h.copy()
@@ -442,35 +463,36 @@ def optimize_system_alignment(
 
         for iteration in range(1, max_iterations + 1):
             changed = False
-            for emitter_index in emitter_order:
-                if emitter_overlap_counts[emitter_index] == 0:
+            for group_index in group_order:
+                group = optimization_groups[group_index]
+                group_indices = np.asarray(group, dtype=np.int64)
+                if not np.any(emitter_overlap_counts[group_indices] > 0):
                     continue
-
-                base = total_sum - contributions[emitter_index]
+                base = total_sum - np.sum(contributions[group_indices], axis=0)
                 best_score = score
-                best_delay = relative_delays[emitter_index]
-                best_phase = int(net_phases[emitter_index])
-                best_contribution = contributions[emitter_index]
+                best_delay = float(relative_delays[group[0]])
+                best_phase = int(net_phases[group[0]])
+                best_components = contributions[group_indices].copy()
+                best_group_contribution = np.sum(best_components, axis=0)
 
                 for candidate_delay in delay_values:
                     proposed = relative_delays.copy()
-                    proposed[emitter_index] = float(candidate_delay)
+                    proposed[group_indices] = float(candidate_delay)
                     proposed_absolute = baseline_delays + proposed
                     if float(np.ptp(proposed_absolute)) > A10D_MAX_DELAY_MS + 1e-12:
                         continue
-
-                    delayed = h[emitter_index] * np.exp(
-                        -2j * np.pi * f * (candidate_delay / 1000.0)
+                    delayed_components = h[group_indices] * np.exp(
+                        -2j * np.pi * f[None, :] * (candidate_delay / 1000.0)
                     )
-                    cross_term = np.sum(objective_weights * np.conj(base) * delayed)
+                    delayed_group = np.sum(delayed_components, axis=0)
+                    cross_term = np.sum(objective_weights * np.conj(base) * delayed_group)
                     constant_term = float(np.sum(
                         objective_weights * (
-                            np.square(np.abs(base)) + np.square(np.abs(delayed))
+                            np.square(np.abs(base)) + np.square(np.abs(delayed_group))
                         )
                     ))
                     candidate_scores = (
-                        constant_term
-                        + 2.0 * np.real(cross_term * phase_factors)
+                        constant_term + 2.0 * np.real(cross_term * phase_factors)
                     ) / total_weight
                     evaluated += len(phase_values)
                     phase_index = int(np.argmax(candidate_scores))
@@ -479,16 +501,16 @@ def optimize_system_alignment(
                         best_score = candidate_score
                         best_delay = float(candidate_delay)
                         best_phase = int(phase_values[phase_index])
-                        best_contribution = delayed * phase_factors[phase_index]
+                        best_components = delayed_components * phase_factors[phase_index]
+                        best_group_contribution = np.sum(best_components, axis=0)
 
                 if best_score > score + convergence_tolerance:
-                    relative_delays[emitter_index] = best_delay
-                    net_phases[emitter_index] = best_phase
-                    contributions[emitter_index] = best_contribution
-                    total_sum = base + best_contribution
+                    relative_delays[group_indices] = best_delay
+                    net_phases[group_indices] = best_phase
+                    contributions[group_indices] = best_components
+                    total_sum = base + best_group_contribution
                     score = best_score
                     changed = True
-
             iterations = iteration
             if not changed:
                 converged = True
@@ -508,8 +530,8 @@ def optimize_system_alignment(
     # emitter update order. Run both deterministic orderings and retain the
     # better candidate; this reduces order sensitivity without claiming a
     # globally optimal solution.
-    forward = run_coordinate_descent(range(7))
-    reverse = run_coordinate_descent(tuple(reversed(range(7))))
+    forward = run_coordinate_descent(range(len(optimization_groups)))
+    reverse = run_coordinate_descent(tuple(reversed(range(len(optimization_groups)))))
     best_run = reverse if reverse["score"] > forward["score"] else forward
     relative_delays = best_run["relative_delays"]
     net_phases = best_run["net_phases"]

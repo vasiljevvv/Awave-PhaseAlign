@@ -191,6 +191,11 @@ def optimize_rew_system(
         allow_polarity_inversion=allow_polarity_inversion,
         max_iterations=max_iterations,
         alignment_scope=alignment_scope,
+        adjustable_groups=(
+            ((0, 1, 2, 3), (6,))
+            if alignment_scope == "front_stage"
+            else None
+        ),
     )
     # The low-level solver returns net phase corrections. A10D controls
     # are absolute settings, so compose each correction with the confirmed
