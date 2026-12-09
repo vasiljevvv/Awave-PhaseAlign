@@ -262,6 +262,37 @@ def test_front_subwoofer_stage_moves_front_as_one_rigid_group():
     assert len({item.polarity_inverted for item in front}) == 1
 
 
+def test_rigid_group_members_without_own_overlap_are_marked_as_group_adjusted():
+    measurements = _system(repeats=3)
+    series = list(measurements.emitter_series)
+    silent = tuple(
+        _response(
+            measurements.frequency_hz,
+            item.phase_deg,
+            magnitude_db=-7000.0,
+            title=f"silent {item.title}",
+        )
+        for item in series[0]
+    )
+    series[0] = silent
+    measurements = RewSystemMeasurements(
+        tuple(series),
+        measurements.common_context_fingerprint,
+        measurements.dsp_state,
+        True,
+        True,
+    )
+    result = optimize_rew_system(
+        measurements,
+        delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
+        alignment_scope="front_stage",
+    )
+    # CH1 has no usable bins of its own, but it follows the locked front group.
+    assert result.emitters[0].overlap_bin_count == 0
+    assert result.emitters[0].optimized is True
+    assert result.emitters[0].relative_delay_ms == result.emitters[1].relative_delay_ms
+
+
 def test_rew_optimizer_supports_both_approved_ch2_optimization_stages():
     measurements = _system(repeats=3)
     for scope in ("front_midbass", "front_stage"):

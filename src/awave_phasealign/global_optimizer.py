@@ -555,6 +555,12 @@ def optimize_system_alignment(
             or np.max(actual_delays) > A10D_MAX_DELAY_MS + 1e-10):
         raise ArithmeticError("optimized delay set cannot be represented by A10D 0–15 ms controls")
 
+    group_optimized = np.zeros(7, dtype=np.bool_)
+    for group in optimization_groups:
+        indices = np.asarray(group, dtype=np.int64)
+        group_has_candidate = bool(np.any(emitter_overlap_counts[indices] >= 3))
+        group_optimized[indices] = group_has_candidate
+
     settings = []
     for index, channel_group in enumerate(A10D_EMITTER_CHANNEL_GROUPS):
         net_phase = int(net_phases[index])
@@ -573,9 +579,7 @@ def optimize_system_alignment(
             direct_reference_overlap_high_hz=direct_reference_ranges[index][1],
             direct_reference_overlap_span_octaves=direct_reference_ranges[index][2],
             is_reference=(index == A10D_REFERENCE_EMITTER_INDEX),
-            optimized=(
-                overlap_count >= 3
-            ),
+            optimized=bool(group_optimized[index]),
             relative_delay_ms=float(relative_delays[index]),
             delay_ms=float(actual_delays[index]),
             phase_rotation_deg=phase_rotation,
