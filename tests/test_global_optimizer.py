@@ -942,6 +942,23 @@ def test_front_stage_adjustable_groups_apply_one_rigid_front_correction():
     assert result.emitters[6].optimized is True
     assert all(not result.emitters[index].optimized for index in (4, 5))
     assert all(result.emitters[index].relative_delay_ms == 0.0 for index in (4, 5))
+    included = np.array([0, 1, 2, 3, 6])
+    from awave_phasealign.global_optimizer import _log_frequency_quadrature_weights
+    frequency_weights = _log_frequency_quadrature_weights(
+        frequencies, np.ones(len(frequencies), dtype=bool),
+    )
+    baseline_components = responses[included]
+    baseline_score = float(
+        np.sum(
+            frequency_weights
+            * np.square(np.abs(np.sum(baseline_components, axis=0)))
+        )
+        / np.sum(
+            frequency_weights
+            * np.square(np.sum(np.abs(baseline_components), axis=0))
+        )
+    )
+    assert result.score >= baseline_score - 1e-12
 
 
 @pytest.mark.parametrize(
