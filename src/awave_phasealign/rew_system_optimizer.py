@@ -201,7 +201,12 @@ def optimize_rew_system(
             recommendation.phase_rotation_deg
             + (180 if recommendation.polarity_inverted else 0)
         ) % 360
-        if allow_polarity_inversion:
+        if correction_net_phase == 0:
+            # Preserve the exact confirmed switch positions, including the
+            # UI-distinct but phase-equivalent 360-degree rotation setting.
+            target_polarity = baseline.polarity_deg == 180
+            target_rotation = baseline.phase_rotation_deg
+        elif allow_polarity_inversion:
             baseline_net_phase = (
                 baseline.phase_rotation_deg + baseline.polarity_deg
             ) % 360

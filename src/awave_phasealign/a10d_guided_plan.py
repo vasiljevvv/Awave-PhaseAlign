@@ -1150,6 +1150,11 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
         raise ValueError("REW recommendations must contain seven ordered physical emitters")
 
     current = current_state.as_emitter_dict()
+    common_offset = getattr(recommendations, "common_delay_offset_ms", None)
+    if (isinstance(common_offset, bool)
+            or not isinstance(common_offset, (int, float))
+            or not math.isfinite(common_offset)):
+        raise ValueError("REW recommendations must contain a finite common delay offset")
     actions = []
     seen_channels: set[int] = set()
 
@@ -1164,29 +1169,36 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
         optimized = getattr(result, "optimized", False)
         if not isinstance(optimized, bool):
             raise ValueError(f"invalid optimized flag for physical emitter {index}")
-        if not is_reference and not optimized:
-            # Front-stage scope intentionally leaves rear emitters untouched.
-            # Their absolute delay may still include the common legal offset.
-            pass
+        if is_reference and optimized:
+            raise ValueError("the fixed right-CDT reference cannot be optimized")
 
         delay = getattr(result, "delay_ms", None)
+        relative_delay = getattr(result, "relative_delay_ms", None)
         rotation = getattr(result, "phase_rotation_deg", None)
         polarity = getattr(result, "polarity_inverted", None)
+        if (isinstance(relative_delay, bool)
+                or not isinstance(relative_delay, (int, float))
+                or not math.isfinite(relative_delay)):
+            raise ValueError(f"invalid relative delay correction for emitter {index}")
         if (isinstance(delay, bool) or not isinstance(delay, (int, float))
                 or not math.isfinite(delay) or not 0.0 <= delay <= 15.0):
             raise ValueError(f"invalid absolute A10D delay recommendation for emitter {index}")
+        expected_delay = current[index].delay_ms + float(relative_delay) + float(common_offset)
+        if not math.isclose(float(delay), expected_delay, rel_tol=0.0, abs_tol=1e-8):
+            raise ValueError(f"absolute delay for emitter {index} is inconsistent with baseline, correction and common offset")
         if (type(rotation) is not int or not 0 <= rotation <= 360
                 or rotation % 6):
             raise ValueError(f"invalid A10D Phase Rotation recommendation for emitter {index}")
         if not isinstance(polarity, bool):
             raise ValueError(f"invalid absolute polarity recommendation for emitter {index}")
-        if is_reference and (
-            rotation != current[index].phase_rotation_deg
-            or polarity != (current[index].polarity_deg == 180)
-        ):
-            raise ValueError("the right-CDT reference polarity and Phase Rotation must remain unchanged")
-
         desired_polarity = 180 if polarity else 0
+        if (is_reference or not optimized):
+            if (not math.isclose(float(relative_delay), 0.0, rel_tol=0.0, abs_tol=1e-10)
+                    or rotation != current[index].phase_rotation_deg
+                    or desired_polarity != current[index].polarity_deg):
+                raise ValueError(
+                    f"unoptimized emitter {index} must retain its confirmed relative delay, polarity and Phase Rotation"
+                )
         for channel in expected_channels:
             if channel in seen_channels:
                 raise ValueError("duplicate DSP output channel in REW recommendations")

@@ -980,7 +980,8 @@ def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_his
             channel_group=group,
             is_reference=(index == 1),
             optimized=(index != 1 and index not in (4, 5)),
-            delay_ms=(1.0 if index == 1 else 1.25 if index == 0 else 1.0),
+            relative_delay_ms=(0.25 if index == 0 else 0.0),
+            delay_ms=(1.25 if index == 0 else 1.0),
             phase_rotation_deg=(0 if index == 1 else 6 if index == 0 else 0),
             polarity_inverted=False,
         )
@@ -990,6 +991,7 @@ def test_rew_dsp_adjustment_stage_uses_rew_baseline_without_physical_arrival_his
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context-123",
+        common_delay_offset_ms=0.0,
         phase_model_verified=False,
         converged=True,
     )
@@ -1017,7 +1019,7 @@ def test_rew_dsp_adjustment_stage_rejects_stale_baseline_and_wrong_reference():
     emitters = tuple(
         SimpleNamespace(
             channel_group=group, is_reference=(index == 1),
-            optimized=(index != 1), delay_ms=0.0,
+            optimized=(index != 1), relative_delay_ms=0.0, delay_ms=0.0,
             phase_rotation_deg=0, polarity_inverted=False,
         )
         for index, group in enumerate(channels)
@@ -1026,6 +1028,7 @@ def test_rew_dsp_adjustment_stage_rejects_stale_baseline_and_wrong_reference():
         emitters=emitters,
         source_dsp_state_fingerprint="stale-baseline",
         source_measurement_context_fingerprint="rew-context",
+        common_delay_offset_ms=0.0,
     )
     with pytest.raises(RuntimeError, match="do not match"):
         build_rew_dsp_adjustment_stage(stale, baseline)
@@ -1061,6 +1064,7 @@ def test_rew_dsp_adjustment_stage_rejects_missing_context_and_invalid_a10d_value
         emitters=emitters,
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="",
+        common_delay_offset_ms=0.0,
     )
     with pytest.raises(ValueError, match="measurement-context"):
         build_rew_dsp_adjustment_stage(missing_context, baseline)
@@ -1068,7 +1072,7 @@ def test_rew_dsp_adjustment_stage_rejects_missing_context_and_invalid_a10d_value
     invalid_emitters = list(emitters)
     invalid_emitters[0] = SimpleNamespace(
         channel_group=(1,), is_reference=False, optimized=True,
-        delay_ms=0.0, phase_rotation_deg=7, polarity_inverted=False,
+        relative_delay_ms=0.0, delay_ms=0.0, phase_rotation_deg=7, polarity_inverted=False,
     )
     invalid = SimpleNamespace(
         emitters=tuple(invalid_emitters),
@@ -1077,3 +1081,55 @@ def test_rew_dsp_adjustment_stage_rejects_missing_context_and_invalid_a10d_value
     )
     with pytest.raises(ValueError, match="Phase Rotation"):
         build_rew_dsp_adjustment_stage(invalid, baseline)
+
+
+
+def test_rew_dsp_adjustment_stage_rejects_changes_to_unoptimized_emitters():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline()
+    channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    emitters = tuple(
+        SimpleNamespace(
+            channel_group=group, is_reference=(index == 1),
+            optimized=(index in (0, 2, 3)),
+            relative_delay_ms=0.0, delay_ms=0.0,
+            phase_rotation_deg=(6 if index == 5 else 0),
+            polarity_inverted=False,
+        )
+        for index, group in enumerate(channels)
+    )
+    recommendations = SimpleNamespace(
+        emitters=emitters,
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        source_measurement_context_fingerprint="rew-context",
+        common_delay_offset_ms=0.0,
+    )
+    with pytest.raises(ValueError, match="unoptimized emitter 5"):
+        build_rew_dsp_adjustment_stage(recommendations, baseline)
+
+
+def test_rew_dsp_adjustment_stage_allows_only_common_offset_for_unoptimized_delay():
+    from awave_phasealign.a10d_guided_plan import build_rew_dsp_adjustment_stage
+
+    baseline = _baseline()
+    channels = ((1,), (2,), (3,), (4,), (5,), (6,), (7, 8))
+    emitters = tuple(
+        SimpleNamespace(
+            channel_group=group, is_reference=(index == 1),
+            optimized=(index in (0, 2, 3)),
+            relative_delay_ms=0.0, delay_ms=0.5,
+            phase_rotation_deg=0, polarity_inverted=False,
+        )
+        for index, group in enumerate(channels)
+    )
+    recommendations = SimpleNamespace(
+        emitters=emitters,
+        source_dsp_state_fingerprint=baseline.fingerprint(),
+        source_measurement_context_fingerprint="rew-context",
+        common_delay_offset_ms=0.5,
+    )
+    stage = build_rew_dsp_adjustment_stage(recommendations, baseline)
+    actions = [a for a in stage.actions if a.category == "dsp"]
+    assert len(actions) == 8
+    assert {a.desired_value for a in actions} == {0.5}
