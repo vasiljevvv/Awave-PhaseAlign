@@ -156,12 +156,12 @@ def optimize_rew_system(
     allow_polarity_inversion: bool = True,
     max_iterations: int = 20,
     alignment_scope: str = "front_stage",
-    allow_reference_optimization: bool = False,
 ) -> SystemAlignmentResult:
     """Optimize eligible A10D emitters directly from REW FRD exports.
 
     Delay candidates are explicit corrections to the measured current DSP
-    state; no undocumented A10D delay increment is assumed. The confirmed
+    state; no undocumented A10D delay increment is assumed. Every emitter in
+    the selected stage, including CH2, is eligible for DSP adjustment. The confirmed
     baseline delays are passed into the optimizer, which applies each relative
     correction and then a common offset only if needed to fit the legal
     0..15 ms range. The baseline fingerprint is retained for provenance.
@@ -175,10 +175,6 @@ def optimize_rew_system(
         raise TypeError("measurements must be a RewSystemMeasurements instance")
     if alignment_scope not in {"front_stage", "all_emitters", "front_midbass"}:
         raise ValueError("alignment_scope must be front_stage, front_midbass or all_emitters")
-    if allow_reference_optimization and alignment_scope not in {"front_stage", "front_midbass"}:
-        raise ValueError("CH2 DSP optimization is allowed only for front_midbass or front_stage alignment scopes")
-    if not isinstance(allow_reference_optimization, bool):
-        raise TypeError("allow_reference_optimization must be a bool")
     frequency, responses, masks, repeatability = _prepare_optimizer_arrays(measurements)
     baseline_emitters = measurements.dsp_state.as_emitter_dict()
     baseline_delays = np.asarray(
@@ -195,7 +191,6 @@ def optimize_rew_system(
         allow_polarity_inversion=allow_polarity_inversion,
         max_iterations=max_iterations,
         alignment_scope=alignment_scope,
-        allow_reference_optimization=allow_reference_optimization,
     )
     # The low-level solver returns net phase corrections. A10D controls
     # are absolute settings, so compose each correction with the confirmed

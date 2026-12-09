@@ -1164,7 +1164,7 @@ def build_rew_dsp_adjustment_stage(recommendations, current_state: A10DDSPState)
             raise ValueError("REW recommendation order does not match A10D physical outputs")
         is_reference = index == A10D_REFERENCE_EMITTER_INDEX
         if bool(getattr(result, "is_reference", False)) != is_reference:
-            raise ValueError("only CH2 right CDT ES-02A may be the fixed acoustic reference")
+            raise ValueError("only CH2 right CDT ES-02A may be designated as the REW measurement timing reference")
 
         optimized = getattr(result, "optimized", False)
         if not isinstance(optimized, bool):

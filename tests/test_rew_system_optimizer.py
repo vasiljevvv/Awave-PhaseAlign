@@ -179,8 +179,8 @@ def test_rew_optimizer_composes_phase_correction_with_absolute_dsp_baseline():
     assert result.emitters[0].polarity_inverted is True
     assert result.emitters[0].phase_rotation_deg == 90
 
-    # The fixed reference and every other emitter retain their confirmed
-    # absolute phase controls when the optimizer recommends zero correction.
+    # The REW timing-reference emitter and every other emitter retain their
+    # confirmed phase controls when the optimizer recommends zero correction.
     assert result.emitters[1].polarity_inverted is True
     assert result.emitters[1].phase_rotation_deg == 30
     assert result.source_measurement_context_fingerprint == measurements.common_context_fingerprint
@@ -226,9 +226,9 @@ def test_rew_optimizer_preserves_explicit_360_degree_baseline_when_no_phase_corr
         measurements,
         delay_candidates_ms=np.array([0.0]),
     )
-    # CH2 is the fixed acoustic reference. The other emitters have no
-    # phase correction in this test, so preserve the user's exact control
-    # positions rather than canonicalizing 360 degrees to 0 degrees.
+    # CH2 remains the REW timing-reference identity, but is DSP-optimizable.
+    # This fixture produces zero phase correction, so preserve its exact
+    # control position rather than canonicalizing 360 degrees to 0 degrees.
     assert result.emitters[1].phase_rotation_deg == 360
     assert result.emitters[1].polarity_inverted is False
     for index in (2, 3, 4, 5, 6):
@@ -243,7 +243,6 @@ def test_rew_optimizer_can_enable_dsp_optimization_of_right_cdt_reference():
         measurements,
         delay_candidates_ms=np.arange(-0.5, 0.5001, 0.05),
         alignment_scope="front_stage",
-        allow_reference_optimization=True,
     )
     assert result.emitters[1].is_reference is True
     assert result.emitters[1].optimized is True
@@ -262,12 +261,3 @@ def test_rew_optimizer_supports_both_approved_ch2_optimization_stages():
         assert result.alignment_scope == scope
         assert result.emitters[1].is_reference is True
         assert result.emitters[1].optimized is True
-
-
-def test_rew_optimizer_rejects_ch2_optimization_outside_approved_front_scopes():
-    measurements = _system(repeats=1)
-    with pytest.raises(ValueError, match="only for front_midbass or front_stage"):
-        optimize_rew_system(
-            measurements, delay_candidates_ms=np.array([0.0]),
-            alignment_scope="all_emitters", allow_reference_optimization=True,
-        )

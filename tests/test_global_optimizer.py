@@ -72,7 +72,7 @@ def test_joint_optimizer_aligns_all_seven_physical_emitters():
 def test_optimizer_soft_weights_measured_overlap_without_nominal_crossover_cutoffs():
     frequencies = np.linspace(100.0, 1_000.0, 40)
     responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
-    responses[1] = 1.0  # fixed right-CDT reference
+    responses[1] = 1.0  # right-CDT REW timing-reference measurement
     target = np.ones(len(frequencies), dtype=np.complex128)
     target[:20] *= 1e-3  # weak measured contribution in the lower half
     target[20:] *= -1.0  # strong contribution is 180 degrees out of phase
@@ -797,7 +797,7 @@ def test_optimizer_rejects_overlap_without_three_contiguous_weighted_bins(target
     frequencies = np.geomspace(100.0, 10_000.0, 40)
     responses = np.zeros((7, len(frequencies)), dtype=np.complex128)
     active = np.zeros(responses.shape, dtype=bool)
-    active[1, :] = True  # fixed right-CDT reference
+    active[1, :] = True  # right-CDT REW timing-reference measurement
     active[2, :] = True  # a broad emitter keeps the objective grid continuous
     active[0, list(target_bins)] = True  # no three-bin continuous overlap run
     responses[0] = 1.0
@@ -888,7 +888,6 @@ def test_optimizer_can_adjust_right_cdt_dsp_while_preserving_its_measurement_ref
     result = optimize_system_alignment(
         frequencies, responses, active_masks=active,
         delay_candidates_ms=np.array([0.0]),
-        allow_reference_optimization=True,
     )
     reference = result.emitters[1]
     assert reference.is_reference is True
@@ -921,14 +920,3 @@ def test_front_midbass_scope_excludes_subwoofer_and_rear_emitters_from_objective
     assert first.score == pytest.approx(second.score, abs=1e-14)
     assert all(first.emitters[index] == second.emitters[index] for index in (0, 1, 2, 3))
     assert all(first.emitters[index].optimized is False for index in (4, 5, 6))
-
-
-def test_reference_optimization_is_rejected_outside_approved_front_scopes():
-    frequencies, responses, active, _, _ = _synthetic_system()
-    with pytest.raises(ValueError, match="only for front_midbass or front_stage"):
-        optimize_system_alignment(
-            frequencies, responses, active_masks=active,
-            delay_candidates_ms=np.array([0.0]),
-            alignment_scope="all_emitters",
-            allow_reference_optimization=True,
-        )

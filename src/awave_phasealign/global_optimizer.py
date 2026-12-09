@@ -106,7 +106,6 @@ def optimize_system_alignment(
     max_iterations: int = 20,
     convergence_tolerance: float = 1e-10,
     alignment_scope: str = "all_emitters",
-    allow_reference_optimization: bool = False,
 ) -> SystemAlignmentResult:
     """Optimize the selected emitter scope; default low-level scope includes all emitters.
 
@@ -117,7 +116,7 @@ def optimize_system_alignment(
     remain fixed outside this optimizer.
 
     Delay candidates are relative corrections to the measured current DSP
-    state, relative to the right CDT ES-02A reference (output 2). The optional
+    state. The right CDT ES-02A remains the REW timing-reference identity, but its DSP controls are optimized like any other included emitter. The optional
     current_delay_ms is the seven-emitter absolute DSP baseline in physical
     order; omitted values mean a zero-delay baseline for legacy callers. The
     optimizer applies corrections to that baseline, then applies the smallest
@@ -166,10 +165,6 @@ def optimize_system_alignment(
         raise ValueError("allow_polarity_inversion must be bool")
     if alignment_scope not in {"all_emitters", "front_stage", "front_midbass"}:
         raise ValueError("alignment_scope must be all_emitters, front_stage or front_midbass")
-    if allow_reference_optimization and alignment_scope not in {"front_stage", "front_midbass"}:
-        raise ValueError("CH2 DSP optimization is allowed only for front_midbass or front_stage alignment scopes")
-    if not isinstance(allow_reference_optimization, bool):
-        raise TypeError("allow_reference_optimization must be a bool")
     if (isinstance(convergence_tolerance, bool)
             or not isinstance(convergence_tolerance, (int, float))
             or not math.isfinite(float(convergence_tolerance))
@@ -393,7 +388,7 @@ def optimize_system_alignment(
         )
 
     # Report the actual frequency extent of each emitter's direct overlap
-    # with the fixed reference. This is diagnostic only: a three-bin edge can
+    # with the REW timing-reference measurement. This is diagnostic only: a three-bin edge can
     # be topologically connected while covering a very narrow band.
     direct_reference_ranges = []
     for emitter_index in range(7):
@@ -448,9 +443,6 @@ def optimize_system_alignment(
         for iteration in range(1, max_iterations + 1):
             changed = False
             for emitter_index in emitter_order:
-                if (emitter_index == A10D_REFERENCE_EMITTER_INDEX
-                        and not allow_reference_optimization):
-                    continue
                 if emitter_overlap_counts[emitter_index] == 0:
                     continue
 
@@ -561,7 +553,6 @@ def optimize_system_alignment(
             is_reference=(index == A10D_REFERENCE_EMITTER_INDEX),
             optimized=(
                 overlap_count >= 3
-                and (index != A10D_REFERENCE_EMITTER_INDEX or allow_reference_optimization)
             ),
             relative_delay_ms=float(relative_delays[index]),
             delay_ms=float(actual_delays[index]),
