@@ -1042,6 +1042,7 @@ def test_rew_dsp_adjustment_stage_rejects_stale_baseline_and_wrong_reference():
         emitters=tuple(wrong_reference),
         source_dsp_state_fingerprint=baseline.fingerprint(),
         source_measurement_context_fingerprint="rew-context",
+        common_delay_offset_ms=0.0,
     )
     with pytest.raises(ValueError, match="only CH2"):
         build_rew_dsp_adjustment_stage(invalid, baseline)
