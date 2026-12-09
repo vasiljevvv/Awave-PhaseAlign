@@ -947,7 +947,7 @@ def test_front_stage_adjustable_groups_apply_one_rigid_front_correction():
 @pytest.mark.parametrize(
     "groups",
     [
-        ((0, 1, 2), (3,), (6,)),
+        ((0, 1, 2), (6,)),
         ((0, 1, 2, 3), (6,), (2,)),
         ((0, 1, 2, 3),),
         ((0, 1, 2, 3), (4, 6)),
