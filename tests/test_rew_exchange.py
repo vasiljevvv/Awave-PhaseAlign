@@ -69,3 +69,21 @@ def test_rew_imported_frd_is_not_timing_evidence():
     converted = rew_response_to_frf(loaded)
     assert converted.time_origin_samples == 0.0
     assert converted.valid_bins.all()
+
+
+
+def test_rew_import_rejects_extra_numeric_columns_instead_of_silently_truncating():
+    source = "20 70 0 123\\n30 71 0 123\\n40 72 0 123\\n50 73 0 123\\n60 74 0 123\\n"
+    with pytest.raises(ValueError, match="exactly"):
+        import_rew_frd(source)
+
+
+def test_rew_response_metadata_is_immutable_and_string_typed():
+    loaded = import_rew_frd("* Source: REW\\n20 70\\n30 71\\n40 72\\n50 73\\n60 74\\n")
+    with pytest.raises(TypeError):
+        loaded.metadata["source"] = "changed"
+    with pytest.raises(TypeError, match="string"):
+        import_rew_frd("20 70\\n30 71\\n40 72\\n50 73\\n60 74\\n").__class__(
+            loaded.frequencies_hz, loaded.magnitude_db, loaded.phase_deg,
+            loaded.level_kind, loaded.title, {1: "invalid"},
+        )

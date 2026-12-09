@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
+from typing import Mapping
 import re
 
 import numpy as np
@@ -21,7 +23,7 @@ class RewFrequencyResponse:
     phase_deg: np.ndarray | None
     level_kind: str
     title: str
-    metadata: dict[str, str]
+    metadata: Mapping[str, str]
 
     def __post_init__(self) -> None:
         f = np.array(self.frequencies_hz, dtype=np.float64, copy=True)
@@ -37,13 +39,21 @@ class RewFrequencyResponse:
             raise ValueError("REW response data must be finite with strictly increasing positive frequencies")
         if self.level_kind not in {"relative_transfer_db", "spl_db"}:
             raise ValueError("level_kind must be relative_transfer_db or spl_db")
+        if not isinstance(self.title, str):
+            raise TypeError("title must be a string")
+        if not isinstance(self.metadata, dict) and not isinstance(self.metadata, Mapping):
+            raise TypeError("metadata must be a mapping of string keys and values")
+        metadata = dict(self.metadata)
+        if any(not isinstance(key, str) or not isinstance(value, str)
+               for key, value in metadata.items()):
+            raise TypeError("metadata keys and values must be strings")
         for value in (f, m, p):
             if value is not None:
                 value.setflags(write=False)
         object.__setattr__(self, "frequencies_hz", f)
         object.__setattr__(self, "magnitude_db", m)
         object.__setattr__(self, "phase_deg", p)
-        object.__setattr__(self, "metadata", dict(self.metadata))
+        object.__setattr__(self, "metadata", MappingProxyType(metadata))
 
 
 def export_rew_frd(
